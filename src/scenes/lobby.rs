@@ -504,14 +504,7 @@ impl Scene for LobbyScene {
             if !active {
                 // Ground impact for lobbed acid vials
                 if proj.is_lobbed {
-                    self.puddles.push(HazardPuddle::new(
-                        proj.x,
-                        proj.y,
-                        self.combat_data.alchemist.vial_puddle_radius,
-                        self.combat_data.alchemist.vial_puddle_dps,
-                        self.combat_data.alchemist.vial_puddle_duration,
-                        true,
-                    ));
+                    HazardPuddle::place_vial(&mut self.puddles, proj.x, proj.y, &self.combat_data.alchemist);
                     self.floating_texts.push(FloatingText::new(
                         proj.x,
                         proj.y - 12.0,
@@ -527,6 +520,11 @@ impl Scene for LobbyScene {
             }
 
             let mut hit = false;
+            if proj.is_lobbed {
+                surviving_projectiles.push(proj);
+                continue;
+            }
+
             if proj.is_player {
                 for enemy in &mut self.enemies {
                     if enemy.state == EnemyState::Dead {
@@ -1073,6 +1071,11 @@ impl Scene for LobbyScene {
             None | Some(ClassKind::Wanderer) => "[LMB] Strike [Mid]   [RMB] Kick [Low]",
         };
         ui.print(2, row_offset, move_hint, Palette::TEXT_GOLD, hud_bg);
+        if self.player.block_feedback_timer > 0.0 && !self.player.is_dead {
+            ui.print(2, row_offset + 1, "[BLOCKED]", Palette::TEXT_GOLD, hud_bg);
+        } else if self.player.recovering_attack() && !self.player.is_dead {
+            ui.print(2, row_offset + 1, "Recovering", Palette::TEXT_MUTED, hud_bg);
+        }
 
         // Retrieved Souls Banner
         if self.retrieved_souls_banner_timer > 0.0 {

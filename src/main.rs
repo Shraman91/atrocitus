@@ -28,6 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 2. Initialize RAII Terminal Guard (Raw mode, Alternate Screen, Mouse capture, Panic Hook)
     let _guard = TerminalGuard::init()?;
+    let _audio = engine::audio::initialize();
 
     // 3. Precompute procedural sprites & assets
     let sprite_bank = SpriteBank::build();

@@ -1,6 +1,6 @@
-use crate::assets::font_data::{get_glyph_3x5, get_glyph_5x7};
 use super::color::Color;
 use super::framebuffer::Framebuffer;
+use crate::assets::font_data::{get_glyph_3x5, get_glyph_5x7};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontSize {
@@ -12,6 +12,32 @@ pub enum FontSize {
 pub struct TextRenderer;
 
 impl TextRenderer {
+    pub const ANNOUNCEMENT_DURATION: f32 = 3.5;
+
+    pub fn draw_announcement(fb: &mut Framebuffer, text: &str, color: Color, remaining: f32) {
+        if remaining <= 0. {
+            return;
+        }
+        let fade_in = (Self::ANNOUNCEMENT_DURATION - remaining) / 0.5;
+        let fade_out = remaining / 0.8;
+        let alpha = fade_in.min(fade_out).clamp(0., 1.);
+        let y = fb.height as i32 / 3;
+        let w = fb.width as i32;
+        fb.draw_rect(
+            0,
+            y - 4,
+            w,
+            17,
+            Color::rgba(5, 6, 10, (alpha * 180.) as u8),
+            true,
+        );
+        let rule = Color::rgba(255, 140, 20, (alpha * 150.) as u8);
+        fb.draw_line(0, y - 4, w - 1, y - 4, rule);
+        fb.draw_line(0, y + 12, w - 1, y + 12, rule);
+        let ink = Color::rgba(color.r, color.g, color.b, (alpha * 255.) as u8);
+        Self::draw_text_centered(fb, y, text, FontSize::Standard5x7, ink);
+    }
+
     /// Draws a single line of text in the specified pixel font.
     pub fn draw_text(
         fb: &mut Framebuffer,
@@ -109,6 +135,13 @@ impl TextRenderer {
         fb.set_pixel(x, by + bubble_h + 1, bg_color);
 
         // Text
-        Self::draw_text(fb, bx + pad_x, by + pad_y, text, FontSize::Tiny3x5, text_color);
+        Self::draw_text(
+            fb,
+            bx + pad_x,
+            by + pad_y,
+            text,
+            FontSize::Tiny3x5,
+            text_color,
+        );
     }
 }

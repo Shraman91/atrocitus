@@ -5,6 +5,24 @@ use std::{fs, io};
 
 type Room = (ForestPartId, MapGrid, Vec<GroundItem>);
 
+pub(super) fn update_room(
+    part: &ForestPartConfig,
+    map: MapGrid,
+    mut items: Vec<GroundItem>,
+) -> (MapGrid, Vec<GroundItem>) {
+    let mut next_id = items.iter().map(|item| item.id).max().unwrap_or(0);
+    for placed in &part.ground_items {
+        if !items
+            .iter()
+            .any(|item| (item.x, item.y) == (placed.x, placed.y) && item.item.name == placed.name)
+        {
+            next_id = next_id.saturating_add(1);
+            items.push(GroundItem::new(next_id, placed));
+        }
+    }
+    (map.resized(part.width, part.height), items)
+}
+
 #[derive(Serialize, Deserialize)]
 struct Checkpoint {
     part: ForestPartId,
@@ -83,12 +101,8 @@ impl ForestScene {
         if let Some(mut data) = snapshot {
             if let Some(index) = data.rooms.iter().position(|r| r.0 == part) {
                 let (_, map, items) = data.rooms.swap_remove(index);
-                if map.width == scene.world.width
-                    && map.height == scene.world.height
-                    && map.explored.len() == map.width * map.height
-                {
-                    scene.map_grid = map;
-                    scene.ground_items = items;
+                if let Some(config) = scene.area_config.get_part(part) {
+                    (scene.map_grid, scene.ground_items) = update_room(config, map, items);
                 }
             }
             scene.visited = data.rooms;
@@ -122,6 +136,28 @@ fn checkpoint_path(alternate: bool) -> &'static str {
 mod tests {
     use super::*;
     use crate::game::combat::{Hitbox, HitboxShape};
+
+    #[test]
+    fn an_old_room_keeps_its_survey_and_collected_loot_when_expanded() {
+        let area = ForestAreaConfig::fallback_default();
+        let part = area.get_part(ForestPartId::Chapel).unwrap();
+        let mut old_map = MapGrid::new(440, 320);
+        old_map.reveal(95., 110., 4.);
+        let mut original: Vec<_> = part.ground_items[..5]
+            .iter()
+            .enumerate()
+            .map(|(i, placed)| GroundItem::new(i + 1, placed))
+            .collect();
+        original[0].collected = true;
+        let (map, items) = update_room(part, old_map, original);
+        assert_eq!((map.width, map.height), (part.width, part.height));
+        assert!(map.is_explored(95, 110));
+        assert!(!map.is_explored(520, 245));
+        assert!(items[0].collected);
+        assert_eq!(items.len(), 6);
+        assert!(!items[5].collected);
+        assert_eq!(update_room(part, map, items).1.len(), 6);
+    }
 
     #[test]
     fn victory_survives_continue_and_cannot_pay_twice() {
@@ -179,6 +215,13 @@ mod tests {
         let reward = scene.combat_data.greatwood.soul_reward;
         assert!(scene.boss.phase == Phase::Fallen);
         assert_eq!(scene.player.souls, 61 + reward);
+        assert!(scene.victory_banner_timer > 3.0);
+        for _ in 0..60 {
+            scene.update(1. / 60., &input, &bank);
+        }
+        let mut banner = Framebuffer::new(120, 80);
+        scene.draw_victory_banner(&mut banner);
+        assert!(banner.pixels.contains(&Palette::TEXT_GOLD));
         let saved = SaveData::load();
         assert!(saved.in_forest);
         let mut restored = ForestScene::from_checkpoint(
@@ -189,6 +232,7 @@ mod tests {
         );
         assert_eq!(restored.current_part_id, ForestPartId::CastleKeep);
         assert!(restored.boss.phase == Phase::Fallen);
+        assert_eq!(restored.victory_banner_timer, 0.0);
         restored.switch_to_part(ForestPartId::DeepForest, (40., 40.));
         assert!(restored.ground_items[0].collected);
         assert!(restored.map_grid.explored[40 * restored.map_grid.width + 40]);

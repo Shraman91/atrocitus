@@ -2,7 +2,7 @@ use super::particles::ParticleSystem;
 use super::world::Collider;
 use crate::assets::palette::Palette;
 use crate::assets::sprites::SpriteBank;
-use crate::engine::color::Color;
+use crate::engine::audio::{SoundCue, play};
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
 use crate::engine::lighting::{PointLight, ShadowCaster};
@@ -92,9 +92,12 @@ impl Bonfire {
 
         // Handle rest interaction
         if self.is_player_in_range(px, py) && input.just_pressed(VirtualKey::E) {
+            if !self.is_resting {
+                play(SoundCue::BonfireRest);
+            }
             self.is_resting = true;
             self.rest_timer = 1.8;
-            self.rest_banner_timer = 3.5;
+            self.rest_banner_timer = TextRenderer::ANNOUNCEMENT_DURATION;
             particles.spawn_burst(self.x, self.y - 6.0, 40);
         }
 
@@ -129,30 +132,11 @@ impl Bonfire {
             TextRenderer::draw_text(fb, bx, by, prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
         }
 
-        // "BONFIRE RESTED" dramatic announcement banner
-        if self.rest_banner_timer > 0.0 {
-            let banner = "BONFIRE RESTED";
-            let banner_w = TextRenderer::measure_width(banner, FontSize::Standard5x7);
-            let center_x = (fb.width as i32 - banner_w) / 2;
-            let center_y = fb.height as i32 / 3;
-
-            // Translucent banner backdrop
-            let alpha = if self.rest_banner_timer > 3.0 {
-                (3.5 - self.rest_banner_timer) / 0.5
-            } else if self.rest_banner_timer < 0.8 {
-                self.rest_banner_timer / 0.8
-            } else {
-                1.0
-            };
-
-            let bg_alpha = (alpha * 180.0) as u8;
-            let bar_y = center_y - 4;
-            fb.draw_rect(0, bar_y, fb.width as i32, 17, Color::rgba(5, 6, 10, bg_alpha), true);
-            fb.draw_line(0, bar_y, fb.width as i32 - 1, bar_y, Color::rgba(255, 140, 20, (alpha * 150.0) as u8));
-            fb.draw_line(0, bar_y + 16, fb.width as i32 - 1, bar_y + 16, Color::rgba(255, 140, 20, (alpha * 150.0) as u8));
-
-            let text_col = Palette::TEXT_GOLD.scale(alpha);
-            TextRenderer::draw_text(fb, center_x, center_y, banner, FontSize::Standard5x7, text_col);
-        }
+        TextRenderer::draw_announcement(
+            fb,
+            "BONFIRE RESTED",
+            Palette::TEXT_GOLD,
+            self.rest_banner_timer,
+        );
     }
 }

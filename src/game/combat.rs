@@ -192,6 +192,7 @@ pub struct HazardPuddle {
     pub duration: f32,
     pub max_duration: f32,
     pub is_acid: bool,
+    pub is_vial: bool,
     pub tick_timer: f32,
     pub band: HeightBand,
 }
@@ -206,9 +207,19 @@ impl HazardPuddle {
             duration,
             max_duration: duration,
             is_acid,
+            is_vial: false,
             tick_timer: 0.0,
             band: HeightBand::Low,
         }
+    }
+
+    pub fn place_vial(puddles: &mut Vec<Self>, x: f32, y: f32, stats: &AlchemistConfig) {
+        let mut vial = Self::new(
+            x, y, stats.vial_puddle_radius, stats.vial_puddle_dps, stats.vial_puddle_duration, true,
+        );
+        vial.is_vial = true;
+        puddles.retain(|puddle| !puddle.is_vial);
+        puddles.push(vial);
     }
 
     pub fn update(&mut self, dt: f32) -> bool {
@@ -239,6 +250,23 @@ impl HazardPuddle {
             let by = sy + ((i * 13 + bubble_seed / 2) % (r) - r / 2);
             fb.set_pixel(bx, by, Color::rgb(180, 255, 90));
         }
+    }
+}
+
+#[cfg(test)]
+mod vial_tests {
+    use super::*;
+
+    #[test]
+    fn recasting_a_vial_replaces_the_players_pool_without_removing_enemy_acid() {
+        let stats = CombatData::default().alchemist;
+        let mut puddles = vec![HazardPuddle::new(40., 40., 12., 2., 3.5, true)];
+        HazardPuddle::place_vial(&mut puddles, 44., 44., &stats);
+        HazardPuddle::place_vial(&mut puddles, 60., 64., &stats);
+        assert_eq!(puddles.len(), 2);
+        assert!(!puddles[0].is_vial);
+        assert!(puddles[1].is_vial);
+        assert_eq!((puddles[1].x, puddles[1].y), (60., 64.));
     }
 }
 
@@ -509,6 +537,8 @@ pub struct HunterConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AlchemistConfig {
+    #[serde(default = "vial_range")]
+    pub vial_range: f32,
     pub vial_arc_speed: f32,
     pub vial_puddle_radius: f32,
     pub vial_puddle_duration: f32,
@@ -519,6 +549,10 @@ pub struct AlchemistConfig {
     pub eye_slow_duration: f32,
     pub eye_slow_multiplier: f32,
     pub eye_cooldown: f32,
+}
+
+fn vial_range() -> f32 {
+    64.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -582,14 +616,22 @@ pub struct GreatwoodConfig {
     pub core_health: i32,
     pub impact_damage: i32,
     pub soul_reward: u32,
+    #[serde(default = "greatwood_attack_speed")]
+    pub attack_speed: f32,
 }
+
+fn greatwood_attack_speed() -> f32 {
+    1.12
+}
+
 impl Default for GreatwoodConfig {
     fn default() -> Self {
         Self {
-            sac_health: 16,
-            core_health: 42,
+            sac_health: 20,
+            core_health: 52,
             impact_damage: 3,
             soul_reward: 1200,
+            attack_speed: greatwood_attack_speed(),
         }
     }
 }
@@ -609,11 +651,11 @@ impl Default for CombatData {
             },
             knight: KnightConfig {
                 combo1_damage: 2,
-                combo1_reach: 34.0,
+                combo1_reach: 22.0,
                 combo2_damage: 3,
-                combo2_reach: 36.0,
+                combo2_reach: 24.0,
                 combo3_damage: 5,
-                combo3_reach: 42.0,
+                combo3_reach: 28.0,
                 combo3_knockback: 45.0,
                 shield_damage_reduction: 0.80,
                 shield_move_speed_mult: 0.50,
@@ -621,10 +663,10 @@ impl Default for CombatData {
             mage: MageConfig {
                 bolt_damage: 4,
                 bolt_speed: 180.0,
-                bolt_range: 160.0,
+                bolt_range: 92.0,
                 bolt_mana_cost: 5.0,
                 nova_damage: 8,
-                nova_radius: 46.0,
+                nova_radius: 30.0,
                 nova_knockback: 60.0,
                 nova_mana_cost: 25.0,
                 nova_cooldown: 2.0,
@@ -634,7 +676,7 @@ impl Default for CombatData {
                 combo1_damage: 2,
                 combo2_damage: 2,
                 combo3_damage: 4,
-                combo_reach: 28.0,
+                combo_reach: 17.0,
                 shadowstep_distance: 45.0,
                 shadowstep_cooldown: 3.0,
                 backstab_multiplier: 3.0,
@@ -642,21 +684,22 @@ impl Default for CombatData {
             },
             hunter: HunterConfig {
                 blade_damage: 3,
-                blade_reach: 38.0,
+                blade_reach: 23.0,
                 flintlock_damage: 6,
                 flintlock_speed: 260.0,
-                flintlock_range: 200.0,
+                flintlock_range: 114.0,
                 flintlock_recoil: 25.0,
                 flintlock_cooldown: 1.5,
             },
             alchemist: AlchemistConfig {
+                vial_range: vial_range(),
                 vial_arc_speed: 130.0,
-                vial_puddle_radius: 24.0,
+                vial_puddle_radius: 16.0,
                 vial_puddle_duration: 3.5,
                 vial_puddle_dps: 2.0,
-                vial_cooldown: 1.0,
-                eye_distance: 40.0,
-                eye_radius: 36.0,
+                vial_cooldown: 0.86,
+                eye_distance: 28.0,
+                eye_radius: 25.0,
                 eye_slow_duration: 4.0,
                 eye_slow_multiplier: 0.5,
                 eye_cooldown: 4.0,

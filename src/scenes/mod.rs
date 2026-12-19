@@ -513,7 +513,7 @@ mod tests {
         assert!(chapel.enemy_spawns.iter().any(|e| matches!(e.kind, EnemyKind::Worm)), "Chapel must have Corpse Worms");
         assert!(chapel.enemy_spawns.iter().any(|e| matches!(e.kind, EnemyKind::Fly)), "Chapel must have Carrion Flies");
         assert!(chapel.width >= 400 && chapel.height >= 300, "Chapel must be expanded and vast");
-        assert_eq!(chapel.ground_items.len(), 5, "Chapel must contain 5 scattered ground items");
+        assert_eq!(chapel.ground_items.len(), 6, "Chapel must contain 6 scattered ground items");
 
         // Verify part 2: Autumn Woods
         let woods = config.get_part(ForestPartId::AutumnWoods).expect("Autumn Woods part missing");
@@ -525,7 +525,7 @@ mod tests {
         assert!(woods.enemy_spawns.iter().any(|e| matches!(e.kind, EnemyKind::Sludge)), "Autumn Woods must have Acid Sludges");
         assert!(woods.enemy_spawns.iter().any(|e| matches!(e.kind, EnemyKind::Skeleton)), "Autumn Woods must have Bogged Skeletons");
         assert!(woods.width >= 400 && woods.height >= 300, "Autumn Woods must be expanded and vast");
-        assert_eq!(woods.ground_items.len(), 5, "Autumn Woods must contain 5 scattered ground items");
+        assert_eq!(woods.ground_items.len(), 6, "Autumn Woods must contain 6 scattered ground items");
 
         // Verify part 3: Gloomwood Deep
         let deep = config.get_part(ForestPartId::DeepForest).expect("Deep Forest part missing");
@@ -539,14 +539,14 @@ mod tests {
         assert!(deep.enemy_spawns.iter().any(|e| matches!(e.kind, EnemyKind::Sludge)));
         assert!(deep.enemy_spawns.iter().any(|e| matches!(e.kind, EnemyKind::Skeleton)));
         assert!(deep.width >= 400 && deep.height >= 300, "Deep Forest must be expanded and vast");
-        assert_eq!(deep.ground_items.len(), 5, "Deep Forest must contain 5 scattered ground items");
+        assert_eq!(deep.ground_items.len(), 6, "Deep Forest must contain 6 scattered ground items");
 
         // Verify part 4: Dread Keep (Boss Area)
         let castle = config.get_part(ForestPartId::CastleKeep).expect("Castle Keep part missing");
         assert_eq!(castle.name, "The Dread Keep");
         assert!(castle.return_fog_wall.is_some(), "Castle Keep must have return fog wall to Deep Forest");
         assert!(castle.width >= 400 && castle.height >= 300, "Castle Keep must be expanded and vast");
-        assert_eq!(castle.ground_items.len(), 5, "Castle Keep must contain 5 scattered ground items");
+        assert_eq!(castle.ground_items.len(), 6, "Castle Keep must contain 6 scattered ground items");
 
         // 2. Build world terrain for all 4 parts
         for part in &config.parts {

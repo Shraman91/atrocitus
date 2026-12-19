@@ -1,5 +1,6 @@
 use crate::assets::enemy_sprites;
 use crate::assets::palette::Palette;
+use crate::engine::audio::{SoundCue, play};
 use crate::assets::sprites::SpriteBank;
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
@@ -180,6 +181,9 @@ impl Enemy {
             return;
         }
 
+        if damage > 0 {
+            play(SoundCue::EnemyHit);
+        }
         self.hp = (self.hp - damage).max(0);
         self.hit_stop = hit_stop;
         self.flinch_timer = 0.22;

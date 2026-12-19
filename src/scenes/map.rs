@@ -5,9 +5,10 @@ use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
 use crate::game::map::MapGrid;
+use crate::game::world::{ForestLandmark, World};
+use crate::ui::UiCanvas;
 use crate::ui::canvas::PanelStyle;
 use crate::ui::layout::Rect;
-use crate::ui::UiCanvas;
 
 pub struct MapScene {
     pub area_title: String,
@@ -18,6 +19,8 @@ pub struct MapScene {
     gate_pos: (f32, f32),
     npc_positions: Vec<(&'static str, (f32, f32), Color)>,
     world_size: (f32, f32),
+    terrain: Vec<Color>,
+    landmarks: Vec<ForestLandmark>,
 }
 
 impl MapScene {
@@ -41,17 +44,20 @@ impl MapScene {
             gate_pos,
             npc_positions,
             world_size,
+            terrain: Vec::new(),
+            landmarks: Vec::new(),
         }
+    }
+
+    pub fn with_forest_terrain(mut self, world: &World, landmarks: Vec<ForestLandmark>) -> Self {
+        self.terrain.clone_from(&world.ground_pixels);
+        self.landmarks = landmarks;
+        self
     }
 }
 
 impl Scene for MapScene {
-    fn update(
-        &mut self,
-        _dt: f32,
-        input: &InputState,
-        _bank: &SpriteBank,
-    ) -> SceneTransition {
+    fn update(&mut self, _dt: f32, input: &InputState, _bank: &SpriteBank) -> SceneTransition {
         if input.just_pressed(VirtualKey::Escape) || input.just_pressed(VirtualKey::M) {
             return SceneTransition::Pop;
         }
@@ -87,42 +93,50 @@ impl Scene for MapScene {
 
                 let explored = self.map_grid.is_explored(grid_c, grid_r);
 
-                let (ch, fg) = if is_colosseum {
-                    let norm_x = (c as f32 - (map_w as f32 * 0.5)) / (map_w as f32 * 0.44);
-                    let norm_y = (r as f32 - (map_h as f32 * 0.5)) / (map_h as f32 * 0.44);
-                    let dist_sq = norm_x * norm_x + norm_y * norm_y;
-                    let on_wall = (dist_sq - 1.0).abs() < 0.12;
-                    let in_arena = dist_sq <= 1.0;
-
-                    if on_wall {
-                        ('█', Palette::STONE_DARK)
-                    } else if !in_arena {
-                        (' ', Color::BLACK)
-                    } else if explored {
-                        ('·', Color::rgb(55, 65, 80))
-                    } else {
-                        ('░', Color::rgb(22, 25, 34))
-                    }
+                let (ch, fg, cell_bg) = if explored && !self.terrain.is_empty() {
+                    let i = grid_r * self.map_grid.width + grid_c;
+                    let color = self.terrain[i];
+                    let ink = Color::rgb(48, 58, 72).lerp(color, 0.66);
+                    ('·', ink.scale(1.43), Some(ink.scale(0.68)))
                 } else {
-                    // Rectangular gothic world boundaries with portal gaps
-                    let on_border_x = c == 0 || c == map_w - 1;
-                    let on_border_y = r == 0 || r == map_h - 1;
-                    let center_c = map_w / 2;
-                    let is_north_gate = r == 0 && (c as i32 - center_c as i32).abs() <= 2;
-                    let is_south_gate = r == map_h - 1 && (c as i32 - center_c as i32).abs() <= 2;
+                    let (ch, fg) = if is_colosseum {
+                        let norm_x = (c as f32 - (map_w as f32 * 0.5)) / (map_w as f32 * 0.44);
+                        let norm_y = (r as f32 - (map_h as f32 * 0.5)) / (map_h as f32 * 0.44);
+                        let dist_sq = norm_x * norm_x + norm_y * norm_y;
+                        let on_wall = (dist_sq - 1.0).abs() < 0.12;
+                        let in_arena = dist_sq <= 1.0;
 
-                    if (on_border_x || on_border_y) && !is_north_gate && !is_south_gate {
-                        ('█', Palette::STONE_COOL_DARK)
-                    } else if is_north_gate || is_south_gate {
-                        ('░', Palette::GOLD_TRIM)
-                    } else if explored {
-                        ('·', Color::rgb(60, 72, 88))
+                        if on_wall {
+                            ('█', Palette::STONE_DARK)
+                        } else if !in_arena {
+                            (' ', Color::BLACK)
+                        } else if explored {
+                            ('·', Color::rgb(55, 65, 80))
+                        } else {
+                            ('░', Color::rgb(22, 25, 34))
+                        }
                     } else {
-                        (' ', Color::rgb(14, 16, 22))
-                    }
+                        // Rectangular world boundary
+                        let on_border_x = c == 0 || c == map_w - 1;
+                        let on_border_y = r == 0 || r == map_h - 1;
+                        if on_border_x || on_border_y {
+                            ('█', Palette::STONE_COOL_DARK)
+                        } else if explored {
+                            ('·', Color::rgb(60, 72, 88))
+                        } else {
+                            (' ', Color::rgb(14, 16, 22))
+                        }
+                    };
+                    (ch, fg, bg)
                 };
 
-                ui.print(map_ox + c, map_oy + r, &ch.to_string(), fg, bg);
+                ui.print(
+                    map_ox + c,
+                    map_oy + r,
+                    ch.encode_utf8(&mut [0; 4]),
+                    fg,
+                    cell_bg,
+                );
             }
         }
 
@@ -130,16 +144,16 @@ impl Scene for MapScene {
         let to_map_coord = |wx: f32, wy: f32| -> (usize, usize) {
             let cx = ((wx / self.world_size.0) * map_w as f32) as usize;
             let cy = ((wy / self.world_size.1) * map_h as f32) as usize;
-            (
-                map_ox + cx.min(map_w - 1),
-                map_oy + cy.min(map_h - 1),
-            )
+            (map_ox + cx.min(map_w - 1), map_oy + cy.min(map_h - 1))
         };
+        let surveyed = |(x, y): (f32, f32)| self.map_grid.is_explored(x as usize, y as usize);
 
         // Gate / Fog Wall marker
-        if self.gate_pos.0 > 0.0 || self.gate_pos.1 > 0.0 {
+        if (self.gate_pos.0 > 0.0 || self.gate_pos.1 > 0.0)
+            && (is_colosseum || surveyed(self.gate_pos))
+        {
             let (gx, gy) = to_map_coord(self.gate_pos.0, self.gate_pos.1);
-            let gate_symbol = if is_colosseum { "⛩" } else { "🌫" };
+            let gate_symbol = if is_colosseum { "⛩" } else { "↑" };
             ui.print_bold(gx, gy, gate_symbol, Palette::GOLD_TRIM, bg);
         }
 
@@ -151,8 +165,21 @@ impl Scene for MapScene {
 
         // NPCs
         for &(abbr, pos, col) in &self.npc_positions {
+            if !is_colosseum && !surveyed(pos) {
+                continue;
+            }
             let (nx, ny) = to_map_coord(pos.0, pos.1);
             ui.print_bold(nx, ny, abbr, col, bg);
+        }
+
+        let discovered: Vec<_> = self
+            .landmarks
+            .iter()
+            .filter(|landmark| surveyed(landmark.position))
+            .collect();
+        for (i, landmark) in discovered.iter().enumerate() {
+            let (x, y) = to_map_coord(landmark.position.0, landmark.position.1);
+            ui.print_bold(x, y, &(i + 1).to_string(), Palette::MAGE_CYAN, bg);
         }
 
         // Player marker with directional arrow
@@ -181,7 +208,7 @@ impl Scene for MapScene {
         let explore_pct = (explored_cells * 100) / total_cells;
 
         // Right side: Map Legend & Telemetry
-        ui.print_bold(legend_x + 1, py + 2, "MAP & TELEMETRY", Palette::TEXT_GOLD, bg);
+        ui.print_bold(legend_x + 1, py + 2, "EXPLORATION", Palette::TEXT_GOLD, bg);
 
         // Progress bar
         let bar_width = 14;
@@ -196,19 +223,78 @@ impl Scene for MapScene {
         ui.print_bold(legend_x + 1, py + 5, &bar_str, Palette::MAGE_CYAN, bg);
 
         ui.print(legend_x + 1, py + 7, "MARKERS", Palette::TEXT_BRIGHT, bg);
-        ui.print(legend_x + 1, py + 9, "▶ / ▲ Player Pos", Color::rgb(255, 235, 120), bg);
-        ui.print(legend_x + 1, py + 11, "🔥    Ashen Bonfire", Palette::BONFIRE_YELLOW, bg);
+        ui.print(
+            legend_x + 1,
+            py + 9,
+            "▶ / ▲ Player Pos",
+            Color::rgb(255, 235, 120),
+            bg,
+        );
+        ui.print(
+            legend_x + 1,
+            py + 11,
+            "🔥    Ashen Bonfire",
+            Palette::BONFIRE_YELLOW,
+            bg,
+        );
         if is_colosseum {
-            ui.print(legend_x + 1, py + 13, "⛩    Gate of Trials", Palette::GOLD_TRIM, bg);
-            ui.print(legend_x + 1, py + 15, "F    Firekeeper", Palette::BONFIRE_ORANGE, bg);
-            ui.print(legend_x + 1, py + 17, "B    Blacksmith", Palette::BONFIRE_RED, bg);
-            ui.print(legend_x + 1, py + 19, "A    Adventurer", Palette::MAGE_CYAN, bg);
-            ui.print(legend_x + 1, py + 21, "W    Shady Witch", Color::rgb(190, 80, 245), bg);
+            ui.print(
+                legend_x + 1,
+                py + 13,
+                "⛩    Gate of Trials",
+                Palette::GOLD_TRIM,
+                bg,
+            );
+            ui.print(
+                legend_x + 1,
+                py + 15,
+                "F    Firekeeper",
+                Palette::BONFIRE_ORANGE,
+                bg,
+            );
+            ui.print(
+                legend_x + 1,
+                py + 17,
+                "B    Blacksmith",
+                Palette::BONFIRE_RED,
+                bg,
+            );
+            ui.print(
+                legend_x + 1,
+                py + 19,
+                "A    Adventurer",
+                Palette::MAGE_CYAN,
+                bg,
+            );
+            ui.print(
+                legend_x + 1,
+                py + 21,
+                "W    Shady Witch",
+                Color::rgb(190, 80, 245),
+                bg,
+            );
         } else {
-            ui.print(legend_x + 1, py + 13, "🌫    Shimmering Fog", Palette::GOLD_TRIM, bg);
-            ui.print(legend_x + 1, py + 15, "·    Explored Path", Color::rgb(60, 72, 88), bg);
-            ui.print(legend_x + 1, py + 17, "░    Passage Gate", Palette::GOLD_TRIM, bg);
-            ui.print(legend_x + 1, py + 19, "█    Perimeter Wall", Palette::STONE_COOL_DARK, bg);
+            ui.print(
+                legend_x + 1,
+                py + 13,
+                "↑ ↓  Fog Passages",
+                Palette::GOLD_TRIM,
+                bg,
+            );
+            ui.print(
+                legend_x + 1,
+                py + 15,
+                "·    Surveyed Terrain",
+                Color::rgb(115, 130, 148),
+                bg,
+            );
+            if !discovered.is_empty() {
+                ui.print_bold(legend_x + 1, py + 18, "LANDMARKS", Palette::TEXT_BRIGHT, bg);
+            }
+            for (i, landmark) in discovered.iter().take(ph.saturating_sub(26)).enumerate() {
+                let label = format!("{}  {}", i + 1, landmark.name);
+                ui.print(legend_x + 1, py + 20 + i, &label, Palette::MAGE_CYAN, bg);
+            }
         }
 
         ui.print(
@@ -221,7 +307,10 @@ impl Scene for MapScene {
         ui.print(
             legend_x + 1,
             py + ph.saturating_sub(4),
-            &format!("Coord: ({:.0}, {:.0})", self.player_pos.0, self.player_pos.1),
+            &format!(
+                "Coord: ({:.0}, {:.0})",
+                self.player_pos.0, self.player_pos.1
+            ),
             Palette::TEXT_GOLD,
             bg,
         );

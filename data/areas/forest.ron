@@ -10,9 +10,9 @@ ForestAreaConfig(
             id: Chapel,
             name: "The Desecrated Chapel",
             subtitle: "Resting place of forgotten saints, now swarming with carrion and rot",
-            width: 440,
-            height: 320,
-            ambient_color: (30, 32, 44),
+            width: 630,
+            height: 405,
+            ambient_color: (81, 87, 102),
             bonfire: Some((
                 x: 220.0,
                 y: 260.0,
@@ -21,16 +21,29 @@ ForestAreaConfig(
             player_spawn: (220.0, 240.0),
             colosseum_gate: Some((220.0, 305.0)),
             fog_wall: Some((
-                x: 220.0,
-                y: 24.0,
-                width: 38.0,
+                x: 580.0,
+                y: 83.0,
+                width: 24.0,
                 target_part: AutumnWoods,
-                target_spawn: (240.0, 310.0),
+                target_spawn: (595.0, 345.0),
                 prompt: "Traverse Fog Wall to The Autumnal Woods",
             )),
             return_fog_wall: None,
             stage_center: None,
             stage_radius: None,
+            trails: [
+                [(220.0, 304.0), (220.0, 253.0), (218.0, 177.0), (220.0, 90.0), (245.0, 71.0), (236.0, 32.0), (220.0, 24.0)],
+                [(220.0, 253.0), (156.0, 238.0), (112.0, 211.0), (116.0, 157.0), (77.0, 107.0), (75.0, 80.0), (137.0, 71.0), (210.0, 78.0), (218.0, 90.0)],
+                [(218.0, 177.0), (221.0, 198.0), (302.0, 200.0), (300.0, 181.0), (362.0, 158.0), (406.0, 143.0), (419.0, 132.0), (419.0, 105.0), (385.0, 95.0), (325.0, 68.0), (245.0, 71.0)],
+                [(302.0, 200.0), (372.0, 211.0), (457.0, 204.0), (498.0, 222.0), (532.0, 248.0), (561.0, 210.0), (562.0, 163.0), (572.0, 120.0)],
+                [(532.0, 248.0), (543.0, 302.0), (497.0, 346.0), (402.0, 341.0), (313.0, 327.0), (220.0, 290.0)],
+                [(419.0, 132.0), (469.0, 121.0), (524.0, 127.0), (572.0, 120.0)],
+            ],
+            landmarks: [
+                (name: "Fallen Belfry", position: (75.0, 80.0)),
+                (name: "East Ossuary", position: (385.0, 95.0)),
+                (name: "Bellcrypt Garden", position: (532.0, 248.0)),
+            ],
             torches: [
                 (x: 180.0, y: 80.0, radius: 46.0, intensity: 0.85, color: (255, 150, 40), flicker: 0.08),
                 (x: 260.0, y: 80.0, radius: 46.0, intensity: 0.85, color: (255, 150, 40), flicker: 0.08),
@@ -40,6 +53,8 @@ ForestAreaConfig(
                 (x: 300.0, y: 220.0, radius: 42.0, intensity: 0.78, color: (255, 140, 35), flicker: 0.07),
                 (x: 80.0, y: 120.0, radius: 44.0, intensity: 0.80, color: (220, 160, 50), flicker: 0.08),
                 (x: 360.0, y: 120.0, radius: 44.0, intensity: 0.80, color: (220, 160, 50), flicker: 0.08),
+                (x: 531.0, y: 245.0, radius: 42.0, intensity: 0.82, color: (204, 150, 94), flicker: 0.045),
+                (x: 572.0, y: 114.0, radius: 42.0, intensity: 0.82, color: (140, 164, 195), flicker: 0.045),
             ],
             props: [
                 // Gothic Altar at head of nave
@@ -92,6 +107,17 @@ ForestAreaConfig(
                 (x: 350, y: 255, prop_type: RottingCorpse),
                 (x: 150, y: 270, prop_type: RottingCorpse),
                 (x: 290, y: 270, prop_type: RottingCorpse),
+
+                // Outlying paths and recesses
+                (x: 481, y: 161, prop_type: ChapelArch),
+                (x: 510, y: 187, prop_type: GraveStone),
+                (x: 548, y: 251, prop_type: GraveStone),
+                (x: 527, y: 271, prop_type: RottingCorpse),
+                (x: 561, y: 47, prop_type: BrokenColumn),
+                (x: 591, y: 50, prop_type: ChapelArch),
+                (x: 546, y: 73, prop_type: FallenArchRubble),
+                (x: 493, y: 287, prop_type: GraveStone),
+                (x: 466, y: 301, prop_type: ChapelPew),
             ],
             enemy_spawns: [
                 // Cemetery Solo Patrol
@@ -111,6 +137,8 @@ ForestAreaConfig(
                 (kind: Fly, x: 240.0, y: 120.0),
                 // High Altar Guardian
                 (kind: Worm, x: 220.0, y: 65.0),
+                (kind: Fly, x: 504.0, y: 223.0),
+                (kind: Worm, x: 558.0, y: 267.0),
             ],
             ground_items: [
                 (
@@ -158,6 +186,15 @@ ForestAreaConfig(
                     description: "A crystal phial holding 250 restless souls.",
                     category: "Consumable",
                 ),
+                (
+                    x: 532.0,
+                    y: 248.0,
+                    name: "Titanite Shard",
+                    count: 2,
+                    rarity: Uncommon,
+                    description: "Reinforcing stone wrapped in a weathered bell keeper's cloth.",
+                    category: "Material",
+                ),
             ],
         ),
 
@@ -170,9 +207,9 @@ ForestAreaConfig(
             id: AutumnWoods,
             name: "The Autumnal Woods",
             subtitle: "Golden rust canopies, crumbling sepulchres, and restless bones",
-            width: 480,
-            height: 340,
-            ambient_color: (46, 36, 26),
+            width: 690,
+            height: 435,
+            ambient_color: (97, 91, 84),
             bonfire: Some((
                 x: 240.0,
                 y: 280.0,
@@ -181,23 +218,36 @@ ForestAreaConfig(
             player_spawn: (240.0, 260.0),
             colosseum_gate: None,
             fog_wall: Some((
-                x: 240.0,
-                y: 24.0,
-                width: 38.0,
+                x: 62.0,
+                y: 44.0,
+                width: 24.0,
                 target_part: DeepForest,
-                target_spawn: (260.0, 350.0),
+                target_spawn: (77.0, 438.0),
                 prompt: "Traverse Fog Wall to The Gloomwood Deep",
             )),
             return_fog_wall: Some((
-                x: 240.0,
-                y: 325.0,
-                width: 38.0,
+                x: 595.0,
+                y: 363.0,
+                width: 24.0,
                 target_part: Chapel,
-                target_spawn: (220.0, 42.0),
+                target_spawn: (580.0, 102.0),
                 prompt: "Traverse Fog Wall to The Desecrated Chapel",
             )),
             stage_center: None,
             stage_radius: None,
+            trails: [
+                [(240.0, 324.0), (246.0, 273.0), (232.0, 219.0), (239.0, 161.0), (263.0, 114.0), (240.0, 71.0), (240.0, 24.0)],
+                [(246.0, 273.0), (166.0, 252.0), (179.0, 222.0), (179.0, 170.0), (120.0, 155.0), (74.0, 123.0), (70.0, 65.0), (158.0, 65.0), (240.0, 71.0)],
+                [(232.0, 219.0), (294.0, 263.0), (370.0, 260.0), (422.0, 237.0), (420.0, 190.0), (455.0, 189.0), (456.0, 151.0), (396.0, 132.0), (336.0, 117.0), (263.0, 114.0)],
+                [(455.0, 189.0), (503.0, 194.0), (552.0, 182.0), (603.0, 174.0), (638.0, 220.0), (635.0, 275.0), (591.0, 322.0)],
+                [(246.0, 273.0), (256.0, 304.0), (258.0, 338.0), (304.0, 345.0), (362.0, 366.0), (453.0, 370.0), (526.0, 354.0), (591.0, 322.0)],
+                [(638.0, 220.0), (598.0, 267.0), (535.0, 276.0), (477.0, 248.0), (422.0, 237.0)],
+            ],
+            landmarks: [
+                (name: "Lost Caravan", position: (120.0, 155.0)),
+                (name: "Sunken Sepulchre", position: (420.0, 190.0)),
+                (name: "Amber Overlook", position: (603.0, 174.0)),
+            ],
             torches: [
                 (x: 210.0, y: 250.0, radius: 46.0, intensity: 0.82, color: (255, 160, 45), flicker: 0.08),
                 (x: 270.0, y: 250.0, radius: 46.0, intensity: 0.82, color: (255, 160, 45), flicker: 0.08),
@@ -205,6 +255,10 @@ ForestAreaConfig(
                 (x: 330.0, y: 160.0, radius: 42.0, intensity: 0.78, color: (255, 150, 40), flicker: 0.07),
                 (x: 210.0, y: 90.0, radius: 44.0, intensity: 0.80, color: (255, 150, 40), flicker: 0.08),
                 (x: 270.0, y: 90.0, radius: 44.0, intensity: 0.80, color: (255, 150, 40), flicker: 0.08),
+                (x: 126.0, y: 157.0, radius: 35.0, intensity: 0.62, color: (238, 157, 78), flicker: 0.07),
+                (x: 421.0, y: 185.0, radius: 38.0, intensity: 0.66, color: (177, 192, 222), flicker: 0.03),
+                (x: 604.0, y: 175.0, radius: 42.0, intensity: 0.82, color: (253, 156, 76), flicker: 0.045),
+                (x: 588.0, y: 330.0, radius: 42.0, intensity: 0.82, color: (157, 171, 201), flicker: 0.045),
             ],
             props: [
                 // Western Birch Grove & Abandoned Caravan
@@ -231,6 +285,9 @@ ForestAreaConfig(
                 (x: 370, y: 180, prop_type: WoodenFence),
                 (x: 320, y: 140, prop_type: FallenLog),
                 (x: 380, y: 220, prop_type: FallenLog),
+                (x: 397, y: 152, prop_type: GraveStone),
+                (x: 430, y: 154, prop_type: GraveStone),
+                (x: 412, y: 139, prop_type: BrokenColumn),
 
                 // Path Boundary Flankers & Gateposts
                 (x: 190, y: 120, prop_type: AutumnTree),
@@ -240,6 +297,19 @@ ForestAreaConfig(
                 (x: 210, y: 300, prop_type: WoodenFence),
                 (x: 270, y: 300, prop_type: WoodenFence),
                 (x: 150, y: 130, prop_type: FallenLog),
+
+                // Outlying paths and recesses
+                (x: 506, y: 119, prop_type: AutumnTree),
+                (x: 554, y: 123, prop_type: AutumnTree),
+                (x: 601, y: 115, prop_type: AutumnTree),
+                (x: 640, y: 163, prop_type: AutumnTree),
+                (x: 523, y: 218, prop_type: AutumnTree),
+                (x: 569, y: 221, prop_type: FallenLog),
+                (x: 556, y: 337, prop_type: AutumnTree),
+                (x: 614, y: 326, prop_type: AutumnTree),
+                (x: 32, y: 17, prop_type: AutumnTree),
+                (x: 75, y: 18, prop_type: BrokenColumn),
+                (x: 655, y: 270, prop_type: BrokenCart),
             ],
             enemy_spawns: [
                 // Solitary Trail Patrol
@@ -262,6 +332,8 @@ ForestAreaConfig(
                 (kind: Skeleton, x: 210.0, y: 70.0),
                 (kind: Skeleton, x: 270.0, y: 70.0),
                 (kind: Sludge, x: 240.0, y: 85.0),
+                (kind: Skeleton, x: 575.0, y: 155.0),
+                (kind: Sludge, x: 615.0, y: 203.0),
             ],
             ground_items: [
                 (
@@ -309,6 +381,15 @@ ForestAreaConfig(
                     description: "A dense cluster of 400 souls adrift beneath fallen leaves.",
                     category: "Consumable",
                 ),
+                (
+                    x: 603.0,
+                    y: 174.0,
+                    name: "Autumn Bark Salve",
+                    count: 2,
+                    rarity: Common,
+                    description: "An old hunter's remedy left beneath the amber branches.",
+                    category: "Consumable",
+                ),
             ],
         ),
 
@@ -321,9 +402,9 @@ ForestAreaConfig(
             id: DeepForest,
             name: "The Gloomwood Deep",
             subtitle: "Suffocating mire, twisted roots, and foul predators in the dark",
-            width: 520,
-            height: 380,
-            ambient_color: (16, 26, 24),
+            width: 735,
+            height: 480,
+            ambient_color: (67, 81, 82),
             bonfire: Some((
                 x: 260.0,
                 y: 320.0,
@@ -332,23 +413,37 @@ ForestAreaConfig(
             player_spawn: (260.0, 300.0),
             colosseum_gate: None,
             fog_wall: Some((
-                x: 260.0,
-                y: 24.0,
-                width: 40.0,
+                x: 680.0,
+                y: 94.0,
+                width: 26.0,
                 target_part: CastleKeep,
-                target_spawn: (240.0, 310.0),
+                target_spawn: (547.0, 329.0),
                 prompt: "Traverse Fog Wall to The Dread Keep",
             )),
             return_fog_wall: Some((
-                x: 260.0,
-                y: 365.0,
-                width: 40.0,
+                x: 77.0,
+                y: 415.0,
+                width: 24.0,
                 target_part: AutumnWoods,
-                target_spawn: (240.0, 42.0),
+                target_spawn: (595.0, 345.0),
                 prompt: "Traverse Fog Wall to The Autumnal Woods",
             )),
             stage_center: None,
             stage_radius: None,
+            trails: [
+                [(260.0, 365.0), (260.0, 319.0), (249.0, 258.0), (272.0, 181.0), (252.0, 128.0), (260.0, 74.0), (260.0, 24.0)],
+                [(249.0, 258.0), (190.0, 266.0), (141.0, 237.0), (95.0, 215.0), (117.0, 218.0), (112.0, 150.0), (72.0, 116.0), (75.0, 55.0), (164.0, 57.0), (260.0, 74.0)],
+                [(249.0, 258.0), (320.0, 275.0), (379.0, 294.0), (429.0, 291.0), (440.0, 260.0), (448.0, 205.0), (429.0, 150.0), (420.0, 65.0), (331.0, 52.0), (260.0, 74.0)],
+                [(448.0, 205.0), (450.0, 227.0), (488.0, 229.0), (512.0, 219.0), (556.0, 256.0), (595.0, 276.0), (642.0, 239.0), (647.0, 186.0), (665.0, 128.0)],
+                [(331.0, 52.0), (410.0, 35.0), (493.0, 35.0), (563.0, 57.0), (617.0, 94.0), (665.0, 128.0)],
+                [(595.0, 276.0), (568.0, 331.0), (497.0, 363.0), (402.0, 393.0), (276.0, 411.0), (181.0, 425.0), (109.0, 394.0)],
+                [(249.0, 258.0), (269.0, 347.0), (276.0, 411.0)],
+            ],
+            landmarks: [
+                (name: "Spore Hollow", position: (95.0, 215.0)),
+                (name: "Sentinel Cairn", position: (420.0, 65.0)),
+                (name: "Moonroot Pools", position: (595.0, 276.0)),
+            ],
             torches: [
                 // Fungal bioluminescent pools of radiant light
                 (x: 110.0, y: 90.0, radius: 52.0, intensity: 0.92, color: (65, 235, 175), flicker: 0.05),
@@ -356,6 +451,9 @@ ForestAreaConfig(
                 (x: 410.0, y: 110.0, radius: 52.0, intensity: 0.92, color: (40, 185, 245), flicker: 0.05),
                 (x: 420.0, y: 240.0, radius: 52.0, intensity: 0.92, color: (40, 185, 245), flicker: 0.05),
                 (x: 260.0, y: 170.0, radius: 50.0, intensity: 0.88, color: (75, 240, 165), flicker: 0.05),
+                (x: 587.0, y: 267.0, radius: 42.0, intensity: 0.82, color: (94, 223, 194), flicker: 0.045),
+                (x: 661.0, y: 128.0, radius: 42.0, intensity: 0.82, color: (111, 166, 206), flicker: 0.045),
+                (x: 108.0, y: 388.0, radius: 42.0, intensity: 0.82, color: (85, 162, 143), flicker: 0.045),
             ],
             props: [
                 // Ancient Gnarled Canopy Trees
@@ -376,6 +474,8 @@ ForestAreaConfig(
                 (x: 405, y: 105, prop_type: GlowingMushrooms),
                 (x: 415, y: 235, prop_type: GlowingMushrooms),
                 (x: 255, y: 165, prop_type: GlowingMushrooms),
+                (x: 407, y: 61, prop_type: GlowingMushrooms),
+                (x: 423, y: 30, prop_type: HeadlessGladiator),
 
                 // Dense Root Briars & Thickets
                 (x: 120, y: 110, prop_type: RootBriar),
@@ -392,6 +492,19 @@ ForestAreaConfig(
                 (x: 370, y: 180, prop_type: RottenStump),
                 (x: 220, y: 270, prop_type: RottenStump),
                 (x: 300, y: 270, prop_type: RottenStump),
+
+                // Outlying paths and recesses
+                (x: 499, y: 162, prop_type: GnarledTree),
+                (x: 539, y: 181, prop_type: GlowingMushrooms),
+                (x: 570, y: 254, prop_type: GlowingMushrooms),
+                (x: 611, y: 272, prop_type: RottenStump),
+                (x: 659, y: 208, prop_type: GnarledTree),
+                (x: 633, y: 49, prop_type: GnarledTree),
+                (x: 688, y: 55, prop_type: RootBriar),
+                (x: 650, y: 102, prop_type: GlowingMushrooms),
+                (x: 50, y: 360, prop_type: GnarledTree),
+                (x: 94, y: 370, prop_type: RottenStump),
+                (x: 428, y: 360, prop_type: GlowingMushrooms),
             ],
             enemy_spawns: [
                 // Southwestern Mushroom Grove Swarm (Flies)
@@ -418,6 +531,9 @@ ForestAreaConfig(
                 // Northeastern Thicket Lurkers
                 (kind: Sludge, x: 400.0, y: 90.0),
                 (kind: Fly, x: 430.0, y: 80.0),
+                (kind: Fly, x: 585.0, y: 244.0),
+                (kind: Sludge, x: 623.0, y: 285.0),
+                (kind: Worm, x: 502.0, y: 336.0),
             ],
             ground_items: [
                 (
@@ -465,6 +581,15 @@ ForestAreaConfig(
                     description: "Ancient slumbering titan soul yielding 750 souls.",
                     category: "Consumable",
                 ),
+                (
+                    x: 595.0,
+                    y: 276.0,
+                    name: "Bioluminescent Spore Flask",
+                    count: 2,
+                    rarity: Uncommon,
+                    description: "Collected where moonlight filters through the flooded roots.",
+                    category: "Consumable",
+                ),
             ],
         ),
 
@@ -477,27 +602,40 @@ ForestAreaConfig(
             id: CastleKeep,
             name: "The Dread Keep",
             subtitle: "Beneath the broken throne, the roots still breathe",
-            width: 480,
-            height: 340,
-            ambient_color: (26, 20, 36),
+            width: 665,
+            height: 425,
+            ambient_color: (77, 75, 94),
             bonfire: Some((
                 x: 240.0,
                 y: 290.0,
                 name: "Dread Keep Antechamber Bonfire",
             )),
             player_spawn: (240.0, 270.0),
-            colosseum_gate: Some((240.0, 24.0)),
+            colosseum_gate: Some((596.0, 89.0)),
             fog_wall: None,
             return_fog_wall: Some((
-                x: 240.0,
-                y: 325.0,
-                width: 40.0,
+                x: 547.0,
+                y: 346.0,
+                width: 26.0,
                 target_part: DeepForest,
-                target_spawn: (260.0, 42.0),
+                target_spawn: (680.0, 113.0),
                 prompt: "Traverse Fog Wall to The Gloomwood Deep",
             )),
             stage_center: Some((240.0, 150.0)),
             stage_radius: Some(68.0),
+            trails: [
+                [(240.0, 325.0), (240.0, 278.0), (240.0, 222.0)],
+                [(240.0, 273.0), (173.0, 266.0), (102.0, 243.0), (75.0, 165.0), (62.0, 163.0), (68.0, 139.0), (108.0, 103.0), (155.0, 57.0), (240.0, 48.0), (240.0, 24.0)],
+                [(240.0, 273.0), (315.0, 265.0), (380.0, 226.0), (389.0, 181.0), (410.0, 169.0), (383.0, 170.0), (382.0, 141.0), (388.0, 111.0), (343.0, 63.0), (240.0, 48.0)],
+                [(380.0, 226.0), (449.0, 235.0), (492.0, 272.0), (545.0, 302.0), (580.0, 261.0), (568.0, 207.0), (585.0, 167.0), (577.0, 121.0)],
+                [(240.0, 273.0), (276.0, 333.0), (361.0, 369.0), (453.0, 376.0), (501.0, 340.0), (545.0, 302.0)],
+                [(343.0, 63.0), (403.0, 63.0), (462.0, 86.0), (506.0, 122.0), (577.0, 121.0)],
+            ],
+            landmarks: [
+                (name: "West Armory", position: (75.0, 165.0)),
+                (name: "East Bastion", position: (410.0, 169.0)),
+                (name: "Cistern Court", position: (545.0, 302.0)),
+            ],
             torches: [
                 // Roaring castle wall braziers casting violet/amber illumination
                 (x: 160.0, y: 100.0, radius: 56.0, intensity: 0.95, color: (255, 140, 40), flicker: 0.09),
@@ -508,6 +646,8 @@ ForestAreaConfig(
                 (x: 390.0, y: 180.0, radius: 48.0, intensity: 0.85, color: (230, 120, 50), flicker: 0.08),
                 // Center stage spotlight
                 (x: 240.0, y: 150.0, radius: 54.0, intensity: 0.75, color: (180, 195, 245), flicker: 0.04),
+                (x: 535.0, y: 278.0, radius: 42.0, intensity: 0.82, color: (255, 148, 73), flicker: 0.045),
+                (x: 580.0, y: 112.0, radius: 42.0, intensity: 0.82, color: (148, 165, 213), flicker: 0.045),
             ],
             props: [
                 // Grand Gothic Castle Columns flanking stage
@@ -541,6 +681,22 @@ ForestAreaConfig(
                 (x: 370, y: 80, prop_type: CastleBanner),
                 (x: 110, y: 220, prop_type: CastleBanner),
                 (x: 370, y: 220, prop_type: CastleBanner),
+                (x: 35, y: 134, prop_type: WeaponRack),
+                (x: 68, y: 132, prop_type: CastleBanner),
+                (x: 407, y: 129, prop_type: GargoyleStatue),
+                (x: 428, y: 144, prop_type: CastleBanner),
+
+                // Outlying paths and recesses
+                (x: 469, y: 188, prop_type: CastlePillar),
+                (x: 516, y: 246, prop_type: CastleBrazier),
+                (x: 560, y: 223, prop_type: CastleBanner),
+                (x: 609, y: 249, prop_type: GargoyleStatue),
+                (x: 523, y: 330, prop_type: CastleBanner),
+                (x: 563, y: 320, prop_type: CastlePillar),
+                (x: 571, y: 48, prop_type: CastlePillar),
+                (x: 605, y: 48, prop_type: CastlePillar),
+                (x: 583, y: 58, prop_type: CastleBanner),
+                (x: 446, y: 314, prop_type: CastlePillar),
             ],
             enemy_spawns: [],
             ground_items: [
@@ -588,6 +744,15 @@ ForestAreaConfig(
                     rarity: Mythic,
                     description: "Colossal soul orb thrumming with dark energy. Grants 1200 souls.",
                     category: "Consumable",
+                ),
+                (
+                    x: 545.0,
+                    y: 302.0,
+                    name: "Titanite Chunk",
+                    count: 1,
+                    rarity: Mythic,
+                    description: "A forged wedge lost among the cistern's broken pillars.",
+                    category: "Material",
                 ),
             ],
         ),

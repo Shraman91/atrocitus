@@ -4,6 +4,7 @@ use super::equipment::LayeredGear;
 use super::particles::ParticleSystem;
 use super::world::{Collider, World};
 use crate::assets::palette::Palette;
+use crate::engine::audio::{SoundCue, play};
 use crate::assets::sprites::{Direction4, SpriteBank};
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
@@ -16,6 +17,8 @@ pub const PLAYER_RUN_SPEED: f32 = 86.0;
 pub const ROLL_DURATION: f32 = 0.38;
 pub const ROLL_COOLDOWN: f32 = 0.48;
 pub const ROLL_DISTANCE: f32 = 68.0;
+const BLOCK_FEEDBACK_DURATION: f32 = 0.8;
+const BLOCK_IMPACT_INTERVAL: f32 = 0.22;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerAttackKind {
@@ -72,6 +75,9 @@ pub struct Player {
     pub attack_kind: PlayerAttackKind,
     pub attack_timer: f32,
     pub attack_duration: f32,
+    attack_recovery: f32,
+    attack_angle: f32,
+    melee_arc: Option<(f32, f32)>,
     pub attack_hitbox_spawned: bool,
     pub attack_buffered: bool,
     pub hit_enemies_this_attack: Vec<usize>,
@@ -79,6 +85,7 @@ pub struct Player {
     pub combo_window_timer: f32,
     pub secondary_cooldown: f32,
     pub is_blocking: bool,
+    pub block_feedback_timer: f32,
     pub backstab_buff_timer: f32,
     pub corpse_channel_timer: f32,
     pub corpse_channel_target: Option<usize>,
@@ -135,6 +142,9 @@ impl Player {
             attack_kind: PlayerAttackKind::Primary(0),
             attack_timer: 0.0,
             attack_duration: 0.0,
+            attack_recovery: 0.0,
+            attack_angle: 0.0,
+            melee_arc: None,
             attack_hitbox_spawned: false,
             attack_buffered: false,
             hit_enemies_this_attack: Vec::with_capacity(8),
@@ -142,6 +152,7 @@ impl Player {
             combo_window_timer: 0.0,
             secondary_cooldown: 0.0,
             is_blocking: false,
+            block_feedback_timer: 0.0,
             backstab_buff_timer: 0.0,
             corpse_channel_timer: 0.0,
             corpse_channel_target: None,
@@ -152,6 +163,10 @@ impl Player {
 
     pub fn set_class(&mut self, class: Option<ClassKind>) {
         self.equipped_class = class;
+    }
+
+    pub fn recovering_attack(&self) -> bool {
+        self.attack_recovery > 0.
     }
 
     pub fn get_collider(&self) -> Collider {
@@ -211,6 +226,7 @@ impl Player {
         }
 
         let mut final_damage = damage;
+        let mut blocked = false;
         let dx = attack_origin.0 - self.x;
         let dy = attack_origin.1 - self.y;
         let dist = (dx * dx + dy * dy).sqrt().max(0.01);
@@ -225,17 +241,22 @@ impl Player {
             if dot > 0.2 {
                 // Frontal block! 80% damage reduction
                 final_damage = ((damage as f32) * (1.-self.shield_reduction)).round() as i32;
-                self.hit_stop = 4;
-                self.screen_shake.add(0.25);
-                floating_texts.push(FloatingText::new(
-                    self.x,
-                    self.y - 28.0,
-                    "BLOCKED!",
-                    Palette::TEXT_GOLD,
-                    0.8,
-                ));
-                for _ in 0..6 {
-                    particles.spawn_spark(self.x + facing_x * 8.0, self.y - 12.0, -facing_x * 12.0, -facing_y * 12.0);
+                blocked = true;
+                // Sustained contact is tested every tick. Replaying hit-stop here on every
+                // absorbed contact would keep the player frozen inside the enemy.
+                if self.block_feedback_timer <= BLOCK_FEEDBACK_DURATION - BLOCK_IMPACT_INTERVAL {
+                    self.hit_stop = 4;
+                    self.screen_shake.add(0.25);
+                    self.block_feedback_timer = BLOCK_FEEDBACK_DURATION;
+                    play(SoundCue::ShieldBlock);
+                    for _ in 0..6 {
+                        particles.spawn_spark(
+                            self.x + facing_x * 8.0,
+                            self.y - 12.0,
+                            -facing_x * 12.0,
+                            -facing_y * 12.0,
+                        );
+                    }
                 }
                 if final_damage == 0 {
                     return false;
@@ -244,6 +265,9 @@ impl Player {
         }
 
         final_damage = (final_damage as f32 * (1. - 0.09 * self.armor_guard as f32)).round() as i32;
+        if !blocked && final_damage > 0 {
+            play(SoundCue::PlayerHurt);
+        }
         self.hp = (self.hp - final_damage).max(0);
         self.i_frames_timer=self.post_damage_iframes;
         self.flinch_timer = 0.20;
@@ -315,7 +339,13 @@ impl Player {
         self.is_dead = false;
         self.death_timer = 0.0;
         self.is_attacking = false;
+        self.attack_recovery = 0.0;
+        self.attack_buffered = false;
+        self.combo_step = 0;
+        self.combo_window_timer = 0.0;
+        self.is_charging_nova = false;
         self.is_blocking = false;
+        self.block_feedback_timer = 0.0;
         self.flinch_timer = 0.0;
     }
 
@@ -378,6 +408,7 @@ impl Player {
         particles: &mut ParticleSystem,
         combat_data: &CombatData,
     ) {
+        self.block_feedback_timer = (self.block_feedback_timer - dt).max(0.0);
         // Hit-stop frames freeze player action
         if self.hit_stop > 0 {
             self.hit_stop -= 1;
@@ -475,6 +506,7 @@ impl Player {
         }
 
         // Combo window timer
+        self.attack_recovery = (self.attack_recovery - dt).max(0.0);
         if self.combo_window_timer > 0.0 {
             self.combo_window_timer -= dt;
             if self.combo_window_timer <= 0.0 {
@@ -483,7 +515,7 @@ impl Player {
         }
 
         // Mouse facing hysteresis
-        if !self.is_rolling && input.mouse_ever_detected {
+        if !self.is_rolling && !self.is_attacking && input.mouse_ever_detected {
             let aim_dx = mouse_world.0 - self.x;
             let aim_dy = mouse_world.1 - self.y;
             if aim_dx * aim_dx + aim_dy * aim_dy >= 144.0 {
@@ -513,9 +545,13 @@ impl Player {
 
         // Knight Shield Block (Hold RMB)
         if self.equipped_class == Some(ClassKind::Knight) {
-            self.is_blocking = input.mouse_right_held && !self.is_rolling && !self.is_attacking;
+            self.is_blocking = input.mouse_right_held && !self.is_rolling && !self.is_attacking
+                && self.attack_recovery <= 0.0;
         } else {
             self.is_blocking = false;
+        }
+        if self.is_blocking {
+            self.attack_buffered = false;
         }
 
         // Mage Nova Charging
@@ -529,7 +565,10 @@ impl Player {
                 0.0,
             );
             if self.nova_charge_timer <= 0.0 {
+                play(SoundCue::SpellCast);
                 self.is_charging_nova = false;
+                self.attack_recovery = 0.24;
+                self.hit_enemies_this_attack.clear();
                 self.secondary_cooldown = combat_data.mage.nova_cooldown;
                 self.mana -= combat_data.mage.nova_mana_cost;
                 self.screen_shake.add(0.65);
@@ -561,7 +600,8 @@ impl Player {
         }
 
         // Process Secondary Skill (RMB)
-        if input.mouse_right_just_pressed && !self.is_rolling && !self.is_attacking && self.secondary_cooldown <= 0.0 {
+        if input.mouse_right_just_pressed && !self.is_rolling && !self.is_attacking
+            && self.attack_recovery <= 0.0 && self.secondary_cooldown <= 0.0 {
             match self.equipped_class {
                 Some(ClassKind::Knight) => {
                     // Handled above via is_blocking hold
@@ -574,6 +614,7 @@ impl Player {
                 }
                 Some(ClassKind::Assassin) => {
                     // Shadowstep blink
+                    play(SoundCue::Dodge);
                     self.secondary_cooldown = combat_data.assassin.shadowstep_cooldown;
                     for _ in 0..6 {
                         particles.spawn_dust(self.x, self.y - 8.0);
@@ -600,6 +641,7 @@ impl Player {
                 }
                 Some(ClassKind::Hunter) => {
                     // Pistol-Sword Flintlock Shot (High band)
+                    play(SoundCue::Flintlock);
                     self.secondary_cooldown = combat_data.hunter.flintlock_cooldown;
                     let shot_speed = combat_data.hunter.flintlock_speed;
                     projectiles.push(Projectile {
@@ -609,8 +651,8 @@ impl Player {
                         vy: aim_norm.1 * shot_speed,
                         band: HeightBand::High,
                         damage: combat_data.hunter.flintlock_damage,
-                        lifespan: combat_data.hunter.flintlock_range / shot_speed,
-                        max_lifespan: combat_data.hunter.flintlock_range / shot_speed,
+                        lifespan: (combat_data.hunter.flintlock_range - 12.0).max(0.0) / shot_speed,
+                        max_lifespan: (combat_data.hunter.flintlock_range - 12.0).max(0.0) / shot_speed,
                         is_player: true,
                         status: None,
                         radius: 3.0,
@@ -625,6 +667,7 @@ impl Player {
                     self.vx -= aim_norm.0 * combat_data.hunter.flintlock_recoil * 3.5;
                     self.vy -= aim_norm.1 * combat_data.hunter.flintlock_recoil * 3.5;
                     self.screen_shake.add(0.35);
+                    self.attack_recovery = 0.24;
                     floating_texts.push(FloatingText::new(
                         self.x,
                         self.y - 28.0,
@@ -635,6 +678,7 @@ impl Player {
                 }
                 Some(ClassKind::Alchemist) => {
                     // Eye Rite slowing field
+                    play(SoundCue::SpellCast);
                     self.secondary_cooldown = combat_data.alchemist.eye_cooldown;
                     let eye_x = self.x + aim_norm.0 * combat_data.alchemist.eye_distance;
                     let eye_y = self.y + aim_norm.1 * combat_data.alchemist.eye_distance;
@@ -658,30 +702,34 @@ impl Player {
             }
         }
 
-        // Buffer or Trigger Primary Attack (LMB)
-        if input.mouse_left_just_pressed {
+        // Give a deliberate late combo input one slot. Early clicks and recovery clicks expire.
+        if input.mouse_left_just_pressed && !self.is_charging_nova {
             if self.is_attacking {
                 let progress = 1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0);
-                if progress >= 0.45 {
+                if (0.68..=0.94).contains(&progress) && !self.hit_enemies_this_attack.is_empty() {
                     self.attack_buffered = true;
                 }
-            } else if !self.is_rolling && !self.is_blocking {
+            } else if self.attack_recovery <= 0.0 && !self.is_rolling && !self.is_blocking {
                 self.attack_buffered = true;
             }
         }
 
-        if self.attack_buffered && !self.is_attacking && !self.is_rolling && !self.is_blocking {
+        if self.attack_buffered && !self.is_attacking && !self.is_rolling && !self.is_blocking
+            && !self.is_charging_nova && self.attack_recovery <= 0.0 {
             self.attack_buffered = false;
             self.hit_enemies_this_attack.clear();
+            self.attack_angle = aim_angle;
+            self.melee_arc = None;
 
             match self.equipped_class {
                 Some(ClassKind::Mage) => {
                     if self.mana >= combat_data.mage.bolt_mana_cost {
+                        play(SoundCue::SpellCast);
                         self.mana -= combat_data.mage.bolt_mana_cost;
                         self.is_attacking = true;
                         self.attack_kind = PlayerAttackKind::Primary(0);
-                        self.attack_timer = 0.25;
-                        self.attack_duration = 0.25;
+                        self.attack_timer = 0.36;
+                        self.attack_duration = self.attack_timer;
                         self.attack_hitbox_spawned = true;
 
                         let bolt_speed = combat_data.mage.bolt_speed;
@@ -692,8 +740,8 @@ impl Player {
                             vy: aim_norm.1 * bolt_speed,
                             band: HeightBand::All,
                             damage: combat_data.mage.bolt_damage,
-                            lifespan: combat_data.mage.bolt_range / bolt_speed,
-                            max_lifespan: combat_data.mage.bolt_range / bolt_speed,
+                            lifespan: (combat_data.mage.bolt_range - 12.0).max(0.0) / bolt_speed,
+                            max_lifespan: (combat_data.mage.bolt_range - 12.0).max(0.0) / bolt_speed,
                             is_player: true,
                             status: None,
                             radius: 3.5,
@@ -710,11 +758,12 @@ impl Player {
                     // Lob acid vial
                     self.is_attacking = true;
                     self.attack_kind = PlayerAttackKind::Primary(0);
-                    self.attack_timer = 0.30;
-                    self.attack_duration = 0.30;
+                    self.attack_timer = 0.38;
+                    self.attack_duration = self.attack_timer;
                     self.attack_hitbox_spawned = true;
 
-                    let lob_dist = aim_dist.min(100.0);
+                    let lob_dist = aim_dist.min(combat_data.alchemist.vial_range);
+                    play(SoundCue::WeaponSwing);
                     let lob_dur = (lob_dist / combat_data.alchemist.vial_arc_speed).max(0.25);
                     projectiles.push(Projectile {
                         x: self.x,
@@ -739,13 +788,24 @@ impl Player {
                 _ => {
                     // Combo melee attacks (Knight, Assassin, Hunter, Wanderer)
                     let step = self.combo_step;
+                    self.melee_arc = Some(match self.equipped_class {
+                        Some(ClassKind::Knight) => ([combat_data.knight.combo1_reach, combat_data.knight.combo2_reach, combat_data.knight.combo3_reach][step], 1.05),
+                        Some(ClassKind::Assassin) => (combat_data.assassin.combo_reach, 0.84),
+                        Some(ClassKind::Hunter) => (combat_data.hunter.blade_reach, 1.12),
+                        _ => (18., 0.98),
+                    });
                     self.is_attacking = true;
                     self.attack_kind = PlayerAttackKind::Primary(step);
-                    self.attack_timer = 0.28;
-                    self.attack_duration = 0.28;
+                    self.attack_timer = match (self.equipped_class, step) {
+                        (Some(ClassKind::Assassin), 2) => 0.30,
+                        (Some(ClassKind::Assassin), _) => 0.24,
+                        (_, 2) => 0.40,
+                        _ => 0.32,
+                    };
+                    self.attack_duration = self.attack_timer;
                     self.attack_hitbox_spawned = false;
                     self.combo_step = (step + 1) % 3;
-                    self.combo_window_timer = 0.70;
+                    self.combo_window_timer = 1.05;
                 }
             }
         }
@@ -755,22 +815,28 @@ impl Player {
             self.attack_timer -= dt;
             let progress = 1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0);
 
-            // Active frame window: emit hitbox continuously between 15% and 75% of swing
-            if (0.15..=0.75).contains(&progress) {
+            // Resolve a melee swing once, at contact, in its committed direction.
+            if progress >= 0.43 && !self.attack_hitbox_spawned
+                && let Some((radius, spread)) = self.melee_arc {
+                self.attack_hitbox_spawned = true;
+                play(SoundCue::WeaponSwing);
+                let aim_angle = self.attack_angle;
+                let aim_norm = (aim_angle.cos(), aim_angle.sin());
+                let shape = HitboxShape::Arc { radius, angle: aim_angle, spread };
                 match self.equipped_class {
                     Some(ClassKind::Knight) => {
                         let step = match self.attack_kind {
                             PlayerAttackKind::Primary(s) => s,
                             _ => 0,
                         };
-                        let (dmg, reach, band, k_back) = match step {
-                            0 => (combat_data.knight.combo1_damage, combat_data.knight.combo1_reach, HeightBand::Mid, 18.0),
-                            1 => (combat_data.knight.combo2_damage, combat_data.knight.combo2_reach, HeightBand::Mid, 22.0),
-                            _ => (combat_data.knight.combo3_damage, combat_data.knight.combo3_reach, HeightBand::All, combat_data.knight.combo3_knockback),
+                        let (dmg, band, k_back) = match step {
+                            0 => (combat_data.knight.combo1_damage, HeightBand::Mid, 18.0),
+                            1 => (combat_data.knight.combo2_damage, HeightBand::Mid, 22.0),
+                            _ => (combat_data.knight.combo3_damage, HeightBand::All, combat_data.knight.combo3_knockback),
                         };
                         hitboxes.push(Hitbox {
                             origin: (self.x, self.y - 12.0),
-                            shape: HitboxShape::Arc { radius: reach, angle: aim_angle, spread: 1.45 },
+                            shape,
                             band,
                             damage: dmg,
                             knockback: k_back,
@@ -799,7 +865,7 @@ impl Player {
                         let final_dmg = ((base_dmg as f32) * crit_mult).round() as i32;
                         hitboxes.push(Hitbox {
                             origin: (self.x, self.y - 12.0),
-                            shape: HitboxShape::Arc { radius: combat_data.assassin.combo_reach, angle: aim_angle, spread: 1.35 },
+                            shape,
                             band: HeightBand::Mid,
                             damage: final_dmg,
                             knockback: 16.0,
@@ -822,7 +888,7 @@ impl Player {
                     Some(ClassKind::Hunter) => {
                         hitboxes.push(Hitbox {
                             origin: (self.x, self.y - 12.0),
-                            shape: HitboxShape::Arc { radius: combat_data.hunter.blade_reach, angle: aim_angle, spread: 1.50 },
+                            shape,
                             band: HeightBand::Mid,
                             damage: combat_data.hunter.blade_damage,
                             knockback: 18.0,
@@ -836,7 +902,7 @@ impl Player {
                         // Wanderer basic cane
                         hitboxes.push(Hitbox {
                             origin: (self.x, self.y - 12.0),
-                            shape: HitboxShape::Arc { radius: 32.0, angle: aim_angle, spread: 1.35 },
+                            shape,
                             band: HeightBand::Mid,
                             damage: 2,
                             knockback: 16.0,
@@ -851,7 +917,18 @@ impl Player {
 
             if self.attack_timer <= 0.0 {
                 self.is_attacking = false;
-                self.hit_enemies_this_attack.clear();
+                let step = match self.attack_kind {
+                    PlayerAttackKind::Primary(step) => step,
+                    PlayerAttackKind::Secondary => 0,
+                };
+                self.attack_recovery = match (self.equipped_class, step) {
+                    (Some(ClassKind::Alchemist), _) => (combat_data.alchemist.vial_cooldown - self.attack_duration).max(0.20),
+                    (Some(ClassKind::Mage), _) => 0.24,
+                    (Some(ClassKind::Assassin), 2) => 0.32,
+                    (Some(ClassKind::Assassin), _) => 0.14,
+                    (_, 2) => 0.42,
+                    _ => 0.19,
+                };
             }
         }
 
@@ -861,7 +938,10 @@ impl Player {
             && !self.is_attacking;
 
         if wants_roll {
+            play(SoundCue::Dodge);
             self.roll_buffered = false;
+            self.attack_buffered = false;
+            self.combo_step = 0;
             self.is_rolling = true;
             self.roll_timer = ROLL_DURATION;
             self.roll_cooldown = ROLL_COOLDOWN;
@@ -937,6 +1017,8 @@ impl Player {
 
         if self.is_blocking {
             max_speed *= combat_data.knight.shield_move_speed_mult;
+        } else if self.is_attacking || self.is_charging_nova {
+            max_speed *= 0.58;
         }
 
         let target_vx = key_dx * max_speed;
@@ -1110,41 +1192,7 @@ impl Player {
                 let f = ((1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0)) * 4.0) as usize % 4;
                 gear_set.lmb_frames[dir_idx][f].draw(fb, draw_x, draw_y, self.flip_x);
 
-                // Render dynamic weapon slash crescent trail overlay
-                let progress = 1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0);
-                if (0.15..=0.70).contains(&progress) {
-                    let slash_cx = self.x - cam_x as f32;
-                    let slash_cy = (self.y - 12.0) - cam_y as f32;
-                    let r = 18.0;
-
-                    let sweep_center = self.facing_angle + (progress - 0.4) * 1.5;
-                    for step in -4i32..=4i32 {
-                        let ang = sweep_center + (step as f32 * 0.18);
-                        let r_offset = (4 - step.abs()) as f32 * 0.8;
-                        let px = (slash_cx + ang.cos() * (r + r_offset)).round() as i32;
-                        let py = (slash_cy + ang.sin() * (r + r_offset)).round() as i32;
-
-                        let (slash_col, glint_col) = match self.equipped_class {
-                            Some(ClassKind::Knight) => (
-                                Color::rgba(250, 252, 255, 240),
-                                Color::rgba(255, 215, 80, 200),
-                            ),
-                            Some(ClassKind::Mage) => (
-                                Color::rgba(180, 240, 255, 230),
-                                Color::rgba(100, 210, 255, 180),
-                            ),
-                            _ => (
-                                Color::rgba(245, 248, 255, 220),
-                                Color::rgba(160, 190, 230, 160),
-                            ),
-                        };
-
-                        fb.set_pixel_blend(px, py, slash_col);
-                        if step.abs() <= 2 {
-                            fb.set_pixel_blend(px + 1, py, glint_col);
-                        }
-                    }
-                }
+                self.draw_attack_trail(fb, cam_x, cam_y);
                 return;
             }
 
@@ -1180,26 +1228,31 @@ impl Player {
             self.flip_x,
         );
 
-        // Draw weapon slash trail for Wanderer if attacking
         if self.is_attacking {
-            let progress = 1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0);
-            if (0.15..=0.70).contains(&progress) {
-                let slash_cx = self.x - cam_x as f32;
-                let slash_cy = (self.y - 12.0) - cam_y as f32;
-                let r = 18.0;
+            self.draw_attack_trail(fb, cam_x, cam_y);
+        }
+    }
 
-                let sweep_center = self.facing_angle + (progress - 0.4) * 1.5;
-                for step in -4i32..=4i32 {
-                    let ang = sweep_center + (step as f32 * 0.18);
-                    let r_offset = (4 - step.abs()) as f32 * 0.8;
-                    let px = (slash_cx + ang.cos() * (r + r_offset)).round() as i32;
-                    let py = (slash_cy + ang.sin() * (r + r_offset)).round() as i32;
+    fn draw_attack_trail(&self, fb: &mut Framebuffer, cam_x: i32, cam_y: i32) {
+        let Some((reach, spread)) = self.melee_arc else { return };
+        let progress = 1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0);
+        if !(0.30..=0.68).contains(&progress) { return; }
 
-                    fb.set_pixel_blend(px, py, Color::rgba(245, 248, 255, 220));
-                    if step.abs() <= 2 {
-                        fb.set_pixel_blend(px + 1, py, Color::rgba(160, 190, 230, 160));
-                    }
-                }
+        let (x, y) = (self.x - cam_x as f32, self.y - 12.0 - cam_y as f32);
+        let (rim, core) = if self.equipped_class == Some(ClassKind::Knight) {
+            (Color::rgba(255, 215, 80, 200), Color::rgba(250, 252, 255, 240))
+        } else {
+            (Color::rgba(160, 190, 230, 160), Color::rgba(245, 248, 255, 220))
+        };
+        let sweep = (progress - 0.30) / 0.38;
+        for step in -4i32..=4 {
+            let fraction = (step as f32 / 10. + sweep * 1.3 - 0.65).clamp(-1., 1.);
+            let angle = self.attack_angle + fraction * spread;
+            let outer = reach - step.abs() as f32 * 0.55;
+            for (radius, color) in [(outer, core), (outer - 1.4, rim)] {
+                let sx = (x + angle.cos() * radius).round() as i32;
+                let sy = (y + angle.sin() * radius).round() as i32;
+                fb.set_pixel_blend(sx, sy, color);
             }
         }
     }
@@ -1283,6 +1336,42 @@ mod tests {
     }
 
     #[test]
+    fn repeated_clicks_cannot_skip_recovery_or_duplicate_a_swing() {
+        let area = crate::game::world::ForestAreaConfig::fallback_default();
+        let world = World::build_forest_part(&area.parts[0]);
+        let data = CombatData::default();
+        let mut player = Player::with_stats(220., 240., &data);
+        player.set_class(Some(ClassKind::Knight));
+        let mut shots = Vec::new();
+        let mut puddles = Vec::new();
+        let mut hits = Vec::new();
+        let mut text = Vec::new();
+        let mut particles = ParticleSystem::new(16);
+        let mut forge = crate::game::inventory::ForgeState::default();
+        let mut input = InputState::new();
+        input.mouse_ever_detected = true;
+        input.mouse_left_just_pressed = true;
+        let mut impact_frames = Vec::new();
+        for frame in 0..130 {
+            let target = if frame == 0 { (255., 240.) } else { (190., 240.) };
+            player.update_with_gear(1. / 60., &input, target, &world, &mut shots, &mut puddles,
+                &mut hits, &mut text, &mut particles, &data, &mut forge);
+            if let Some(hit) = hits.pop() {
+                assert!(hits.is_empty());
+                if impact_frames.is_empty() {
+                    let HitboxShape::Arc { radius, angle, .. } = hit.shape else { panic!("Expected a sword arc") };
+                    assert_eq!(radius, data.knight.combo1_reach);
+                    assert!(angle.abs() < 0.001);
+                }
+                impact_frames.push(frame);
+            }
+        }
+        assert!(impact_frames.len() >= 3);
+        assert!(impact_frames.windows(2).all(|frames| frames[1] - frames[0] >= 29));
+        assert_eq!(usize::from(forge.wear), impact_frames.len());
+    }
+
+    #[test]
     fn test_knight_frontal_block_damage_reduction() {
         let mut player = Player::new(100.0, 100.0);
         player.set_class(Some(ClassKind::Knight));
@@ -1304,6 +1393,25 @@ mod tests {
         assert!(!died);
         // 5 damage with 80% reduction -> (5 * 0.20) = 1 damage taken
         assert_eq!(player.hp, 9);
+        assert!(player.block_feedback_timer > 0.0);
+        assert_eq!(floating_texts.len(), 1);
+        assert_eq!(floating_texts[0].text, "-1");
+
+        player.i_frames_timer = 0.0;
+        player.hit_stop = 0;
+        floating_texts.clear();
+        assert!(!player.take_damage(
+            1,
+            (130.0, 100.0),
+            HeightBand::Mid,
+            None,
+            &mut floating_texts,
+            &mut particles,
+        ));
+        assert_eq!(player.hp, 9);
+        assert_eq!(player.hit_stop, 0);
+        assert!(player.block_feedback_timer > 0.0);
+        assert!(floating_texts.is_empty());
     }
 
     #[test]

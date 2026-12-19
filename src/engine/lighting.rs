@@ -75,7 +75,8 @@ impl LightingEngine {
                     continue;
                 }
                 let norm_y = y_off as f32 / radius_y as f32;
-                let max_x = ((1.0 - norm_y * norm_y).max(0.0).sqrt() * radius_x as f32).round() as i32;
+                let max_x =
+                    ((1.0 - norm_y * norm_y).max(0.0).sqrt() * radius_x as f32).round() as i32;
 
                 let row_start = sy as usize * fb.width;
                 for x_off in -max_x..=max_x {
@@ -100,6 +101,26 @@ impl LightingEngine {
     ) {
         let w = fb.width;
         let h = fb.height;
+        let common_flicker = (time_secs * 37.0).sin() * 0.2;
+        let visible_lights: Vec<_> = lights
+            .iter()
+            .filter_map(|light| {
+                let x = light.x - cam_x as f32;
+                let y = light.y - cam_y as f32;
+                let flicker = 1.0
+                    + light.flicker_amount
+                        * ((time_secs * 14.0 + light.x * 0.1).sin() * 0.5
+                            + (time_secs * 23.0 + light.y * 0.1).cos() * 0.3
+                            + common_flicker);
+                let radius = light.radius * flicker;
+                (radius > 0.0
+                    && x + radius >= 0.0
+                    && y + radius >= 0.0
+                    && x - radius < w as f32
+                    && y - radius < h as f32)
+                    .then_some((x, y, radius, radius * radius, light))
+            })
+            .collect();
 
         for y in 0..h {
             let scr_y = y as i32;
@@ -115,23 +136,10 @@ impl LightingEngine {
                 let mut lit_g = (pixel.g as f32 * self.ambient.g as f32) / 255.0;
                 let mut lit_b = (pixel.b as f32 * self.ambient.b as f32) / 255.0;
 
-                for light in lights {
-                    let lx = light.x - cam_x as f32;
-                    let ly = light.y - cam_y as f32;
-
+                for &(lx, ly, eff_radius, eff_radius2, light) in &visible_lights {
                     let dx = scr_x as f32 - lx;
                     let dy = (scr_y as f32 - ly) * 1.4; // 2.5D vertical perspective flattening
                     let dist2 = dx * dx + dy * dy;
-
-                    // Light flicker based on sine harmonics
-                    let flicker = 1.0
-                        + light.flicker_amount
-                            * ((time_secs * 14.0 + light.x * 0.1).sin() * 0.5
-                                + (time_secs * 23.0 + light.y * 0.1).cos() * 0.3
-                                + (time_secs * 37.0).sin() * 0.2);
-
-                    let eff_radius = light.radius * flicker;
-                    let eff_radius2 = eff_radius * eff_radius;
 
                     if dist2 < eff_radius2 {
                         let dist = dist2.sqrt();

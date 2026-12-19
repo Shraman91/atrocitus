@@ -1,3 +1,5 @@
+mod terrain;
+
 use crate::assets::palette::Palette;
 use crate::assets::sprites::{Sprite, SpriteBank};
 use crate::engine::color::Color;
@@ -202,6 +204,16 @@ pub struct ForestPartConfig {
     pub enemy_spawns: Vec<EnemySpawnConfig>,
     #[serde(default)]
     pub ground_items: Vec<crate::game::inventory::GroundItemConfig>,
+    #[serde(default)]
+    pub trails: Vec<Vec<(f32, f32)>>,
+    #[serde(default)]
+    pub landmarks: Vec<ForestLandmark>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ForestLandmark {
+    pub name: String,
+    pub position: (f32, f32),
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -523,15 +535,15 @@ impl World {
         let mut colliders = Vec::with_capacity(part_cfg.props.len() + 32);
         let mut nav_grid = NavGrid::new(eff_w as f32, eff_h as f32, 4.0);
 
-        let cx = eff_w as f32 * 0.5;
-        let cy = eff_h as f32 * 0.5;
+        let cx = part_cfg.player_spawn.0;
+        let cy = part_cfg.player_spawn.1 * (2.0 / 3.0);
 
         // Ground generation per part
         match part_cfg.id {
             ForestPartId::Chapel => {
                 // Desecrated Chapel: Ruined gothic stone floor, nave flagstones, blood pools near corpses, mossy graveyard perimeter
-                let nave_half_w = (eff_w as f32 * 0.28).max(50.0);
-                let nave_half_h = (eff_h as f32 * 0.42).max(60.0);
+                let nave_half_w = (cx * 0.56).clamp(50.0, 125.0);
+                let nave_half_h = (cy * 0.84).clamp(60.0, 140.0);
                 for y in 0..eff_h {
                     let row = y * eff_w;
                     for x in 0..eff_w {
@@ -575,9 +587,9 @@ impl World {
                 }
 
                 // Desecrated nave central aisle
-                for y in 24..(eff_h.saturating_sub(24)) {
+                for y in 24..((cy + nave_half_h) as usize).min(eff_h.saturating_sub(14)) {
                     let row = y * eff_w;
-                    for x in (cx as usize - 9)..=(cx as usize + 9) {
+                    for x in (cx as usize).saturating_sub(9)..=(cx as usize + 9).min(eff_w - 1) {
                         let dist = (x as i32 - cx as i32).abs();
                         if dist == 9 {
                             ground_pixels[row + x] = Palette::STONE_WARM_LIGHT;
@@ -600,17 +612,16 @@ impl World {
                         let in_bounds = x >= 14 && x < eff_w - 14 && y >= 14 && y < eff_h - 14;
 
                         let col = if in_bounds {
-                            let leaf_noise = ((x * 23 + y * 41) ^ ((x >> 2) + (y >> 2))) % 97;
-                            if leaf_noise < 20 {
-                                Color::rgb(225, 135, 42) // golden amber
-                            } else if leaf_noise < 45 {
-                                Color::rgb(180, 75, 26)  // rust
-                            } else if leaf_noise < 65 {
-                                Color::rgb(130, 48, 20)  // burnt umber
-                            } else if leaf_noise < 80 {
-                                Palette::ARENA_SAND_MID  // dry trail soil
+                            let drift = (x as f32 * 0.057 + y as f32 * 0.092).sin()
+                                * (x as f32 * 0.038 - y as f32 * 0.013).cos();
+                            let soil = Color::rgb(57, 39, 34).lerp(Color::rgb(125, 70, 40), 0.44 + drift * 0.44);
+                            let leaf = terrain::grain(x / 2, y) + drift * 0.2;
+                            if leaf > 0.94 {
+                                soil.lerp(Color::rgb(205, 133, 56), 0.75)
+                            } else if leaf > 0.76 {
+                                soil.lerp(Color::rgb(148, 73, 36), 0.54)
                             } else {
-                                Palette::ARENA_SAND_DARK
+                                soil.scale(0.88 + terrain::grain(x, y) * 0.24)
                             }
                         } else {
                             Palette::VOID_BLACK
@@ -619,32 +630,12 @@ impl World {
                         ground_pixels[row + x] = col;
                     }
                 }
-
-                // Winding forest trail through glade
-                for y in 24..(eff_h.saturating_sub(24)) {
-                    let trail_cx = (cx + ((y as f32 * 0.05).sin() * (eff_w as f32 * 0.12))).round() as usize;
-                    let row = y * eff_w;
-                    for x in trail_cx.saturating_sub(8)..=(trail_cx + 8).min(eff_w - 1) {
-                        let dist = (x as i32 - trail_cx as i32).abs();
-                        ground_pixels[row + x] = if dist >= 7 {
-                            Color::rgb(140, 60, 25)
-                        } else if (x + y) % 2 == 0 {
-                            Palette::ARENA_SAND_LIGHT
-                        } else {
-                            Palette::ARENA_SAND_MID
-                        };
-                    }
-                }
             }
 
             ForestPartId::DeepForest => {
                 // Gloomwood Deep: dark teal-black peat bog, murky stagnant water pools, glowing lichen
-                let puddle1_x = (eff_w as f32 * 0.32) as i32;
-                let puddle1_y = (eff_h as f32 * 0.65) as i32;
-                let puddle2_x = (eff_w as f32 * 0.68) as i32;
-                let puddle2_y = (eff_h as f32 * 0.40) as i32;
-                let puddle3_x = (eff_w as f32 * 0.50) as i32;
-                let puddle3_y = (eff_h as f32 * 0.78) as i32;
+                let pools = [(0.23, 0.44, 37.), (0.48, 0.34, 34.), (0.34, 0.59, 22.),
+                             (0.82, 0.63, 36.), (0.84, 0.47, 27.)];
 
                 for y in 0..eff_h {
                     let row = y * eff_w;
@@ -652,31 +643,20 @@ impl World {
                         let in_bounds = x >= 14 && x < eff_w - 14 && y >= 14 && y < eff_h - 14;
 
                         let col = if in_bounds {
-                            let peat_noise = ((x * 37 + y * 47) ^ (x >> 1)) % 89;
-                            let root = ((x * 11 + y * 7) % 31) == 0;
-                            let lichen = ((x * 13 + y * 29) % 43) == 0;
-
-                            // Murky swamp puddles
-                            let in_puddle = ((x as i32 - puddle1_x).pow(2) + (y as i32 - puddle1_y).pow(2) * 2) < 95
-                                || ((x as i32 - puddle2_x).pow(2) + (y as i32 - puddle2_y).pow(2) * 2) < 85
-                                || ((x as i32 - puddle3_x).pow(2) + (y as i32 - puddle3_y).pow(2) * 2) < 65;
-
-                            if in_puddle {
-                                if (x + y) % 3 == 0 {
-                                    Color::rgb(26, 42, 38)
-                                } else {
-                                    Color::rgb(18, 30, 26)
-                                }
-                            } else if lichen {
-                                Color::rgb(42, 110, 80) // faint bioluminescent glow
-                            } else if root {
-                                Color::rgb(35, 45, 38)
-                            } else if peat_noise < 40 {
-                                Color::rgb(18, 24, 22)
-                            } else if peat_noise < 75 {
-                                Color::rgb(14, 18, 16)
+                            let (u, v) = (x as f32, y as f32);
+                            let shore = pools.iter().map(|&(px, py, radius)| {
+                                (u - eff_w as f32 * px).hypot((v - eff_h as f32 * py) * 1.65) - radius
+                            }).fold(f32::INFINITY, f32::min) + (u * 0.16 + v * 0.25).sin() * 2.4;
+                            let grit = terrain::grain(x, y);
+                            if shore < 0. {
+                                let ripple = (v * 0.82 + (u * 0.14).sin() * 0.5).sin().max(0.).powi(6);
+                                Color::rgb(28, 48, 57).lerp(Color::rgb(58, 98, 107), ripple * 0.45 + (1. + shore / 9.).max(0.) * 0.28)
+                            } else if shore < 4. {
+                                Color::rgb(55, 77, 67).scale(0.83 + grit * 0.28)
+                            } else if grit > 0.98 {
+                                Color::rgb(56, 115, 90)
                             } else {
-                                Color::rgb(24, 32, 28)
+                                Color::rgb(34, 51, 45).scale(0.78 + grit * 0.25 + (u * 0.19 + v * 0.11).sin() * 0.1)
                             }
                         } else {
                             Palette::VOID_BLACK
@@ -688,123 +668,20 @@ impl World {
             }
 
             ForestPartId::CastleKeep => {
-                // The Dread Keep: Gothic obsidian & slate paving, grand elevated central stage
-                for y in 0..eff_h {
-                    let row = y * eff_w;
-                    for x in 0..eff_w {
-                        let in_bounds = x >= 14 && x < eff_w - 14 && y >= 14 && y < eff_h - 14;
-
-                        let col = if in_bounds {
-                            let diamond = (x / 8 + y / 8) % 2 == 0;
-                            let flag = x % 16 > 1 && y % 12 > 1;
-                            if flag && diamond {
-                                Color::rgb(42, 45, 58)
-                            } else if flag {
-                                Color::rgb(28, 30, 40)
-                            } else {
-                                Color::rgb(18, 20, 26)
-                            }
-                        } else {
-                            Palette::VOID_BLACK
-                        };
-
-                        ground_pixels[row + x] = col;
-                    }
-                }
-
-                // Grand Central Boss Stage: elevated circular dais with steps and heraldic mosaic
-                if let (Some(stage_pos), Some(stage_r)) = (part_cfg.stage_center, part_cfg.stage_radius) {
-                    let sx = stage_pos.0;
-                    let sy = stage_pos.1;
-                    // Inlaid ward at the playable boundary. Leave an open threshold to the south.
-                    let ward_radius=stage_r+4.;
-                    let reach=ward_radius.ceil() as i32+2;
-                    for dy in -reach..=reach {
-                        for dx in -reach..=reach {
-                            let (x,y)=(sx as i32+dx,sy as i32+dy);
-                            if x<0 || x>=eff_w as i32 || y<0 || y>=eff_h as i32 || (dy>0 && dx.abs()<11){continue}
-                            let radius=(dx as f32).hypot(dy as f32);
-                            let spoke=((dy as f32).atan2(dx as f32)*12.).sin().abs();
-                            if (radius-ward_radius).abs()<0.7 || ((ward_radius-5.0..ward_radius).contains(&radius) && spoke<0.14) {
-                                ground_pixels[y as usize*eff_w+x as usize]=Color::rgb(146,103,60);
-                            }
-                        }
-                    }
-                    let sr_y = stage_r * 0.72; // perspective flatten
-
-                    let min_y = (sy - sr_y - 4.0).max(0.0) as usize;
-                    let max_y = (sy + sr_y + 4.0).min(eff_h as f32 - 1.0) as usize;
-                    let min_x = (sx - stage_r - 4.0).max(0.0) as usize;
-                    let max_x = (sx + stage_r + 4.0).min(eff_w as f32 - 1.0) as usize;
-
-                    for y in min_y..=max_y {
-                        let dy = (y as f32 - sy) / sr_y;
-                        let row = y * eff_w;
-                        for x in min_x..=max_x {
-                            let dx = (x as f32 - sx) / stage_r;
-                            let d2 = dx * dx + dy * dy;
-
-                            if d2 <= 1.05 {
-                                let col = if d2 > 0.88 {
-                                    // Outer step riser
-                                    if (x + y) % 2 == 0 {
-                                        Palette::STONE_WARM_LIGHT
-                                    } else {
-                                        Palette::STONE_COOL_DARK
-                                    }
-                                } else if d2 > 0.65 {
-                                    // Middle step tread
-                                    if (x + y) % 3 == 0 {
-                                        Palette::STONE_WARM_MID
-                                    } else {
-                                        Palette::CAVEA_STONE_MID
-                                    }
-                                } else if d2 > 0.22 {
-                                    // Grand Stage Platform (polished heraldic stone)
-                                    let pattern = (x / 6 + y / 6) % 2 == 0;
-                                    if pattern {
-                                        Color::rgb(60, 66, 88)
-                                    } else {
-                                        Color::rgb(38, 42, 56)
-                                    }
-                                } else {
-                                    // Central Heraldic Sigil Star
-                                    if (x + y) % 2 == 0 {
-                                        Palette::GOLD_TRIM
-                                    } else {
-                                        Color::rgb(140, 30, 40)
-                                    }
-                                };
-                                ground_pixels[row + x] = col;
-                            }
-                        }
-                    }
-                }
+                terrain::paint_keep(part_cfg, &mut ground_pixels);
             }
         }
+        terrain::paint_trails(part_cfg, &mut ground_pixels);
 
-        // Perimeter boundary colliders with entrance and exit portals
+        // Interior fog doors are traversed by interaction, so the perimeter stays closed.
         let margin = 14.0;
-        let w_f = eff_w as f32;
-        let h_f = eff_h as f32;
-
-        // Left and Right border walls
-        colliders.push(Collider::new(0.0, 0.0, margin, h_f));
-        colliders.push(Collider::new(w_f - margin, 0.0, margin, h_f));
-
-        // Top wall with gap for northern fog wall
-        let fog_x = part_cfg.fog_wall.as_ref().map(|f| f.x).unwrap_or(cx);
-        let top_gap_w = 44.0;
-        colliders.push(Collider::new(margin, 0.0, (fog_x - top_gap_w * 0.5 - margin).max(0.0), margin));
-        colliders.push(Collider::new(fog_x + top_gap_w * 0.5, 0.0, (w_f - margin - (fog_x + top_gap_w * 0.5)).max(0.0), margin));
-
-        // Bottom wall with gap for entrance/return gate
-        let return_x = part_cfg.return_fog_wall.as_ref().map(|f| f.x)
-            .or_else(|| part_cfg.colosseum_gate.map(|g| g.0))
-            .unwrap_or(cx);
-        let bot_gap_w = 44.0;
-        colliders.push(Collider::new(margin, h_f - margin, (return_x - bot_gap_w * 0.5 - margin).max(0.0), margin));
-        colliders.push(Collider::new(return_x + bot_gap_w * 0.5, h_f - margin, (w_f - margin - (return_x + bot_gap_w * 0.5)).max(0.0), margin));
+        let (w, h) = (eff_w as f32, eff_h as f32);
+        colliders.extend([
+            Collider::new(0.0, 0.0, margin, h),
+            Collider::new(w - margin, 0.0, margin, h),
+            Collider::new(margin, 0.0, w - 2.0 * margin, margin),
+            Collider::new(margin, h - margin, w - 2.0 * margin, margin),
+        ]);
 
         // Instantiate Props
         for p in &part_cfg.props {

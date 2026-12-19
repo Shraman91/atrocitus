@@ -14,7 +14,11 @@
 
 Follow the fog walls through the Chapel, Autumnal Woods and Gloomwood Deep. Rest at the keep's antechamber bonfire before approaching the central dais. The Blighted Greatwood wakes when you approach, and the camera lowers into perspective. WASD, mouse aim, class attacks, blocking and rolling keep their exploration bindings.
 
-Break the two flank sacs and the crown sac to expose the heart. Aim at the glowing growths for ranged attacks. Watch the marked ground for erupting roots, falling pods and the sweep. Pods leave a short-lived poisonous cloud. Victory grants souls and opens the northern throne gate to the hub.
+Side paths loop through the Bellcrypt Garden, Amber Overlook, Moonroot Pools and Cistern Court. Fog passages sit off the main trails and become visible when approached. Press **M** to see surveyed terrain, landmarks and discovered passages. During the Greatwood fight, Unicode quadrant blocks give the perspective view two horizontal samples per terminal cell, with supersampling for sprite edges and distant stonework.
+
+Break the two flank sacs and the crown sac to expose the heart. Aim at the glowing growths for ranged attacks. Watch the marked ground for erupting roots, falling pods and the sweep. The exposed Greatwood can mark a second root strike after the first lands. Victory turns the Greatwood to ash and opens the throne gate to the hub.
+
+Attacks have a committed direction and a recovery period. A late click after a landed melee strike can queue a combo follow-up. The Assassin has the shortest reach and quickest recovery, the Knight reaches farther with each combo strike, and the Hunter trades blade reach for the longest ranged attack. The Mage's nova rewards close positioning, while the Alchemist's lobbed vial replaces the previous acid pool on landing.
 
 Resting, defeating the Greatwood, and leaving the forest through the pause menu save progress. Continue restores a forest checkpoint at the room's bonfire. Defeated bosses, explored forest maps, backpack contents, forge upgrades, collected loot and bloodstains persist. Starting a new journey replaces the active save after confirmation.
 
@@ -22,10 +26,10 @@ Use **B** to open the backpack and **Enter** to use the selected consumable. Wit
 
 ### Tuning the encounter
 
-- `data/areas/forest.ron` defines the room sequence, stage center, stone dais, gates, torches, props and loot.
-- `data/combat.ron` defines class and enemy combat values. The `greatwood` section sets sac health, core health, impact damage and the soul reward.
+- `data/areas/forest.ron` defines the room sequence, trails, landmarks, stage center, stone dais, gates, torches, props and loot.
+- `data/combat.ron` defines class and enemy combat values. The `greatwood` section sets sac health, core health, attack speed, impact damage and the soul reward.
 - `src/assets/boss_sprites.rs` contains the shared rig, palette, pivots and effect frames. The fight camera projects the existing floor and depth-sorts the sprite billboards.
-- `src/engine/audio.rs` exposes optional encounter sound cues for a playback backend. The default terminal build is silent.
+- `src/engine/audio.rs` synthesizes combat, bonfire, loot and Greatwood sound effects and plays them through the default audio output. Set `ATROCITUS_MUTE=1` to launch silently.
 
 ## Key Systems
 - **Fluid WASD Movement & Mouse Aiming**: WASD provides smooth acceleration ($\sim 0.12\text{s}$) and deceleration ($\sim 0.08\text{s}$) with separate X/Y wall collision sliding. The mouse continuously aims player facing with 8-direction hysteresis buffer.
@@ -84,6 +88,7 @@ Use **B** to open the backpack and **Enter** to use the selected consumable. Wit
 ### Prerequisites
 - Rust stable (2024 edition or newer)
 - Cargo
+- On Linux, ALSA development headers and `pkg-config` for the audio backend
 
 ### Run in Release Mode (Recommended for optimal 60 FPS performance)
 ```bash

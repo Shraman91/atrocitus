@@ -1,5 +1,10 @@
 use super::color::Color;
 
+fn midpoint(a: Color, b: Color) -> Color {
+    let avg = |a: u8, b: u8| u16::from(a).midpoint(u16::from(b) + 1) as u8;
+    Color::rgba(avg(a.r, b.r), avg(a.g, b.g), avg(a.b, b.b), avg(a.a, b.a))
+}
+
 /// 2D grid of logical RGB pixels.
 /// The logical pixel resolution is (term_width x term_height * 2).
 #[derive(Debug, Clone)]
@@ -7,6 +12,8 @@ pub struct Framebuffer {
     pub width: usize,
     pub height: usize,
     pub pixels: Vec<Color>,
+    detail: Option<Box<Framebuffer>>,
+    detail_ready: bool,
 }
 
 impl Framebuffer {
@@ -15,10 +22,13 @@ impl Framebuffer {
             width,
             height,
             pixels: vec![Color::BLACK; width * height],
+            detail: None,
+            detail_ready: false,
         }
     }
 
     pub fn resize(&mut self, width: usize, height: usize) {
+        self.detail_ready = false;
         self.width = width;
         self.height = height;
         self.pixels.resize(width * height, Color::BLACK);
@@ -26,7 +36,85 @@ impl Framebuffer {
 
     #[inline]
     pub fn clear(&mut self, color: Color) {
+        self.detail_ready = false;
         self.pixels.fill(color);
+    }
+
+    /// Two samples per logical pixel on each axis. The scene still uses logical coordinates.
+    pub fn begin_detail(&mut self) -> &mut Self {
+        self.detail_ready = false;
+        let (w, h) = (self.width * 2, self.height * 2);
+        let detail = self.detail.get_or_insert_with(|| Box::new(Self::new(w, h)));
+        if (detail.width, detail.height) != (w, h) {
+            detail.resize(w, h);
+        }
+        detail
+    }
+
+    pub fn resolve_detail(&mut self) {
+        let Some(detail) = self.detail.as_deref() else {
+            return;
+        };
+        for (y, row) in self.pixels.chunks_exact_mut(self.width).enumerate() {
+            for (x, pixel) in row.iter_mut().enumerate() {
+                let [left, right] = detail.sample_pair(x, y);
+                *pixel = midpoint(left, right);
+            }
+        }
+        self.detail_ready = true;
+    }
+
+    pub fn detail(&self) -> Option<&Self> {
+        self.detail.as_deref().filter(|_| self.detail_ready)
+    }
+
+    pub fn map_colors(&mut self, map: impl Fn(Color) -> Color) {
+        if let Some(detail) = self.detail.as_deref_mut().filter(|_| self.detail_ready) {
+            for (y, row) in self.pixels.chunks_exact_mut(self.width).enumerate() {
+                for (x, pixel) in row.iter_mut().enumerate() {
+                    let [left, right] = detail.sample_pair(x, y);
+                    if midpoint(left, right) != *pixel {
+                        let i = 2 * (y * detail.width + x);
+                        detail.pixels[i..i + 2].fill(*pixel);
+                        let i = i + detail.width;
+                        detail.pixels[i..i + 2].fill(*pixel);
+                    }
+                }
+            }
+            for pixel in &mut detail.pixels {
+                *pixel = map(*pixel);
+            }
+            self.resolve_detail();
+        } else {
+            for pixel in &mut self.pixels {
+                *pixel = map(*pixel);
+            }
+        }
+    }
+
+    fn sample_pair(&self, x: usize, y: usize) -> [Color; 2] {
+        let i = 2 * (y * self.width + x);
+        [
+            midpoint(self.pixels[i], self.pixels[i + self.width]),
+            midpoint(self.pixels[i + 1], self.pixels[i + 1 + self.width]),
+        ]
+    }
+
+    pub fn quadrants(&self, x: usize, row: usize) -> Option<[Color; 4]> {
+        let detail = self.detail()?;
+        let y = row * 2;
+        let mut top = detail.sample_pair(x, y);
+        let mut bottom = detail.sample_pair(x, y + 1);
+        // Logical overlays (e.g. the cursor) replace just the samples they touch.
+        let top_pixel = self.pixels[y * self.width + x];
+        let bottom_pixel = self.pixels[(y + 1) * self.width + x];
+        if midpoint(top[0], top[1]) != top_pixel {
+            top = [top_pixel; 2];
+        }
+        if midpoint(bottom[0], bottom[1]) != bottom_pixel {
+            bottom = [bottom_pixel; 2];
+        }
+        Some([top[0], top[1], bottom[0], bottom[1]])
     }
 
     #[inline]

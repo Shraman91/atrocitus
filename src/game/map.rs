@@ -14,6 +14,24 @@ impl MapGrid {
         }
     }
 
+    pub fn resized(self, width: usize, height: usize) -> Self {
+        if self.width.checked_mul(self.height) != Some(self.explored.len()) || self.width == 0 {
+            return Self::new(width, height);
+        }
+        if (self.width, self.height) == (width, height) {
+            return self;
+        }
+        let mut resized = Self::new(width, height);
+        let shared_width = width.min(self.width);
+        for row in 0..height.min(self.height) {
+            let src = row * self.width;
+            let dst = row * width;
+            resized.explored[dst..dst + shared_width]
+                .copy_from_slice(&self.explored[src..src + shared_width]);
+        }
+        resized
+    }
+
     /// Uncovers a circular radius around the player in world coordinates.
     pub fn reveal(&mut self, world_x: f32, world_y: f32, radius: f32) {
         self.reveal_radius(world_x, world_y, self.width as f32, self.height as f32, radius);

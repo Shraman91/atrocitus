@@ -1,7 +1,7 @@
 use super::color::Color;
 use super::framebuffer::Framebuffer;
 use crate::ui::UiCanvas;
-use std::io::{self, stdout, BufWriter, Write};
+use std::io::{self, BufWriter, Write, stdout};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Cell {
@@ -20,6 +20,52 @@ impl Default for Cell {
             bg: Color::BLACK,
             bold: false,
             dim: false,
+        }
+    }
+}
+
+impl Cell {
+    fn from_quadrants(samples: [Color; 4]) -> Self {
+        const GLYPHS: [char; 16] = [
+            ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
+        ];
+
+        let rgb = samples.map(|c| [i32::from(c.r), i32::from(c.g), i32::from(c.b)]);
+        let total = std::array::from_fn::<_, 3, _>(|i| rgb.iter().map(|c| c[i]).sum::<i32>());
+        // There are seven unique two-color partitions of four samples. Maximize the
+        // separation of their means, which minimizes the squared reconstruction error.
+        let mut best = (0, 0, 0, [0; 3]);
+        for (mask, count, sum) in [
+            (1, 1, rgb[0]),
+            (2, 1, rgb[1]),
+            (4, 1, rgb[2]),
+            (8, 1, rgb[3]),
+            (3, 2, std::array::from_fn(|i| rgb[0][i] + rgb[1][i])),
+            (5, 2, std::array::from_fn(|i| rgb[0][i] + rgb[2][i])),
+            (9, 2, std::array::from_fn(|i| rgb[0][i] + rgb[3][i])),
+        ] {
+            let score = (0..3)
+                .map(|i| (4 * sum[i] - count * total[i]).pow(2))
+                .sum::<i32>()
+                * (12 / (count * (4 - count)));
+            if score > best.0 {
+                best = (score, mask, count, sum);
+            }
+        }
+        let (_, mask, count, sum) = best;
+        let mean = |[r, g, b]: [i32; 3], n: i32| {
+            let round = |v| ((v + n / 2) / n) as u8;
+            Color::rgb(round(r), round(g), round(b))
+        };
+        Self {
+            ch: GLYPHS[mask],
+            fg: if count > 0 {
+                mean(sum, count)
+            } else {
+                Color::BLACK
+            },
+            bg: mean(std::array::from_fn(|i| total[i] - sum[i]), 4 - count),
+            ..Self::default()
         }
     }
 }
@@ -97,6 +143,8 @@ impl DiffRenderer {
                         bold: ui_cell.bold,
                         dim: ui_cell.dim,
                     };
+                } else if let Some(samples) = fb.quadrants(col, row) {
+                    self.curr_cells[cell_idx] = Cell::from_quadrants(samples);
                 } else {
                     let fg = fb.pixels[top_fb_offset + col];
                     let bg = fb.pixels[bot_fb_offset + col];
@@ -181,18 +229,28 @@ impl DiffRenderer {
     }
 
     /// Helper to render the live "Please enlarge your terminal" message when window is too small.
-    pub fn render_resize_warning(&mut self, cur_w: u16, cur_h: u16, min_w: u16, min_h: u16) -> io::Result<()> {
+    pub fn render_resize_warning(
+        &mut self,
+        cur_w: u16,
+        cur_h: u16,
+        min_w: u16,
+        min_h: u16,
+    ) -> io::Result<()> {
         write!(self.writer, "\x1b[2J\x1b[H\x1b[0m")?;
         let center_y = (cur_h / 2).max(1);
         let msg1 = "=== ATROCITUS ===";
         let msg2 = "PLEASE ENLARGE YOUR TERMINAL WINDOW";
-        let msg3 = format!("Current: {}x{}  |  Required: {}x{}", cur_w, cur_h, min_w, min_h);
+        let msg3 = format!(
+            "Current: {}x{}  |  Required: {}x{}",
+            cur_w, cur_h, min_w, min_h
+        );
         let msg4 = "Resize the window to continue...";
 
-        let write_centered = |w: &mut BufWriter<io::Stdout>, row: u16, text: &str| -> io::Result<()> {
-            let col = (cur_w as usize).saturating_sub(text.len()) / 2 + 1;
-            write!(w, "\x1b[{};{}H{}", row, col, text)
-        };
+        let write_centered =
+            |w: &mut BufWriter<io::Stdout>, row: u16, text: &str| -> io::Result<()> {
+                let col = (cur_w as usize).saturating_sub(text.len()) / 2 + 1;
+                write!(w, "\x1b[{};{}H{}", row, col, text)
+            };
 
         write_centered(&mut self.writer, center_y.saturating_sub(2), msg1)?;
         write_centered(&mut self.writer, center_y.saturating_sub(1), msg2)?;
@@ -202,5 +260,24 @@ impl DiffRenderer {
         self.writer.flush()?;
         self.force_full_redraw = true;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quadrant_cell_preserves_vertical_and_diagonal_edges() {
+        let light = Color::rgb(220, 172, 104);
+        let dark = Color::rgb(22, 30, 48);
+        for (samples, ch) in [
+            ([light, dark, light, dark], '▌'),
+            ([light, dark, dark, light], '▚'),
+            ([light, light, dark, dark], '▀'),
+        ] {
+            let cell = Cell::from_quadrants(samples);
+            assert_eq!((cell.ch, cell.fg, cell.bg), (ch, light, dark));
+        }
     }
 }

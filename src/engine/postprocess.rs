@@ -80,8 +80,6 @@ impl PostProcessor {
         let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
         let fade_col = Color::rgba(color.r, color.g, color.b, a);
 
-        for p in fb.pixels.iter_mut() {
-            *p = fade_col.blend_over(*p);
-        }
+        fb.map_colors(|pixel| fade_col.blend_over(pixel));
     }
 }

@@ -8,11 +8,13 @@ use super::title::TitleScene;
 use super::{Scene, SceneTransition};
 use crate::assets::palette::Palette;
 use crate::assets::sprites::SpriteBank;
+use crate::engine::audio::{SoundCue, play};
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
 use crate::engine::lighting::LightingEngine;
 use crate::engine::postprocess::PostProcessor;
+use crate::engine::text::TextRenderer;
 use crate::game::bonfire::Bonfire;
 use crate::game::camera::Camera;
 use crate::game::classes::ClassKind;
@@ -73,6 +75,7 @@ pub struct ForestScene {
     bloodstain_dropped: bool,
     retrieved_souls_banner_timer: f32,
     retrieved_souls_amount: u32,
+    victory_banner_timer: f32,
 
     // Fog Wall Traversal
     traversal_timer: f32,
@@ -140,7 +143,7 @@ impl ForestScene {
             map_grid,
             inventory,
             particles,
-            lighting: LightingEngine::new(),
+            lighting: Self::lighting_for(&part_cfg),
             time: 0.0,
             area_banner_timer: 5.0,
             controls_hint_timer: 8.0,
@@ -165,6 +168,7 @@ impl ForestScene {
             bloodstain_dropped: false,
             retrieved_souls_banner_timer: 0.0,
             retrieved_souls_amount: 0,
+            victory_banner_timer: 0.0,
 
             traversal_timer: 0.0,
             traversal_target: None,
@@ -173,6 +177,13 @@ impl ForestScene {
             traversal_prompt_text: String::new(),
 
             ground_items,
+        }
+    }
+
+    fn lighting_for(part: &ForestPartConfig) -> LightingEngine {
+        let (r, g, b) = part.ambient_color;
+        LightingEngine {
+            ambient: Color::rgb(r, g, b),
         }
     }
 
@@ -226,6 +237,7 @@ impl ForestScene {
             .unwrap_or_else(|| self.area_config.parts[0].clone());
 
         self.world = World::build_forest_part(&part_cfg);
+        self.lighting = Self::lighting_for(&part_cfg);
         self.camera = Camera::new(
             self.world.width as f32,
             self.world.height as f32,
@@ -274,8 +286,7 @@ impl ForestScene {
 
         if let Some(index) = self.visited.iter().position(|room| room.0 == next_part_id) {
             let (_, grid, items) = self.visited.swap_remove(index);
-            self.map_grid = grid;
-            self.ground_items = items;
+            (self.map_grid, self.ground_items) = checkpoint::update_room(&part_cfg, grid, items);
         } else {
             for (i, it) in part_cfg.ground_items.iter().enumerate() {
                 self.ground_items
@@ -285,6 +296,7 @@ impl ForestScene {
         self.next_enemy_id += part_cfg.enemy_spawns.len() + part_cfg.ground_items.len() + 20;
 
         self.area_banner_timer = 5.0;
+        self.victory_banner_timer = 0.0;
     }
 
     fn respawn_area_enemies(&mut self) {
@@ -301,6 +313,30 @@ impl ForestScene {
             }
             self.next_enemy_id += part_cfg.enemy_spawns.len() + 10;
         }
+    }
+}
+
+#[cfg(test)]
+mod exploration_tests {
+    use super::*;
+
+    #[test]
+    fn a_hidden_fog_door_only_traverses_on_approach() {
+        let bank = SpriteBank::build();
+        let mut scene = ForestScene::new(Some(ClassKind::Knight), ForestPartId::Chapel, 0);
+        let fog = scene.area_config.get_part(ForestPartId::Chapel).unwrap().fog_wall.clone().unwrap();
+        let mut interact = InputState::new();
+        interact.press_key_for_test(VirtualKey::E);
+        scene.update(1. / 60., &interact, &bank);
+        assert!(scene.traversal_target.is_none());
+        scene.player.x = fog.x;
+        scene.player.y = fog.y + 12.;
+        scene.update(1. / 60., &interact, &bank);
+        assert_eq!(scene.traversal_target, Some(fog.target_part));
+        for _ in 0..40 {
+            scene.update(1. / 60., &InputState::new(), &bank);
+        }
+        assert_eq!(scene.current_part_id, fog.target_part);
     }
 }
 
@@ -384,20 +420,30 @@ impl Scene for ForestScene {
             let b_pos = self.bonfire.as_ref().map(|b| (b.x, b.y)).unwrap_or((0.0, 0.0));
             let fog_pos = part_cfg.fog_wall.as_ref().map(|f| (f.x, f.y)).unwrap_or((0.0, 0.0));
 
-            let mut landmarks=Vec::new();
-            if let Some(fog)=&part_cfg.return_fog_wall {landmarks.push(("Fog",(fog.x,fog.y),Palette::GOLD_TRIM));}
-            if let Some(center)=part_cfg.stage_center {landmarks.push(("Dais",center,Palette::BONFIRE_ORANGE));}
-            if let Some(gate)=part_cfg.colosseum_gate.filter(|_|part_cfg.stage_center.is_none() || self.boss.phase==Phase::Fallen){landmarks.push(("Gate",gate,Palette::GOLD_TRIM));}
-            return SceneTransition::Push(Box::new(MapScene::new(
+            let mut markers = Vec::new();
+            if let Some(fog) = &part_cfg.return_fog_wall {
+                markers.push(("↓", (fog.x, fog.y), Palette::GOLD_TRIM));
+            }
+            if let Some(center) = part_cfg.stage_center {
+                markers.push(("◆", center, Palette::BONFIRE_ORANGE));
+            }
+            if let Some(gate) = part_cfg.colosseum_gate.filter(|_| {
+                part_cfg.stage_center.is_none() || self.boss.phase == Phase::Fallen
+            }) {
+                markers.push(("◇", gate, Palette::GOLD_TRIM));
+            }
+            let map = MapScene::new(
                 format!("{} - MAP", part_cfg.name.to_uppercase()),
                 self.map_grid.clone(),
                 (self.player.x, self.player.y),
                 self.player.facing_angle,
                 b_pos,
                 fog_pos,
-                landmarks,
+                markers,
                 (self.world.width as f32, self.world.height as f32),
-            )));
+            )
+            .with_forest_terrain(&self.world, part_cfg.landmarks);
+            return SceneTransition::Push(Box::new(map));
         }
 
         // Debug hotkeys
@@ -653,27 +699,18 @@ impl Scene for ForestScene {
         let mut surviving_projectiles = Vec::with_capacity(self.projectiles.len());
         for mut proj in self.projectiles.drain(..) {
             let active = proj.update(dt);
-            if proj.is_player
-                && (!proj.is_lobbed || !active)
+            if active && proj.is_player && !proj.is_lobbed
                 && stage.is_some_and(|c| {
                     self.boss.hit(c, proj.damage, |p, r| {
                         (p.0 - proj.x).hypot(p.1 - proj.y) <= r + proj.radius
                     })
                 })
-                && !proj.is_lobbed
             {
                 continue;
             }
             if !active {
                 if proj.is_lobbed {
-                    self.puddles.push(HazardPuddle::new(
-                        proj.x,
-                        proj.y,
-                        self.combat_data.alchemist.vial_puddle_radius,
-                        self.combat_data.alchemist.vial_puddle_dps,
-                        self.combat_data.alchemist.vial_puddle_duration,
-                        true,
-                    ));
+                    HazardPuddle::place_vial(&mut self.puddles, proj.x, proj.y, &self.combat_data.alchemist);
                     self.floating_texts.push(FloatingText::new(
                         proj.x,
                         proj.y - 12.0,
@@ -685,6 +722,11 @@ impl Scene for ForestScene {
                         self.particles.spawn_spark(proj.x, proj.y, 0.0, -10.0);
                     }
                 }
+                continue;
+            }
+
+            if proj.is_lobbed {
+                surviving_projectiles.push(proj);
                 continue;
             }
 
@@ -758,7 +800,7 @@ impl Scene for ForestScene {
                 let p_rad_sq = puddle.radius * puddle.radius;
                 if puddle.tick_timer >= 0.5 {
                     puddle.tick_timer -= 0.5;
-                    if puddle.is_acid
+                    if puddle.is_vial
                         && let Some(c) = stage
                     {
                         self.boss.hit(c, puddle.dps.round() as i32, |p, r| {
@@ -813,8 +855,9 @@ impl Scene for ForestScene {
         if fighting && self.boss.phase == Phase::Fallen {
             let reward = self.combat_data.greatwood.soul_reward;
             self.player.souls = self.player.souls.saturating_add(reward);
+            self.victory_banner_timer = TextRenderer::ANNOUNCEMENT_DURATION;
             if self.checkpoint(true) {
-                self.traversal_prompt_text = format!("GREATWOOD FELLED  +{reward} SOULS");
+                self.traversal_prompt_text = format!("+{reward} SOULS");
                 self.traversal_prompt_timer = 5.;
             }
         }
@@ -936,6 +979,7 @@ impl Scene for ForestScene {
                         break;
                     }
                     item.collected = true;
+                    play(SoundCue::Loot);
                     self.floating_texts.push(FloatingText::new(
                         item.x,
                         item.y - 18.0,
@@ -1063,6 +1107,7 @@ impl Scene for ForestScene {
         if self.area_banner_timer > 0.0 {
             self.area_banner_timer -= dt;
         }
+        self.victory_banner_timer = (self.victory_banner_timer - dt).max(0.0);
         if self.controls_hint_timer > 0.0 {
             self.controls_hint_timer -= dt;
         }
@@ -1081,8 +1126,12 @@ impl Scene for ForestScene {
             .unwrap_or_else(|| self.area_config.parts[0].clone());
 
         if let Some(center) = part_cfg.stage_center.filter(|_| self.boss.perspective()) {
-            self.render_arena(fb, bank, center);
-            PostProcessor::apply_vignette(fb, 0.4);
+            let detail = fb.begin_detail();
+            self.render_arena(detail, bank, center);
+            PostProcessor::apply_vignette(detail, 0.26);
+            fb.resolve_detail();
+            self.draw_arena_text(fb);
+            self.draw_victory_banner(fb);
             self.render_ui(ui, &part_cfg);
             return;
         }
@@ -1188,18 +1237,18 @@ impl Scene for ForestScene {
             proj.draw(fb, cam_x, cam_y);
         }
 
-        if self.current_part_id == ForestPartId::CastleKeep
-            && self.boss.phase == Phase::Fallen
-            && let Some((x, y)) = part_cfg.colosseum_gate
+        if let Some((x, y)) = part_cfg.colosseum_gate.filter(|_| {
+            part_cfg.stage_center.is_none() || self.boss.phase == Phase::Fallen
+        })
         {
-            Self::draw_shimmering_fog_wall(fb, x, y, 40., cam_x, cam_y, self.time);
+            self.draw_shimmering_fog_wall(fb, x, y, 29., cam_x, cam_y);
         }
         // 7. Draw Shimmering Fog Walls
         if let Some(fog) = &part_cfg.fog_wall {
-            Self::draw_shimmering_fog_wall(fb, fog.x, fog.y, fog.width, cam_x, cam_y, self.time);
+            self.draw_shimmering_fog_wall(fb, fog.x, fog.y, fog.width, cam_x, cam_y);
         }
         if let Some(ret_fog) = &part_cfg.return_fog_wall {
-            Self::draw_shimmering_fog_wall(fb, ret_fog.x, ret_fog.y, ret_fog.width, cam_x, cam_y, self.time);
+            self.draw_shimmering_fog_wall(fb, ret_fog.x, ret_fog.y, ret_fog.width, cam_x, cam_y);
         }
 
         // 8. Draw Ambient Particles
@@ -1281,27 +1330,43 @@ impl Scene for ForestScene {
             }
         }
         // 13. UI Canvas Layer (Real Monospace Characters)
+        self.draw_victory_banner(fb);
         self.render_ui(ui, &part_cfg);
     }
 }
 
 impl ForestScene {
+    fn draw_victory_banner(&self, fb: &mut Framebuffer) {
+        TextRenderer::draw_announcement(
+            fb,
+            "Enemy felled",
+            Palette::TEXT_GOLD,
+            self.victory_banner_timer,
+        );
+    }
+
     fn draw_shimmering_fog_wall(
+        &self,
         fb: &mut Framebuffer,
         fx: f32,
         fy: f32,
         width: f32,
         cam_x: i32,
         cam_y: i32,
-        time: f32,
     ) {
+        let distance = (self.player.x - fx).hypot(self.player.y - fy);
+        let visibility = ((58.0 - distance) / 24.0).clamp(0.0, 1.0);
+        if visibility == 0.0 {
+            return;
+        }
+        let time = self.time;
         let scr_x = (fx - cam_x as f32).round() as i32;
         let scr_y = (fy - cam_y as f32).round() as i32;
-        let half_w = (width * 0.5).round() as i32;
+        let half_w = (width * 0.5).round().max(1.) as i32;
 
         let left_x = scr_x - half_w;
         let right_x = scr_x + half_w;
-        let top_y = scr_y - 28;
+        let top_y = scr_y - 20;
         let bot_y = scr_y + 4;
 
         for y in top_y..=bot_y {
@@ -1323,7 +1388,7 @@ impl ForestScene {
 
                 if is_mist {
                     let pulse = ((time * 3.0 + y as f32 * 0.2).sin() * 0.2 + 0.8).clamp(0.0, 1.0);
-                    let a = ((180.0 * edge_alpha * pulse) * (0.6 + dy_norm * 0.4)) as u8;
+                    let a = (visibility * 180.0 * edge_alpha * pulse * (0.6 + dy_norm * 0.4)) as u8;
 
                     let mist_col = if (x + y) % 3 == 0 {
                         Color::rgba(225, 240, 255, a)
@@ -1434,6 +1499,12 @@ impl ForestScene {
         }
         if !status_str.is_empty() {
             ui.print(2, row_offset, &status_str, Color::rgb(140, 240, 80), hud_bg);
+            row_offset += 1;
+        }
+        if self.player.block_feedback_timer > 0.0 && !self.player.is_dead {
+            ui.print(2, row_offset, "[BLOCKED]", Palette::TEXT_GOLD, hud_bg);
+        } else if self.player.recovering_attack() && !self.player.is_dead {
+            ui.print(2, row_offset, "Recovering", Palette::TEXT_MUTED, hud_bg);
         }
 
         // Retrieved Souls Banner
@@ -1468,7 +1539,7 @@ impl ForestScene {
         if self.show_controls {
             let hint = if self.boss.active() {
                 if self.boss.exposed() {
-                    "The chest is open. Strike the heart."
+                    "Strike the exposed heart. Watch for a second root strike."
                 } else {
                     "Break the flank sacs and circle behind the crown. Space to roll. [F1] Hide"
                 }
@@ -1494,21 +1565,7 @@ impl ForestScene {
 
         // Pause Menu Panel
         if self.boss.active() {
-            let stats = self.combat_data.greatwood;
-            let count = (self.boss.hp() as usize * 24)
-                / (3 * stats.sac_health.max(1) + stats.core_health.max(1)) as usize;
-            let label = format!(
-                "BLIGHTED GREATWOOD [{}{}]",
-                "#".repeat(count),
-                "-".repeat(24 - count)
-            );
-            ui.print(
-                cols.saturating_sub(label.len()) / 2,
-                rows.saturating_sub(4),
-                &label,
-                Color::rgb(255, 180, 85),
-                Some(Color::rgb(25, 12, 18)),
-            );
+            self.draw_greatwood_health(ui);
         }
         if self.is_paused {
             let pw = 42;
@@ -1540,6 +1597,25 @@ impl ForestScene {
                 let ox = px + (pw.saturating_sub(text.len())) / 2;
                 ui.print(ox, py + 3 + i * 2, &text, col, None);
             }
+        }
+    }
+
+    fn draw_greatwood_health(&self, ui: &mut UiCanvas) {
+        const BLOCKS: [char; 9] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
+        let width = (ui.cols / 2).clamp(28, 74);
+        let left = ui.cols.saturating_sub(width) / 2;
+        let row = ui.rows.saturating_sub(4);
+        let (health, trail) = self.boss.health();
+        let track = Color::rgb(32, 20, 32);
+        let fill = if self.boss.exposed() { Color::rgb(229, 118, 75) } else { Color::rgb(190, 62, 80) };
+        ui.print_centered(row.saturating_sub(1), "BLIGHTED GREATWOOD", Palette::TEXT_GOLD, Some(track));
+        for col in 0..width {
+            let live = (health * width as f32 - col as f32).clamp(0., 1.);
+            let recent = (trail * width as f32 - col as f32).clamp(0., 1.);
+            let fading = track.lerp(Color::rgb(148, 98, 66), recent);
+            let glyph = BLOCKS[(live * 8.).round() as usize];
+            let shade = fill.lerp(Color::rgb(252, 154, 104), 0.22 * (1. - col as f32 / width as f32));
+            ui.print(left + col, row, glyph.encode_utf8(&mut [0; 4]), shade, Some(fading));
         }
     }
 }
