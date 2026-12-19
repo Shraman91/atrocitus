@@ -132,7 +132,7 @@ impl InputState {
 
     /// Prepares state for a new frame, decaying transient press/release events
     /// and checking held key timeouts for terminals without release event reporting.
-    pub fn begin_frame(&mut self, now: Instant) {
+    pub fn consume_edges(&mut self) {
         self.just_pressed.clear();
         self.just_released.clear();
         self.any_key_just_pressed = false;
@@ -144,6 +144,9 @@ impl InputState {
         self.mouse_scroll_delta = 0;
         self.mouse_moved = false;
 
+    }
+
+    pub fn begin_frame(&mut self, now: Instant) {
         // Check fallback timeout or physical key state for keys that might not receive release events.
         // On Windows, GetAsyncKeyState checks if the physical key has been released.
         let mut expired = Vec::new();
@@ -173,10 +176,9 @@ impl InputState {
 
         match key_event.kind {
             KeyEventKind::Press | KeyEventKind::Repeat => {
-                self.any_key_just_pressed = true;
                 for &vk in &vkeys {
                     let is_repeat = self.held_keys.contains_key(&vk) || key_event.kind == KeyEventKind::Repeat;
-                    self.just_pressed.insert(vk);
+                    if !is_repeat {self.just_pressed.insert(vk);self.any_key_just_pressed=true;}
                     self.held_keys.insert(vk, (now, is_repeat));
                 }
             }

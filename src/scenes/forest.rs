@@ -1,3 +1,6 @@
+mod arena;
+mod checkpoint;
+use arena::{Encounter, Phase};
 use super::backpack::BackpackScene;
 use super::map::MapScene;
 use super::spellbook::SpellbookScene;
@@ -12,7 +15,7 @@ use crate::engine::lighting::LightingEngine;
 use crate::engine::postprocess::PostProcessor;
 use crate::game::bonfire::Bonfire;
 use crate::game::camera::Camera;
-use crate::game::classes::{ClassKind, SaveData};
+use crate::game::classes::ClassKind;
 use crate::game::combat::{
     Bloodstain, CombatData, FloatingText, HazardPuddle, HeightBand, Hitbox,
     SpatialHash, StatusEffectKind,
@@ -33,6 +36,8 @@ use rand::RngExt;
 pub struct ForestScene {
     area_config: ForestAreaConfig,
     current_part_id: ForestPartId,
+    boss: Encounter,
+    visited: Vec<(ForestPartId, MapGrid, Vec<GroundItem>)>,
     world: World,
     player: Player,
     camera: Camera,
@@ -58,6 +63,7 @@ pub struct ForestScene {
     puddles: Vec<HazardPuddle>,
     hitboxes: Vec<Hitbox>,
     floating_texts: Vec<FloatingText>,
+    stain_part: Option<ForestPartId>,
     bloodstain: Option<Bloodstain>,
     spatial_hash: SpatialHash,
     combat_data: CombatData,
@@ -88,7 +94,8 @@ impl ForestScene {
             .unwrap_or_else(|| area_config.parts[0].clone());
 
         let world = World::build_forest_part(&part_cfg);
-        let mut player = Player::new(part_cfg.player_spawn.0, part_cfg.player_spawn.1);
+        let combat_data = CombatData::load();
+        let mut player=Player::with_stats(part_cfg.player_spawn.0, part_cfg.player_spawn.1,&combat_data);
         player.set_class(chosen_class);
         player.souls = carried_souls;
 
@@ -99,7 +106,7 @@ impl ForestScene {
 
         let map_grid = MapGrid::new(world.width, world.height);
         let inventory = Inventory::new();
-        let combat_data = CombatData::load();
+
 
         let bonfire = part_cfg
             .bonfire
@@ -124,6 +131,8 @@ impl ForestScene {
         Self {
             area_config,
             current_part_id: start_part,
+            boss: Encounter::new(combat_data.greatwood),
+            visited: Vec::new(),
             world,
             player,
             camera,
@@ -146,6 +155,7 @@ impl ForestScene {
             puddles: Vec::with_capacity(16),
             hitboxes: Vec::with_capacity(16),
             floating_texts: Vec::with_capacity(32),
+            stain_part: None,
             bloodstain: None,
             spatial_hash: SpatialHash::new(),
             combat_data,
@@ -207,6 +217,7 @@ impl ForestScene {
 
     /// Transitions player into another part of the forest/castle via fog wall traversal.
     pub fn switch_to_part(&mut self, next_part_id: ForestPartId, spawn_pos: (f32, f32)) {
+        let previous = self.current_part_id;
         self.current_part_id = next_part_id;
         let part_cfg = self
             .area_config
@@ -215,7 +226,12 @@ impl ForestScene {
             .unwrap_or_else(|| self.area_config.parts[0].clone());
 
         self.world = World::build_forest_part(&part_cfg);
-        self.camera = Camera::new(self.world.width as f32, self.world.height as f32, 120.0, 80.0);
+        self.camera = Camera::new(
+            self.world.width as f32,
+            self.world.height as f32,
+            self.camera.screen_w,
+            self.camera.screen_h,
+        );
 
         self.player.x = spawn_pos.0;
         self.player.y = spawn_pos.1;
@@ -225,7 +241,13 @@ impl ForestScene {
         self.camera.x = self.camera.target_x;
         self.camera.y = self.camera.target_y;
 
-        self.map_grid = MapGrid::new(self.world.width, self.world.height);
+        let grid = MapGrid::new(self.world.width, self.world.height);
+        self.visited.push((
+            previous,
+            std::mem::replace(&mut self.map_grid, grid),
+            std::mem::take(&mut self.ground_items),
+        ));
+        self.floating_texts.clear();
 
         self.bonfire = part_cfg
             .bonfire
@@ -250,9 +272,15 @@ impl ForestScene {
             ));
         }
 
-        self.ground_items.clear();
-        for (i, it) in part_cfg.ground_items.iter().enumerate() {
-            self.ground_items.push(GroundItem::new(self.next_enemy_id + 100 + i, it));
+        if let Some(index) = self.visited.iter().position(|room| room.0 == next_part_id) {
+            let (_, grid, items) = self.visited.swap_remove(index);
+            self.map_grid = grid;
+            self.ground_items = items;
+        } else {
+            for (i, it) in part_cfg.ground_items.iter().enumerate() {
+                self.ground_items
+                    .push(GroundItem::new(self.next_enemy_id + 100 + i, it));
+            }
         }
         self.next_enemy_id += part_cfg.enemy_spawns.len() + part_cfg.ground_items.len() + 20;
 
@@ -277,6 +305,18 @@ impl ForestScene {
 }
 
 impl Scene for ForestScene {
+    fn pack_action(
+        &mut self,
+        action: crate::game::trade::PackAction,
+    ) -> Option<(&'static str, Inventory)> {
+        let message = self.inventory.act(
+            action,
+            &mut self.player,
+            &mut self.projectiles,
+            &mut self.hitboxes,
+        );
+        Some((message, self.inventory.clone()))
+    }
     fn on_resize(&mut self, w: usize, h: usize) {
         self.camera.resize(w as f32, h as f32);
     }
@@ -302,12 +342,22 @@ impl Scene for ForestScene {
                     1 => self.show_controls = !self.show_controls,
                     2 => {
                         // Return to Ashen Colosseum hub
-                        let _save = SaveData::load();
-                        return SceneTransition::Switch(Box::new(super::lobby::LobbyScene::new(
-                            World::build(240, 160),
-                        )));
+                        if !self.checkpoint(false) {
+                            self.is_paused = false;
+                            return SceneTransition::None;
+                        }
+                        let mut lobby = super::lobby::LobbyScene::new(World::build(240, 160));
+                        lobby.player.souls = self.player.souls;
+                        lobby.player.set_class(self.player.equipped_class);
+                        return SceneTransition::Switch(Box::new(lobby));
                     }
-                    3 => return SceneTransition::Switch(Box::new(TitleScene::new())),
+                    3 => {
+                        if !self.checkpoint(true) {
+                            self.is_paused = false;
+                            return SceneTransition::None;
+                        }
+                        return SceneTransition::Switch(Box::new(TitleScene::new()));
+                    }
                     _ => {}
                 }
             }
@@ -334,6 +384,10 @@ impl Scene for ForestScene {
             let b_pos = self.bonfire.as_ref().map(|b| (b.x, b.y)).unwrap_or((0.0, 0.0));
             let fog_pos = part_cfg.fog_wall.as_ref().map(|f| (f.x, f.y)).unwrap_or((0.0, 0.0));
 
+            let mut landmarks=Vec::new();
+            if let Some(fog)=&part_cfg.return_fog_wall {landmarks.push(("Fog",(fog.x,fog.y),Palette::GOLD_TRIM));}
+            if let Some(center)=part_cfg.stage_center {landmarks.push(("Dais",center,Palette::BONFIRE_ORANGE));}
+            if let Some(gate)=part_cfg.colosseum_gate.filter(|_|part_cfg.stage_center.is_none() || self.boss.phase==Phase::Fallen){landmarks.push(("Gate",gate,Palette::GOLD_TRIM));}
             return SceneTransition::Push(Box::new(MapScene::new(
                 format!("{} - MAP", part_cfg.name.to_uppercase()),
                 self.map_grid.clone(),
@@ -341,7 +395,7 @@ impl Scene for ForestScene {
                 self.player.facing_angle,
                 b_pos,
                 fog_pos,
-                vec![],
+                landmarks,
                 (self.world.width as f32, self.world.height as f32),
             )));
         }
@@ -356,7 +410,7 @@ impl Scene for ForestScene {
         if input.just_pressed(VirtualKey::F6) {
             self.debug_hitboxes = !self.debug_hitboxes;
         }
-        if input.just_pressed(VirtualKey::F7) {
+        if self.current_part_id != ForestPartId::CastleKeep && input.just_pressed(VirtualKey::F7) {
             let (mx, my) = input.mouse_world_at(self.camera.x, self.camera.y);
             let kinds = [EnemyKind::Sludge, EnemyKind::Skeleton, EnemyKind::Fly, EnemyKind::Worm];
             let kind = kinds[self.spawn_cycle_idx % kinds.len()];
@@ -383,11 +437,19 @@ impl Scene for ForestScene {
             return SceneTransition::None;
         }
 
-        let mouse_world = input.mouse_world_at(self.camera.x, self.camera.y);
+        let stage = self
+            .area_config
+            .get_part(self.current_part_id)
+            .and_then(|p| p.stage_center);
+        let mouse_world = if self.boss.perspective() && stage.is_some() {
+            self.arena_aim(input.mouse_pos)
+        } else {
+            input.mouse_world_at(self.camera.x, self.camera.y)
+        };
         self.last_mouse_world = mouse_world;
 
         // 1. Update Player
-        self.player.update(
+        self.player.update_with_gear(
             dt,
             input,
             mouse_world,
@@ -398,8 +460,13 @@ impl Scene for ForestScene {
             &mut self.floating_texts,
             &mut self.particles,
             &self.combat_data,
+            &mut self.inventory.forge,
         );
 
+        if let Some(center) = stage {
+            self.update_arena(dt, center);
+        }
+        let fighting = self.boss.active();
         // 2. Mage Corpse Siphon (synergy with rotting corpses in Chapel + mob corpses)
         if self.player.equipped_class == Some(ClassKind::Mage) && !self.player.is_dead {
             let mut nearest_corpse: Option<(f32, f32, bool)> = None;
@@ -435,16 +502,27 @@ impl Scene for ForestScene {
                     for _ in 0..2 {
                         self.particles.spawn_spark(cx, cy, 0.0, -10.0);
                     }
-                    if self.player.corpse_channel_timer >= 0.8 {
-                        self.player.mana = (self.player.mana + 40.0).min(self.player.max_mana);
+                    if self.player.corpse_channel_timer >= self.combat_data.player.corpse_channel_time {
+                        self.player.mana = (self.player.mana + self.combat_data.player.corpse_mana_restore).min(self.player.max_mana);
                         self.player.corpse_channel_timer = 0.0;
-                        if let Some(target) = self.enemies.iter_mut().find(|e| is_enemy && (e.x - cx).abs() < 1.0 && (e.y - cy).abs() < 1.0) {
+                        if !is_enemy {
+                            self.world.props.retain(|p| {
+                                !(p.sprite_index == PropType::RottingCorpse
+                                    && p.x == cx as i32
+                                    && p.y == cy as i32)
+                            });
+                        } else if let Some(target) = self.enemies.iter_mut().find(|e| {
+                            e.state == EnemyState::Dead
+                                && !e.is_corpse_consumed
+                                && (e.x - cx).abs() < 1.
+                                && (e.y - cy).abs() < 1.
+                        }) {
                             target.is_corpse_consumed = true;
                         }
                         self.floating_texts.push(FloatingText::new(
                             self.player.x,
                             self.player.y - 20.0,
-                            "+40 MANA (SIPHONED)",
+                            format!("+{:.0} MANA (SIPHONED)",self.combat_data.player.corpse_mana_restore),
                             Palette::MAGE_PURPLE,
                             1.4,
                         ));
@@ -492,20 +570,30 @@ impl Scene for ForestScene {
             }
 
             if self.enemies[i].state != EnemyState::Dead {
-                self.spatial_hash.insert(i, self.enemies[i].x, self.enemies[i].y, 16.0);
+                let hb = self.enemies[i].get_hurtbox();
+                self.spatial_hash
+                    .insert(i, hb.center.0, hb.center.1, hb.radius);
             }
         }
 
         // 4. Melee Attack Hitbox Collision
         let mut candidates = Vec::with_capacity(16);
         for hitbox in &self.hitboxes {
-            candidates.clear();
-            self.spatial_hash.query_radius(hitbox.origin.0, hitbox.origin.1, 70.0, &mut candidates);
-            for i in 0..self.enemies.len() {
-                if !candidates.contains(&i) {
-                    candidates.push(i);
-                }
+            if let Some(center) = stage
+                && !self.player.hit_enemies_this_attack.contains(&usize::MAX)
+                && self.boss.hit(center, hitbox.damage, |point, r| {
+                    hitbox.shape.contains_point(hitbox.origin, point, r)
+                })
+            {
+                self.player.hit_enemies_this_attack.push(usize::MAX);
             }
+            candidates.clear();
+            self.spatial_hash.query_radius(
+                hitbox.origin.0,
+                hitbox.origin.1,
+                hitbox.shape.query_radius(),
+                &mut candidates,
+            );
             for &target_id in &candidates {
                 if target_id < self.enemies.len() {
                     let enemy = &mut self.enemies[target_id];
@@ -565,6 +653,17 @@ impl Scene for ForestScene {
         let mut surviving_projectiles = Vec::with_capacity(self.projectiles.len());
         for mut proj in self.projectiles.drain(..) {
             let active = proj.update(dt);
+            if proj.is_player
+                && (!proj.is_lobbed || !active)
+                && stage.is_some_and(|c| {
+                    self.boss.hit(c, proj.damage, |p, r| {
+                        (p.0 - proj.x).hypot(p.1 - proj.y) <= r + proj.radius
+                    })
+                })
+                && !proj.is_lobbed
+            {
+                continue;
+            }
             if !active {
                 if proj.is_lobbed {
                     self.puddles.push(HazardPuddle::new(
@@ -657,7 +756,15 @@ impl Scene for ForestScene {
             let active = puddle.update(dt);
             if active {
                 let p_rad_sq = puddle.radius * puddle.radius;
-                if puddle.tick_timer <= 0.0 {
+                if puddle.tick_timer >= 0.5 {
+                    puddle.tick_timer -= 0.5;
+                    if puddle.is_acid
+                        && let Some(c) = stage
+                    {
+                        self.boss.hit(c, puddle.dps.round() as i32, |p, r| {
+                            (p.0 - puddle.x).hypot(p.1 - puddle.y) <= r + puddle.radius
+                        });
+                    }
                     for enemy in &mut self.enemies {
                         if enemy.state == EnemyState::Dead {
                             continue;
@@ -703,16 +810,34 @@ impl Scene for ForestScene {
         self.puddles = surviving_puddles;
 
         // 7. Souls Death & Bloodstain Loop
+        if fighting && self.boss.phase == Phase::Fallen {
+            let reward = self.combat_data.greatwood.soul_reward;
+            self.player.souls = self.player.souls.saturating_add(reward);
+            if self.checkpoint(true) {
+                self.traversal_prompt_text = format!("GREATWOOD FELLED  +{reward} SOULS");
+                self.traversal_prompt_timer = 5.;
+            }
+        }
         if self.player.is_dead {
             if !self.bloodstain_dropped {
                 self.bloodstain_dropped = true;
+                self.stain_part = Some(self.current_part_id);
+                self.bloodstain = None;
                 if self.player.souls > 0 {
                     self.bloodstain = Some(Bloodstain::new(self.player.x, self.player.y, self.player.souls));
                     self.player.souls = 0;
                 }
             }
             if self.player.death_timer >= 2.5 {
-                let respawn_pos = self.bonfire.as_ref().map(|b| (b.x, b.y)).unwrap_or((self.world.width as f32 * 0.5, self.world.height as f32 * 0.7));
+                let respawn_pos = self.bonfire.as_ref().map(|b| (b.x, b.y)).unwrap_or((
+                    self.world.width as f32 * 0.5,
+                    self.world.height as f32 * 0.7,
+                ));
+                if self.boss.active() {
+                    self.boss = Encounter::new(self.combat_data.greatwood);
+                }
+                self.projectiles.clear();
+                self.puddles.clear();
                 self.player.respawn_at(respawn_pos.0, respawn_pos.1);
                 self.bloodstain_dropped = false;
                 self.respawn_area_enemies();
@@ -724,7 +849,11 @@ impl Scene for ForestScene {
                     1.5,
                 ));
             }
-        } else if let Some(stain) = &self.bloodstain {
+        } else if let Some(stain) = self
+            .bloodstain
+            .as_ref()
+            .filter(|_| self.stain_part == Some(self.current_part_id))
+        {
             let dx = self.player.x - stain.x;
             let dy = self.player.y - stain.y;
             if dx * dx + dy * dy <= 24.0 * 24.0 {
@@ -759,6 +888,7 @@ impl Scene for ForestScene {
             if !was_resting && bonfire.is_resting {
                 self.player.hp = self.player.max_hp;
                 self.player.mana = self.player.max_mana;
+                self.checkpoint(true);
                 self.player.poison_timer = 0.0;
                 self.player.acid_timer = 0.0;
                 self.respawn_area_enemies();
@@ -795,14 +925,17 @@ impl Scene for ForestScene {
             let dy = p_pos.1 - item.y;
             let dist_sq = dx * dx + dy * dy;
 
-            if dist_sq < 24.0 * 24.0 {
+            if dist_sq < 24.0 * 24.0 && !self.player.is_dead {
                 let mouse_hover = (mx - item.x).abs() < 16.0 && (my - item.y).abs() < 16.0;
                 self.traversal_prompt_timer = 0.2;
                 self.traversal_prompt_text = format!("[Click / E] Loot: {} (x{})", item.item.name, item.item.count);
 
                 if pressed_e || (clicked && mouse_hover) {
+                    if !self.inventory.add_item(item.item.clone()) {
+                        self.traversal_prompt_text = "Backpack full".into();
+                        break;
+                    }
                     item.collected = true;
-                    self.inventory.add_item(item.item.clone());
                     self.floating_texts.push(FloatingText::new(
                         item.x,
                         item.y - 18.0,
@@ -858,7 +991,12 @@ impl Scene for ForestScene {
         }
 
         // Return to Ashen Colosseum Gate (in Chapel)
-        if let Some(col_gate) = part_cfg.colosseum_gate {
+        let keep_exit =
+            self.current_part_id == ForestPartId::CastleKeep && self.boss.phase == Phase::Fallen;
+        if let Some(col_gate) = part_cfg
+            .colosseum_gate
+            .filter(|_| self.current_part_id != ForestPartId::CastleKeep || keep_exit)
+        {
             let dx = (self.player.x - col_gate.0).abs();
             let dy = (self.player.y - col_gate.1).abs();
             let in_range = dx < 24.0 && dy < 20.0;
@@ -869,6 +1007,9 @@ impl Scene for ForestScene {
                 self.traversal_prompt_text = "[Click / E] Return to The Ashen Colosseum".to_string();
 
                 if pressed_e || (clicked && mouse_hover) {
+                    if !self.checkpoint(false) {
+                        return SceneTransition::None;
+                    }
                     let mut lobby = super::lobby::LobbyScene::new(World::build(240, 160));
                     lobby.player.souls = self.player.souls;
                     lobby.player.set_class(self.player.equipped_class);
@@ -939,12 +1080,22 @@ impl Scene for ForestScene {
             .cloned()
             .unwrap_or_else(|| self.area_config.parts[0].clone());
 
+        if let Some(center) = part_cfg.stage_center.filter(|_| self.boss.perspective()) {
+            self.render_arena(fb, bank, center);
+            PostProcessor::apply_vignette(fb, 0.4);
+            self.render_ui(ui, &part_cfg);
+            return;
+        }
         // 1. Draw Sky / Background & Ground
         self.world.draw_parallax_sky(fb, self.camera.x, self.camera.y);
         self.world.draw_ground(fb, cam_x, cam_y);
 
         // 2. Draw Bloodstain
-        if let Some(stain) = &self.bloodstain {
+        if let Some(stain) = self
+            .bloodstain
+            .as_ref()
+            .filter(|_| self.stain_part == Some(self.current_part_id))
+        {
             stain.draw(fb, cam_x, cam_y, self.time);
         }
 
@@ -993,6 +1144,7 @@ impl Scene for ForestScene {
             Prop(&'a crate::game::world::PropInstance),
             Enemy(&'a Enemy),
             Player,
+            Boss,
         }
 
         let mut render_queue = Vec::with_capacity(self.world.props.len() + self.enemies.len() + 1);
@@ -1003,8 +1155,12 @@ impl Scene for ForestScene {
             render_queue.push((e.y.round() as i32, RenderItem::Enemy(e)));
         }
         render_queue.push((self.player.y.round() as i32, RenderItem::Player));
+        if let Some(center) = part_cfg.stage_center {
+            render_queue.push((center.1 as i32, RenderItem::Boss));
+        }
         render_queue.sort_by_key(|k| k.0);
 
+        let mut glows = Vec::new();
         let banner_frame = (self.time * 2.0) as usize;
         for (_, item) in render_queue {
             match item {
@@ -1017,6 +1173,10 @@ impl Scene for ForestScene {
                 RenderItem::Enemy(e) => {
                     e.draw(fb, bank, cam_x, cam_y);
                 }
+                RenderItem::Boss => {
+                    let (x, y) = part_cfg.stage_center.unwrap();
+                    self.draw_tree(fb, x - cam_x as f32, y - cam_y as f32, 1., &mut glows);
+                }
                 RenderItem::Player => {
                     self.player.draw(fb, bank, cam_x, cam_y);
                 }
@@ -1028,6 +1188,12 @@ impl Scene for ForestScene {
             proj.draw(fb, cam_x, cam_y);
         }
 
+        if self.current_part_id == ForestPartId::CastleKeep
+            && self.boss.phase == Phase::Fallen
+            && let Some((x, y)) = part_cfg.colosseum_gate
+        {
+            Self::draw_shimmering_fog_wall(fb, x, y, 40., cam_x, cam_y, self.time);
+        }
         // 7. Draw Shimmering Fog Walls
         if let Some(fog) = &part_cfg.fog_wall {
             Self::draw_shimmering_fog_wall(fb, fog.x, fog.y, fog.width, cam_x, cam_y, self.time);
@@ -1053,6 +1219,16 @@ impl Scene for ForestScene {
             flicker_amount: 0.03,
         });
         all_lights.extend_from_slice(&self.world.torch_lights);
+        if let Some((x, y)) = part_cfg.stage_center {
+            all_lights.push(crate::engine::lighting::PointLight {
+                x,
+                y: y - 48.,
+                radius: 95.,
+                intensity: 0.65,
+                color: Color::rgb(216, 172, 128),
+                flicker_amount: 0.025,
+            });
+        }
         for item in &self.ground_items {
             if !item.collected {
                 all_lights.push(crate::engine::lighting::PointLight {
@@ -1077,7 +1253,7 @@ impl Scene for ForestScene {
         if let Some(bonfire) = &self.bonfire {
             self.lighting.render_shadows(fb, &bonfire.get_light(), &shadow_casters, cam_x, cam_y);
         }
-        self.lighting.apply_lighting(fb, &all_lights, cam_x, cam_y, self.time);
+        self.light_arena(fb, &all_lights, cam_x, cam_y, &mut glows);
 
         // 10. Fog Wall Traversal Whiteout Overlay
         if self.traversal_timer > 0.0 {
@@ -1099,6 +1275,11 @@ impl Scene for ForestScene {
             ft.draw(fb, cam_x, cam_y);
         }
 
+        if self.debug_hitboxes {
+            for hb in self.enemies.iter().filter(|e|e.state!=EnemyState::Dead).map(Enemy::get_hurtbox).chain(std::iter::once(self.player.get_hurtbox())) {
+                fb.draw_circle(hb.center.0 as i32-cam_x,hb.center.1 as i32-cam_y,hb.radius as i32,Color::rgb(120,250,90),false);
+            }
+        }
         // 13. UI Canvas Layer (Real Monospace Characters)
         self.render_ui(ui, &part_cfg);
     }
@@ -1162,6 +1343,9 @@ impl ForestScene {
         let rows = ui.rows;
         let hud_bg = Some(Color::rgb(14, 16, 22));
 
+        if self.show_debug{
+            ui.print(2,rows.saturating_sub(7),&format!("({:.0}, {:.0})  mobs {}  shots {}",self.player.x,self.player.y,self.enemies.len(),self.projectiles.len()),Palette::TEXT_MUTED,hud_bg);
+        }
         // Area Title Banner (Centred at Top)
         if self.area_banner_timer > 0.0 {
             let title = format!("- {} -", part_cfg.name.to_uppercase());
@@ -1282,12 +1466,50 @@ impl ForestScene {
 
         // Bottom Controls Hint Bar
         if self.show_controls {
-            let hint = "[WASD] Move  [Mouse] Aim  [LMB] Attack  [RMB] Skill  [Space] Roll  [E] Interact  [M] Map  [B] Pack  [K] Spells  [Esc] Pause";
+            let hint = if self.boss.active() {
+                if self.boss.exposed() {
+                    "The chest is open. Strike the heart."
+                } else {
+                    "Break the flank sacs and circle behind the crown. Space to roll. [F1] Hide"
+                }
+            } else if self.controls_hint_timer > 0.0 {
+                match self.player.equipped_class {
+                    Some(ClassKind::Knight) => {
+                        "Hold RMB facing the attacker to block. Space rolls through the blow. [F1] Hide"
+                    }
+                    Some(ClassKind::Hunter) => {
+                        "Aim at a flying foe and press RMB to fire a high shot. [F1] Hide"
+                    }
+                    Some(ClassKind::Mage) => {
+                        "Hold E near a corpse to siphon mana. Space rolls away from danger. [F1] Hide"
+                    }
+                    _ => "Move with WASD and press Space to dodge. [F1] Hide",
+                }
+            } else {
+                "[WASD] Move  [Mouse] Aim  [LMB] Attack  [RMB] Skill  [Space] Roll  [E] Interact  [M] Map  [B] Pack  [K] Spells  [Esc] Pause"
+            };
             let cy = rows.saturating_sub(2);
             ui.print(2, cy, hint, Palette::TEXT_MUTED, None);
         }
 
         // Pause Menu Panel
+        if self.boss.active() {
+            let stats = self.combat_data.greatwood;
+            let count = (self.boss.hp() as usize * 24)
+                / (3 * stats.sac_health.max(1) + stats.core_health.max(1)) as usize;
+            let label = format!(
+                "BLIGHTED GREATWOOD [{}{}]",
+                "#".repeat(count),
+                "-".repeat(24 - count)
+            );
+            ui.print(
+                cols.saturating_sub(label.len()) / 2,
+                rows.saturating_sub(4),
+                &label,
+                Color::rgb(255, 180, 85),
+                Some(Color::rgb(25, 12, 18)),
+            );
+        }
         if self.is_paused {
             let pw = 42;
             let ph = 12;

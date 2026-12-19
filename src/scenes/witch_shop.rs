@@ -35,6 +35,9 @@ impl WitchShopScene {
 }
 
 impl Scene for WitchShopScene {
+    fn pack_feedback(&mut self, msg: &'static str, _: crate::game::inventory::Inventory) {
+        self.feedback_message = Some((msg, 2.5));
+    }
     fn on_resize(&mut self, w: usize, h: usize) {
         self.term_cols = w;
         self.term_rows = h / 2;
@@ -75,17 +78,20 @@ impl Scene for WitchShopScene {
             }
         }
 
+        let width=self.term_cols.saturating_sub(12).min(80);
+        let height=self.term_rows.saturating_sub(8).min(20);
+        let left=(self.term_cols-width)/2;
+        let first=(self.term_rows-height)/2+4;
+        let (x,y)=input.mouse_cell;
+        let hovered=(left+4..left+width.saturating_sub(2)).contains(&x)
+            .then(||y.checked_sub(first)).flatten()
+            .filter(|row|row/3<4 && row%3<2);
+        if let Some(row)=hovered && (input.mouse_moved || input.mouse_left_just_pressed){self.selected_idx=row/3;}
         if input.just_pressed(VirtualKey::Enter)
             || input.just_pressed(VirtualKey::Space)
-            || input.mouse_left_just_pressed
+            || (input.mouse_left_just_pressed && hovered.is_some())
         {
-            let msgs = [
-                "Acquired [Abyssal Dart]! Inscribed into forbidden memory.",
-                "Acquired [Mist of Cinders]! Smoke clings to your cloak.",
-                "Acquired [Bloodflame Surge]! Dangerous warmth fills your veins.",
-                "Acquired [Flask of Pure Vitriol]! Corrosive acid stored safely.",
-            ];
-            self.feedback_message = Some((msgs[self.selected_idx], 2.5));
+            return SceneTransition::Pack(crate::game::trade::PackAction::Buy(self.selected_idx));
         }
 
         SceneTransition::None
@@ -110,13 +116,7 @@ impl Scene for WitchShopScene {
         let bg = Some(Color::rgb(14, 16, 22));
         ui.print(px + 4, py + 2, "“Seek power beyond the sacred flames? I have wares for the daring...”", Palette::TEXT_MUTED, bg);
 
-        let items = [
-            ("Abyssal Dart", "150 Souls", "Fires a swift bolt of deep dark magic that pierces guard."),
-            ("Mist of Cinders", "300 Souls", "Blankets arena in scalding ash, obscuring player from foes."),
-            ("Bloodflame Surge", "550 Souls", "Sacrifices minor health to unleash an erupting pillar of black fire."),
-            ("Flask of Pure Vitriol", "200 Souls", "Potent alchemical solvent that strips armor and poison."),
-        ];
-
+        let items = crate::game::trade::WARES;
         for (i, &(name, cost, desc)) in items.iter().enumerate() {
             let row = py + 4 + i * 3;
             let is_sel = i == self.selected_idx;
@@ -127,7 +127,7 @@ impl Scene for WitchShopScene {
                 ("  ", Palette::TEXT_BRIGHT, false)
             };
 
-            let line = format!("{}{:<26}  Cost: {}", prefix, name, cost);
+            let line = format!("{}{:<26}  Cost: {} souls", prefix, name, cost);
             if bold {
                 ui.print_bold(px + 4, row, &line, name_col, bg);
             } else {

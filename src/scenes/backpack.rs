@@ -12,6 +12,7 @@ use crate::ui::UiCanvas;
 
 pub struct BackpackScene {
     pub inventory: Inventory,
+    feedback: Option<&'static str>,
     selected_slot: usize, // 0..20
     term_cols: usize,
     term_rows: usize,
@@ -21,6 +22,7 @@ impl BackpackScene {
     pub fn new(inventory: Inventory) -> Self {
         Self {
             inventory,
+            feedback: None,
             selected_slot: 0,
             term_cols: 120,
             term_rows: 40,
@@ -29,6 +31,10 @@ impl BackpackScene {
 }
 
 impl Scene for BackpackScene {
+    fn pack_feedback(&mut self, msg: &'static str, inventory: Inventory) {
+        self.feedback = Some(msg);
+        self.inventory = inventory;
+    }
     fn on_resize(&mut self, w: usize, h: usize) {
         self.term_cols = w;
         self.term_rows = h / 2;
@@ -46,7 +52,7 @@ impl Scene for BackpackScene {
 
         // F5 debug hotkey: add items
         if input.just_pressed(VirtualKey::F5) {
-            self.inventory.add_debug_items();
+            return SceneTransition::Pack(crate::game::trade::PackAction::DebugItems);
         }
 
         // Grid navigation: 5 columns x 4 rows
@@ -81,14 +87,20 @@ impl Scene for BackpackScene {
             for c in 0..5 {
                 let sx = grid_ox + c * (slot_w + 1);
                 let sy = grid_oy + r * (slot_h + 1);
-                if input.mouse_cell.0 >= sx && input.mouse_cell.0 < sx + slot_w
-                    && input.mouse_cell.1 >= sy && input.mouse_cell.1 < sy + slot_h
+                if input.mouse_cell.0 >= sx
+                    && input.mouse_cell.0 < sx + slot_w
+                    && input.mouse_cell.1 >= sy
+                    && input.mouse_cell.1 < sy + slot_h
+                    && (input.mouse_moved || input.mouse_left_just_pressed)
                 {
                     self.selected_slot = r * 5 + c;
                 }
             }
         }
 
+        if input.just_pressed(VirtualKey::Enter) {
+            return SceneTransition::Pack(crate::game::trade::PackAction::Use(self.selected_slot));
+        }
         SceneTransition::None
     }
 
@@ -173,6 +185,9 @@ impl Scene for BackpackScene {
             ui.print_bold(right_ox + 7, ey, item_name, Palette::TEXT_BRIGHT, bg);
         }
 
+        let forge=&self.inventory.forge;
+        ui.print(right_ox,py+15,&format!("Power +{}  Guard +{}  Gear {}%",forge.power,forge.guard,100u8.saturating_sub(forge.wear)),Palette::TEXT_GOLD,bg);
+
         // Horizontal line before tooltip
         let tip_y = py + 17;
         for c in right_ox..(right_ox + right_w) {
@@ -197,7 +212,8 @@ impl Scene for BackpackScene {
         // Footer instructions
         ui.print_centered(
             py + ph + 1,
-            "[WASD/Hover] Select Slot  |  [F5] Add Test Items  |  [B / ESC] Close Pack",
+            self.feedback
+                .unwrap_or("[WASD/Hover] Select  |  [Enter] Use  |  [B / ESC] Close"),
             Palette::TEXT_MUTED,
             None,
         );

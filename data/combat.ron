@@ -1,4 +1,5 @@
 CombatData(
+    greatwood: (sac_health: 16, core_health: 42, impact_damage: 3, soul_reward: 1200),
     player: PlayerCombatStats(
         max_health: 10,
         initial_souls: 100,

@@ -36,7 +36,7 @@ pub struct GroundItemConfig {
     pub category: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GroundItem {
     pub id: usize,
     pub x: f32,
@@ -74,8 +74,17 @@ pub struct Item {
     pub category: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ForgeState {
+    pub power: u8,
+    pub guard: u8,
+    pub wear: u8,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Inventory {
+    #[serde(default)]
+    pub forge: ForgeState,
     pub slots: [Option<Item>; 20], // 5x4 grid
 }
 
@@ -89,6 +98,7 @@ impl Inventory {
     pub fn new() -> Self {
         let mut inv = Self {
             slots: Default::default(),
+            forge: Default::default(),
         };
 
         // Starting items for the Adventurer

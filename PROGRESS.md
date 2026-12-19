@@ -5,7 +5,7 @@ Tracking document for all phases of development. Updated after every phase to pr
 ---
 
 ## Overall Status
-- **Current Phase**: Phase 4 COMPLETED (First Area: The Dilapidated Forest & The Dread Keep with 4 Parts connected by Shimmering Fog Walls). Ready for Phase 5 (Polish & Balance / Boss Encounter) upon user command.
+- **Current phase.** The first area is playable through the Blighted Greatwood encounter and return to the hub.
 - **Engine Baseline**: Verified at 120x40, 160x50, 200x60; 60 FPS fixed timestep; dual-layer renderer; panic-safe terminal guard. All 25 unit/integration tests passing. Zero clippy warnings. Release binary compiled.
 
 ---
@@ -176,14 +176,12 @@ Tracking document for all phases of development. Updated after every phase to pr
 
 ---
 
-### Phase 5: Polish & Balance
-- [ ] **Balance Pass via Data Files**
-  - [ ] Tune speeds, damages, health values, soul rewards, cooldowns.
-- [ ] **Tutorial & Feedback Systems**
-  - [ ] Contextual dismissible tooltips (roll, block, corpse consume, high attacks).
-  - [ ] Audio hook stubs.
-  - [ ] Full game save/load (class, souls, bonfire checkpoint, explored map).
-- [ ] **Documentation & Final Delivery**
-  - [ ] Comprehensive README with controls and data file guide.
-  - [ ] Final changelog and future roadmap.
+### Phase 5 first-area polish
 
+- [x] Dedicated keep encounter, shared pixel rig, perspective camera, weak points, attack telegraphs, retry and victory gate.
+- [x] Data-driven boss health, damage and reward. All five class attack paths can damage the Greatwood.
+- [x] Dismissible class and boss hints, impact feedback and optional audio event hooks.
+- [x] Forest checkpoint persistence, inventory transactions, forge reinforcement and usable consumables.
+- [x] Automated coverage for projection, scene updates, room revisits, victory saves and reward duplication.
+
+Human playtesting remains for difficulty and camera comfort across terminal sizes. Recorded audio and the later bosses referenced by the spellbook are future content.

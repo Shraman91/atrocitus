@@ -426,7 +426,7 @@ ForestAreaConfig(
                     name: "Bioluminescent Spore Flask",
                     count: 2,
                     rarity: Uncommon,
-                    description: "Glowing broth that casts a wide teal aura and speeds stamina recovery.",
+                    description: "Luminous broth that restores mana and refreshes your dodge.",
                     category: "Consumable",
                 ),
                 (
@@ -476,7 +476,7 @@ ForestAreaConfig(
         (
             id: CastleKeep,
             name: "The Dread Keep",
-            subtitle: "Gothic fortress of shattered thrones; an arena crowned in shadow",
+            subtitle: "Beneath the broken throne, the roots still breathe",
             width: 480,
             height: 340,
             ambient_color: (26, 20, 36),
@@ -486,15 +486,8 @@ ForestAreaConfig(
                 name: "Dread Keep Antechamber Bonfire",
             )),
             player_spawn: (240.0, 270.0),
-            colosseum_gate: None,
-            fog_wall: Some((
-                x: 240.0,
-                y: 24.0,
-                width: 40.0,
-                target_part: CastleKeep,
-                target_spawn: (240.0, 270.0),
-                prompt: "Throne Gate is sealed by ancient dark magic",
-            )),
+            colosseum_gate: Some((240.0, 24.0)),
+            fog_wall: None,
             return_fog_wall: Some((
                 x: 240.0,
                 y: 325.0,
@@ -504,7 +497,7 @@ ForestAreaConfig(
                 prompt: "Traverse Fog Wall to The Gloomwood Deep",
             )),
             stage_center: Some((240.0, 150.0)),
-            stage_radius: Some(52.0),
+            stage_radius: Some(68.0),
             torches: [
                 // Roaring castle wall braziers casting violet/amber illumination
                 (x: 160.0, y: 100.0, radius: 56.0, intensity: 0.95, color: (255, 140, 40), flicker: 0.09),
@@ -549,23 +542,7 @@ ForestAreaConfig(
                 (x: 110, y: 220, prop_type: CastleBanner),
                 (x: 370, y: 220, prop_type: CastleBanner),
             ],
-            enemy_spawns: [
-                // Western Armory Guard
-                (kind: Skeleton, x: 95.0, y: 170.0),
-
-                // Eastern Bastion Patrol
-                (kind: Skeleton, x: 385.0, y: 160.0),
-                (kind: Sludge, x: 400.0, y: 190.0),
-
-                // Grand Central Stage Elite Champions
-                (kind: Skeleton, x: 210.0, y: 135.0),
-                (kind: Skeleton, x: 270.0, y: 135.0),
-                (kind: Sludge, x: 240.0, y: 160.0),
-
-                // Throne Sanctum Gate Guardians
-                (kind: Skeleton, x: 215.0, y: 60.0),
-                (kind: Skeleton, x: 265.0, y: 60.0),
-            ],
+            enemy_spawns: [],
             ground_items: [
                 (
                     x: 75.0,
@@ -582,7 +559,7 @@ ForestAreaConfig(
                     name: "Hero's Estus Draught",
                     count: 1,
                     rarity: Mythic,
-                    description: "Pure golden nectar kindled by primeval bonfires. Restores all HP and grants 5s poise.",
+                    description: "Pure golden nectar. Restores all HP and wards off harm for five seconds.",
                     category: "Consumable",
                 ),
                 (
@@ -605,7 +582,7 @@ ForestAreaConfig(
                 ),
                 (
                     x: 240.0,
-                    y: 150.0,
+                    y: 49.0,
                     name: "Great Soul of the Dread Champion",
                     count: 1,
                     rarity: Mythic,

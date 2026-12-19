@@ -16,10 +16,12 @@ enum TitleState {
     PressAnyKey,
     Menu,
     SettingsModal,
+    ConfirmNew,
 }
 
 pub struct TitleScene {
     state: TitleState,
+    has_save: bool,
     selected_item: usize,
     time: f32,
     embers: Vec<(f32, f32, f32, f32, f32)>, // (x, y, vx, vy, life)
@@ -47,7 +49,9 @@ impl TitleScene {
             ));
         }
 
+        let save = SaveData::load();
         Self {
+            has_save: save.chosen_class.is_some() || save.souls.is_some(),
             state: TitleState::PressAnyKey,
             selected_item: 0,
             time: 0.0,
@@ -89,8 +93,7 @@ impl Scene for TitleScene {
             }
         }
 
-        let save = SaveData::load();
-        let has_save = save.chosen_class.is_some();
+        let has_save = self.has_save;
 
         match self.state {
             TitleState::PressAnyKey => {
@@ -127,6 +130,7 @@ impl Scene for TitleScene {
                         self.selected_item = i;
                         if input.mouse_left_just_pressed {
                             match self.selected_item {
+                                0 if has_save => self.state = TitleState::ConfirmNew,
                                 0 => return SceneTransition::Switch(Box::new(LoadingScene::new())),
                                 1 => {
                                     if has_save {
@@ -143,6 +147,7 @@ impl Scene for TitleScene {
 
                 if input.just_pressed(VirtualKey::Enter) || input.just_pressed(VirtualKey::Space) {
                     match self.selected_item {
+                        0 if has_save => self.state = TitleState::ConfirmNew,
                         0 => return SceneTransition::Switch(Box::new(LoadingScene::new())),
                         1 => {
                             if has_save {
@@ -153,6 +158,15 @@ impl Scene for TitleScene {
                         3 => return SceneTransition::Quit,
                         _ => {}
                     }
+                }
+            }
+            TitleState::ConfirmNew => {
+                if input.just_pressed(VirtualKey::Escape) {
+                    self.state = TitleState::Menu;
+                }
+                if input.just_pressed(VirtualKey::Enter) {
+                    SaveData::default().save();
+                    return SceneTransition::Switch(Box::new(LoadingScene::new()));
                 }
             }
             TitleState::SettingsModal => {
@@ -230,8 +244,7 @@ impl Scene for TitleScene {
             None,
         );
 
-        let save = SaveData::load();
-        let has_save = save.chosen_class.is_some();
+        let has_save = self.has_save;
 
         // Render current state UI with real terminal character glyphs
         match self.state {
@@ -276,6 +289,20 @@ impl Scene for TitleScene {
                         ui.print(col, row, &full_label, color, None);
                     }
                 }
+            }
+            TitleState::ConfirmNew => {
+                ui.print_centered(
+                    ui.rows / 2 + 3,
+                    "Replace your saved journey?",
+                    Palette::TEXT_BRIGHT,
+                    None,
+                );
+                ui.print_centered(
+                    ui.rows / 2 + 5,
+                    "[Enter] New game    [Esc] Keep save",
+                    Palette::TEXT_GOLD,
+                    None,
+                );
             }
             TitleState::SettingsModal => {
                 let mw = 48;

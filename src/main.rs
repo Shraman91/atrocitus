@@ -40,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 5. Initialize Scene State Machine & Clock
     let mut scene_mgr = SceneManager::new(Box::new(TitleScene::new()));
+    scene_mgr.on_resize(framebuffer.width, framebuffer.height);
     let mut input = InputState::new();
     let mut time = Time::new();
     let mut total_time = 0.0f32;
@@ -93,7 +94,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // Toggle layout debug rects on F2
-        if input.just_pressed(VirtualKey::F2) {
+        if steps > 0 && input.just_pressed(VirtualKey::F2) {
             debug_layout = !debug_layout;
         }
 
@@ -101,6 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for _ in 0..steps {
             total_time += FIXED_DT_SECS;
             scene_mgr.update(FIXED_DT_SECS, &input, &sprite_bank);
+            input.consume_edges();
             if scene_mgr.is_quitting {
                 break;
             }

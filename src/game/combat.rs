@@ -49,6 +49,12 @@ pub enum HitboxShape {
 }
 
 impl HitboxShape {
+    pub fn query_radius(&self) -> f32 {
+        match *self {
+            Self::Circle { radius } | Self::Arc { radius, .. } => radius,
+            Self::Aabb { half_w, half_h } => half_w.max(half_h),
+        }
+    }
     pub fn contains_point(&self, origin: (f32, f32), point: (f32, f32), target_radius: f32) -> bool {
         let dx = point.0 - origin.0;
         let dy = point.1 - origin.1;
@@ -137,6 +143,7 @@ impl Projectile {
             self.x += self.vx * dt;
             self.y += self.vy * dt;
             if t >= 1.0 || self.lifespan <= 0.0 {
+                (self.x,self.y)=self.target_pos;
                 return false; // Impact ground
             }
         } else {
@@ -236,7 +243,7 @@ impl HazardPuddle {
 }
 
 /// Bloodstain dropped on player death
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Bloodstain {
     pub x: f32,
     pub y: f32,
@@ -379,10 +386,14 @@ impl SpatialHash {
     }
 
     pub fn insert(&mut self, id: usize, x: f32, y: f32, radius: f32) {
-        let min_cx = ((x - radius) / SPATIAL_CELL_SIZE).floor() as i32;
-        let max_cx = ((x + radius) / SPATIAL_CELL_SIZE).floor() as i32;
-        let min_cy = ((y - radius) / SPATIAL_CELL_SIZE).floor() as i32;
-        let max_cy = ((y + radius) / SPATIAL_CELL_SIZE).floor() as i32;
+        let min_cx =
+            (((x - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_COLS as i32 - 1);
+        let max_cx =
+            (((x + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_COLS as i32 - 1);
+        let min_cy =
+            (((y - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_ROWS as i32 - 1);
+        let max_cy =
+            (((y + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_ROWS as i32 - 1);
 
         for cy in min_cy..=max_cy {
             for cx in min_cx..=max_cx {
@@ -395,10 +406,14 @@ impl SpatialHash {
 
     pub fn query_radius(&self, x: f32, y: f32, radius: f32, results: &mut Vec<usize>) {
         results.clear();
-        let min_cx = ((x - radius) / SPATIAL_CELL_SIZE).floor() as i32;
-        let max_cx = ((x + radius) / SPATIAL_CELL_SIZE).floor() as i32;
-        let min_cy = ((y - radius) / SPATIAL_CELL_SIZE).floor() as i32;
-        let max_cy = ((y + radius) / SPATIAL_CELL_SIZE).floor() as i32;
+        let min_cx =
+            (((x - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_COLS as i32 - 1);
+        let max_cx =
+            (((x + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_COLS as i32 - 1);
+        let min_cy =
+            (((y - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_ROWS as i32 - 1);
+        let max_cy =
+            (((y + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_ROWS as i32 - 1);
 
         for cy in min_cy..=max_cy {
             for cx in min_cx..=max_cx {
@@ -420,6 +435,8 @@ impl SpatialHash {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CombatData {
+    #[serde(default)]
+    pub greatwood: GreatwoodConfig,
     pub player: PlayerCombatStats,
     pub knight: KnightConfig,
     pub mage: MageConfig,
@@ -559,9 +576,28 @@ pub struct WormConfig {
     pub attack_cooldown: f32,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct GreatwoodConfig {
+    pub sac_health: i32,
+    pub core_health: i32,
+    pub impact_damage: i32,
+    pub soul_reward: u32,
+}
+impl Default for GreatwoodConfig {
+    fn default() -> Self {
+        Self {
+            sac_health: 16,
+            core_health: 42,
+            impact_damage: 3,
+            soul_reward: 1200,
+        }
+    }
+}
+
 impl Default for CombatData {
     fn default() -> Self {
         Self {
+            greatwood: GreatwoodConfig::default(),
             player: PlayerCombatStats {
                 max_health: 10,
                 initial_souls: 100,

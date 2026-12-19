@@ -38,6 +38,9 @@ impl BlacksmithScene {
 }
 
 impl Scene for BlacksmithScene {
+    fn pack_feedback(&mut self, msg: &'static str, _: crate::game::inventory::Inventory) {
+        self.feedback_message = Some((msg, 2.5));
+    }
     fn on_resize(&mut self, w: usize, h: usize) {
         self.term_cols = w;
         self.term_rows = h / 2;
@@ -97,16 +100,23 @@ impl Scene for BlacksmithScene {
         }
 
         // Action confirmation
+        let width=self.term_cols.saturating_sub(12).min(84);
+        let height=self.term_rows.saturating_sub(8).min(22);
+        let left=(self.term_cols-width)/2;
+        let first=(self.term_rows-height)/2+7;
+        let (x,y)=input.mouse_cell;
+        let hovered=(left+4..left+width.saturating_sub(2)).contains(&x)
+            .then(||y.checked_sub(first)).flatten()
+            .filter(|row|row/3<3 && row%3<2);
+        if let Some(row)=hovered && (input.mouse_moved || input.mouse_left_just_pressed){self.selected_option=row/3;}
         if input.just_pressed(VirtualKey::Enter)
             || input.just_pressed(VirtualKey::Space)
-            || input.mouse_left_just_pressed
+            || (input.mouse_left_just_pressed && hovered.is_some())
         {
-            match self.selected_tab {
-                0 => self.feedback_message = Some(("Weapon tempered with Ashen Cinders! (+3 ATK)", 2.5)),
-                1 => self.feedback_message = Some(("Armor reinforced with Titanite Shards! (+5 DEF)", 2.5)),
-                2 => self.feedback_message = Some(("Durability fully restored at the anvil!", 2.5)),
-                _ => {}
-            }
+            return SceneTransition::Pack(crate::game::trade::PackAction::Forge(
+                self.selected_tab,
+                self.selected_option,
+            ));
         }
 
         SceneTransition::None
@@ -150,25 +160,19 @@ impl Scene for BlacksmithScene {
         ui.print(px + 4, py + 4, &format!("Current Mantle: {}", class_name), Palette::TEXT_GOLD, bg);
 
         // Options according to tab
-        let options = match self.selected_tab {
-            0 => [
-                ("Basic Reinforcement (+1 Sharpness)", "Requires: 1 Titanite Shard, 100 Souls"),
-                ("Heavy Cinder Forging (+3 Power)", "Requires: 2 Titanite Shards, 250 Souls"),
-                ("Occult Infusion (Arcane Damage)", "Requires: 1 Dark Gem, 500 Souls"),
-            ],
-            1 => [
-                ("Stitch Leather & Mail (+2 Defense)", "Requires: 1 Cloth Scraps, 80 Souls"),
-                ("Iron Plating Layer (+5 Poise)", "Requires: 2 Iron Ingots, 220 Souls"),
-                ("Ember Weave (+10 Fire Resist)", "Requires: 1 Bonfire Ash, 400 Souls"),
-            ],
-            _ => [
-                ("Sharpen Dented Edges", "Cost: 30 Souls"),
-                ("Mend Torn Garments", "Cost: 50 Souls"),
-                ("Complete Overhaul (Restores 100%)", "Cost: 120 Souls"),
-            ],
-        };
-
-        for (i, &(opt, req)) in options.iter().enumerate() {
+        for (i, recipe) in crate::game::trade::RECIPES[self.selected_tab]
+            .iter()
+            .enumerate()
+        {
+            let opt = recipe.label;
+            let req = if recipe.count > 0 {
+                format!(
+                    "{} x {} and {} souls",
+                    recipe.count, recipe.material, recipe.price
+                )
+            } else {
+                format!("{} souls", recipe.price)
+            };
             let opt_row = py + 7 + i * 3;
             let is_sel = i == self.selected_option;
             let (prefix, text_col, bold) = if is_sel {
@@ -183,7 +187,7 @@ impl Scene for BlacksmithScene {
             } else {
                 ui.print(px + 4, opt_row, &line, text_col, bg);
             }
-            ui.print(px + 8, opt_row + 1, req, Palette::TEXT_MUTED, bg);
+            ui.print(px + 8, opt_row + 1, &req, Palette::TEXT_MUTED, bg);
         }
 
         // Feedback toast

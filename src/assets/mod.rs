@@ -4,3 +4,4 @@ pub mod palette;
 pub mod sprites;
 
 pub use sprites::SpriteBank;
+pub mod boss_sprites;

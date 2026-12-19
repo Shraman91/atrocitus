@@ -249,7 +249,13 @@ impl SpellBook {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct SaveData {
+    pub forest_progress: bool,
+    pub alternate_checkpoint: bool,
+    pub in_forest: bool,
+    pub souls: Option<u32>,
+    pub inventory: Option<crate::game::inventory::Inventory>,
     pub chosen_class: Option<ClassKind>,
 }
 
@@ -261,14 +267,18 @@ impl SaveData {
             .unwrap_or_default()
     }
 
+    pub fn try_save(&self) -> std::io::Result<()> {
+        let serialized = ron::to_string(self).map_err(std::io::Error::other)?;
+        fs::write("save.tmp", serialized)?;
+        fs::rename("save.tmp", "save.ron")
+    }
     pub fn save(&self) {
-        if let Ok(serialized) = ron::to_string(self) {
-            let _ = fs::write("save.ron", serialized);
+        if let Err(error) = self.try_save() {
+            eprintln!("Unable to save progress: {error}");
         }
     }
-
     pub fn reset(&mut self) {
-        self.chosen_class = None;
+        *self = Self::default();
         self.save();
     }
 }
@@ -292,6 +302,7 @@ mod tests {
     fn test_ron_serialization() {
         let save = SaveData {
             chosen_class: Some(ClassKind::Hunter),
+            ..Default::default()
         };
         let serialized = ron::to_string(&save).expect("Serialization failed");
         let deserialized: SaveData = ron::from_str(&serialized).expect("Deserialization failed");

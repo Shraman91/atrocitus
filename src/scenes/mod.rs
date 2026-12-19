@@ -21,7 +21,10 @@ pub mod witch_shop;
 
 pub use title::TitleScene;
 
+use crate::game::{inventory::Inventory, trade::PackAction};
+
 pub enum SceneTransition {
+    Pack(PackAction),
     None,
     Switch(Box<dyn Scene>),
     Push(Box<dyn Scene>),
@@ -31,6 +34,12 @@ pub enum SceneTransition {
 }
 
 pub trait Scene {
+    fn on_resume(&mut self) {}
+    fn pack_action(&mut self, _action: PackAction) -> Option<(&'static str, Inventory)> {
+        None
+    }
+    fn pack_feedback(&mut self, _message: &'static str, _inventory: Inventory) {}
+
     fn update(
         &mut self,
         dt: f32,
@@ -58,6 +67,7 @@ enum FadeState {
 
 pub struct SceneManager {
     scenes: Vec<Box<dyn Scene>>,
+    viewport: (usize, usize),
     fade_state: FadeState,
     pub is_quitting: bool,
 }
@@ -66,6 +76,7 @@ impl SceneManager {
     pub fn new(initial_scene: Box<dyn Scene>) -> Self {
         Self {
             scenes: vec![initial_scene],
+            viewport: (120, 80),
             fade_state: FadeState::FadingIn {
                 timer: 0.8,
                 duration: 0.8,
@@ -108,24 +119,39 @@ impl SceneManager {
         if let Some(active_scene) = self.scenes.last_mut() {
             let transition = active_scene.update(dt, input, bank);
             match transition {
+                SceneTransition::Pack(action) => {
+                    if let Some((overlay, parents)) = self.scenes.split_last_mut()
+                        && let Some(result) = parents
+                            .last_mut()
+                            .and_then(|parent| parent.pack_action(action))
+                    {
+                        overlay.pack_feedback(result.0, result.1);
+                    }
+                }
                 SceneTransition::None => {}
-                SceneTransition::Switch(new_scene) => {
+                SceneTransition::Switch(mut new_scene) => {
+                    new_scene.on_resize(self.viewport.0, self.viewport.1);
                     self.fade_state = FadeState::FadingOut {
                         target: new_scene,
                         timer: 0.4,
                         duration: 0.4,
                     };
                 }
-                SceneTransition::Push(new_scene) => {
+                SceneTransition::Push(mut new_scene) => {
+                    new_scene.on_resize(self.viewport.0, self.viewport.1);
                     self.scenes.push(new_scene);
                 }
-                SceneTransition::Swap(new_scene) => {
+                SceneTransition::Swap(mut new_scene) => {
+                    new_scene.on_resize(self.viewport.0, self.viewport.1);
                     if let Some(top) = self.scenes.last_mut() {
                         *top = new_scene;
                     }
                 }
                 SceneTransition::Pop => {
                     self.scenes.pop();
+                    if let Some(scene) = self.scenes.last_mut() {
+                        scene.on_resume();
+                    }
                     if self.scenes.is_empty() {
                         self.is_quitting = true;
                     }
@@ -170,6 +196,10 @@ impl SceneManager {
     }
 
     pub fn on_resize(&mut self, w: usize, h: usize) {
+        self.viewport = (w, h);
+        if let FadeState::FadingOut { target, .. } = &mut self.fade_state {
+            target.on_resize(w, h);
+        }
         for s in &mut self.scenes {
             s.on_resize(w, h);
         }

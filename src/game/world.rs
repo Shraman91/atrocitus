@@ -132,53 +132,8 @@ impl ColosseumConfig {
     }
 
     pub fn fallback_default() -> Self {
-        Self {
-            width: 280,
-            height: 190,
-            ambient_color: (44, 50, 68),
-            dais_radius_x: 24.0,
-            dais_radius_y: 16.0,
-            step_count: 3,
-            gate_x: 124.0,
-            gate_y: 18.0,
-            torches: vec![
-                TorchConfig {
-                    x: 104.0,
-                    y: 40.0,
-                    radius: 46.0,
-                    intensity: 0.85,
-                    color: (255, 160, 45),
-                    flicker: 0.10,
-                },
-                TorchConfig {
-                    x: 176.0,
-                    y: 40.0,
-                    radius: 46.0,
-                    intensity: 0.85,
-                    color: (255, 160, 45),
-                    flicker: 0.10,
-                },
-            ],
-            light_shafts: vec![
-                LightShaftConfig {
-                    start_x: 75.0,
-                    start_y: 0.0,
-                    end_x: 110.0,
-                    end_y: 130.0,
-                    width: 22.0,
-                    alpha: 24,
-                },
-                LightShaftConfig {
-                    start_x: 155.0,
-                    start_y: 0.0,
-                    end_x: 185.0,
-                    end_y: 140.0,
-                    width: 26.0,
-                    alpha: 28,
-                },
-            ],
-            props: vec![],
-        }
+        ron::from_str(include_str!("../../data/colosseum.ron"))
+            .expect("bundled colosseum configuration must be valid RON")
     }
 }
 
@@ -278,40 +233,8 @@ impl ForestAreaConfig {
     }
 
     pub fn fallback_default() -> Self {
-        Self {
-            title: "The Dilapidated Forest & The Dread Keep".to_string(),
-            parts: vec![
-                ForestPartConfig {
-                    id: ForestPartId::Chapel,
-                    name: "The Desecrated Chapel".to_string(),
-                    subtitle: "Resting place of forgotten saints, now swarming with carrion and rot".to_string(),
-                    width: 240,
-                    height: 180,
-                    ambient_color: (32, 34, 46),
-                    bonfire: Some(BonfireConfig { x: 120.0, y: 142.0, name: "Chapel Courtyard Bonfire".to_string() }),
-                    player_spawn: (120.0, 130.0),
-                    colosseum_gate: Some((120.0, 168.0)),
-                    fog_wall: Some(FogWallConfig {
-                        x: 120.0,
-                        y: 24.0,
-                        width: 34.0,
-                        target_part: ForestPartId::AutumnWoods,
-                        target_spawn: (130.0, 158.0),
-                        prompt: "Traverse Fog Wall to The Autumnal Woods".to_string(),
-                    }),
-                    return_fog_wall: None,
-                    stage_center: None,
-                    stage_radius: None,
-                    torches: vec![
-                        TorchConfig { x: 80.0, y: 52.0, radius: 44.0, intensity: 0.85, color: (255, 150, 40), flicker: 0.08 },
-                        TorchConfig { x: 160.0, y: 52.0, radius: 44.0, intensity: 0.85, color: (255, 150, 40), flicker: 0.08 },
-                    ],
-                    props: vec![],
-                    enemy_spawns: vec![],
-                    ground_items: vec![],
-                },
-            ],
-        }
+        ron::from_str(include_str!("../../data/areas/forest.ron"))
+            .expect("bundled areas/forest configuration must be valid RON")
     }
 }
 
@@ -793,6 +716,20 @@ impl World {
                 if let (Some(stage_pos), Some(stage_r)) = (part_cfg.stage_center, part_cfg.stage_radius) {
                     let sx = stage_pos.0;
                     let sy = stage_pos.1;
+                    // Inlaid ward at the playable boundary. Leave an open threshold to the south.
+                    let ward_radius=stage_r+4.;
+                    let reach=ward_radius.ceil() as i32+2;
+                    for dy in -reach..=reach {
+                        for dx in -reach..=reach {
+                            let (x,y)=(sx as i32+dx,sy as i32+dy);
+                            if x<0 || x>=eff_w as i32 || y<0 || y>=eff_h as i32 || (dy>0 && dx.abs()<11){continue}
+                            let radius=(dx as f32).hypot(dy as f32);
+                            let spoke=((dy as f32).atan2(dx as f32)*12.).sin().abs();
+                            if (radius-ward_radius).abs()<0.7 || ((ward_radius-5.0..ward_radius).contains(&radius) && spoke<0.14) {
+                                ground_pixels[y as usize*eff_w+x as usize]=Color::rgb(146,103,60);
+                            }
+                        }
+                    }
                     let sr_y = stage_r * 0.72; // perspective flatten
 
                     let min_y = (sy - sr_y - 4.0).max(0.0) as usize;

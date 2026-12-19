@@ -22,3 +22,5 @@ pub use terminal::{verify_truecolor_support, TerminalGuard, MIN_TERMINAL_COLS, M
 #[allow(unused_imports)]
 pub use text::{FontSize, TextRenderer};
 pub use timing::{Time, FIXED_DT_SECS};
+
+pub mod audio;

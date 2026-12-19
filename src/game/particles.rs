@@ -184,9 +184,13 @@ impl ParticleSystem {
     }
 
     pub fn draw(&self, fb: &mut Framebuffer, cam_x: i32, cam_y: i32) {
+        self.draw_projected(fb, |x,y| (x-cam_x as f32,y-cam_y as f32));
+    }
+
+    pub fn draw_projected(&self,fb:&mut Framebuffer,project:impl Fn(f32,f32)->(f32,f32)){
         for p in self.pool.iter().filter(|p| p.active) {
-            let sx = (p.x - cam_x as f32).round() as i32;
-            let sy = (p.y - cam_y as f32).round() as i32;
+            let (x,y)=project(p.x,p.y);
+            let (sx,sy)=(x.round() as i32,y.round() as i32);
 
             if !fb.in_bounds(sx, sy) {
                 continue;

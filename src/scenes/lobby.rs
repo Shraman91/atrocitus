@@ -85,13 +85,26 @@ pub struct LobbyScene {
 }
 
 impl LobbyScene {
+    fn save_hub(&self) {
+        let mut save = SaveData::load();
+        save.souls = Some(self.player.souls);
+        save.inventory = Some(self.inventory.clone());
+        save.in_forest = false;
+        save.chosen_class = self.player.equipped_class;
+        save.save();
+    }
+
     pub fn new(world: World) -> Self {
         let cx = world.width as f32 * 0.5;
         let cy = world.height as f32 * 0.5;
 
-        let mut player = Player::new(cx, cy + 18.0);
+        let combat_data = CombatData::load();
+        let mut player=Player::with_stats(cx, cy + 18.0,&combat_data);
         let save = SaveData::load();
         player.set_class(save.chosen_class);
+        if let Some(souls) = save.souls {
+            player.souls = souls;
+        }
 
         let camera = Camera::new(world.width as f32, world.height as f32, 120.0, 80.0);
         let bonfire = Bonfire::new(cx, cy);
@@ -100,8 +113,8 @@ impl LobbyScene {
         let adventurer = Npc::new(NpcKind::UnknownAdventurer, cx - 22.0, cy - 26.0);
         let witch = Npc::new(NpcKind::ShadyWitch, cx + 36.0, cy + 18.0);
         let map_grid = MapGrid::new(world.width, world.height);
-        let inventory = Inventory::new();
-        let combat_data = CombatData::load();
+        let inventory = save.inventory.unwrap_or_default();
+
 
         let mut particles = ParticleSystem::new(128);
         for _ in 0..25 {
@@ -157,6 +170,25 @@ impl LobbyScene {
 }
 
 impl Scene for LobbyScene {
+    fn on_resume(&mut self) {
+        // Keep player equipped class in sync with save.ron
+        let save = SaveData::load();
+        if self.player.equipped_class != save.chosen_class {
+            self.player.set_class(save.chosen_class);
+        }
+    }
+    fn pack_action(
+        &mut self,
+        action: crate::game::trade::PackAction,
+    ) -> Option<(&'static str, Inventory)> {
+        let message = self.inventory.act(
+            action,
+            &mut self.player,
+            &mut self.projectiles,
+            &mut self.hitboxes,
+        );
+        Some((message, self.inventory.clone()))
+    }
     fn on_resize(&mut self, w: usize, h: usize) {
         self.camera.resize(w as f32, h as f32);
     }
@@ -171,12 +203,6 @@ impl Scene for LobbyScene {
         self.banner_timer += dt * 2.5;
         let mouse_world = input.mouse_world_at(self.camera.x, self.camera.y);
         self.last_mouse_world = mouse_world;
-
-        // Keep player equipped class in sync with save.ron
-        let save = SaveData::load();
-        if self.player.equipped_class != save.chosen_class {
-            self.player.set_class(save.chosen_class);
-        }
 
         // Toggle Debug overlay (F3)
         if input.just_pressed(VirtualKey::F3) {
@@ -302,7 +328,10 @@ impl Scene for LobbyScene {
             if input.just_pressed(VirtualKey::Enter) || input.just_pressed(VirtualKey::Space) {
                 match self.pause_selected {
                     0 => self.is_paused = false,
-                    1 => return SceneTransition::Switch(Box::new(TitleScene::new())),
+                    1 => {
+                        self.save_hub();
+                        return SceneTransition::Switch(Box::new(TitleScene::new()));
+                    }
                     2 => return SceneTransition::Quit,
                     _ => {}
                 }
@@ -315,7 +344,7 @@ impl Scene for LobbyScene {
         // -------------------------------------------------------------
 
         // 1. Player Update
-        self.player.update(
+        self.player.update_with_gear(
             dt,
             input,
             mouse_world,
@@ -326,6 +355,7 @@ impl Scene for LobbyScene {
             &mut self.floating_texts,
             &mut self.particles,
             &self.combat_data,
+            &mut self.inventory.forge,
         );
 
         // 2. Mage Corpse Consumption (Hold E near defeated corpse for 0.8s)
@@ -358,7 +388,7 @@ impl Scene for LobbyScene {
                     self.floating_texts.push(FloatingText::new(
                         self.player.x,
                         self.player.y - 32.0,
-                        "+40 MANA (SIPHONED)",
+                        format!("+{:.0} MANA (SIPHONED)",self.combat_data.player.corpse_mana_restore),
                         Palette::MAGE_CYAN,
                         1.2,
                     ));
@@ -418,13 +448,12 @@ impl Scene for LobbyScene {
         let mut candidates = Vec::with_capacity(16);
         for hitbox in &self.hitboxes {
             if hitbox.is_player {
-                self.spatial_hash.query_radius(hitbox.origin.0, hitbox.origin.1, 70.0, &mut candidates);
-                // Also ensure all nearby alive enemies are checked so zero hits are missed
-                for i in 0..self.enemies.len() {
-                    if !candidates.contains(&i) {
-                        candidates.push(i);
-                    }
-                }
+                self.spatial_hash.query_radius(
+                    hitbox.origin.0,
+                    hitbox.origin.1,
+                    hitbox.shape.query_radius(),
+                    &mut candidates,
+                );
                 for &target_id in &candidates {
                     if self.player.hit_enemies_this_attack.contains(&target_id) {
                         continue;
@@ -659,7 +688,14 @@ impl Scene for LobbyScene {
 
         // 9. Standard Lobby World Updates
         self.map_grid.reveal(self.player.x, self.player.y, 45.0);
-        self.bonfire.update(dt, self.player.x, self.player.y, input, &mut self.particles);
+        let was_resting = self.bonfire.is_resting;
+        self.bonfire
+            .update(dt, self.player.x, self.player.y, input, &mut self.particles);
+        if self.bonfire.is_resting && !was_resting {
+            self.player.hp = self.player.max_hp;
+            self.player.mana = self.player.max_mana;
+            self.save_hub();
+        }
         self.firekeeper.update(dt);
         self.blacksmith.update(dt);
         self.adventurer.update(dt);
@@ -700,12 +736,17 @@ impl Scene for LobbyScene {
             && (mx - gate_pos.0).abs() < 24.0
             && (my - gate_pos.1).abs() < 24.0;
 
-        if (dist_to_gate < 28.0 && input.just_pressed(VirtualKey::E)) || (dist_to_gate < 36.0 && clicked_gate) {
-            return SceneTransition::Switch(Box::new(ForestScene::new(
+        if (dist_to_gate < 28.0 && input.just_pressed(VirtualKey::E))
+            || (dist_to_gate < 36.0 && clicked_gate)
+        {
+            let mut forest = ForestScene::from_checkpoint(
                 self.player.equipped_class,
                 ForestPartId::Chapel,
                 self.player.souls,
-            )));
+                false,
+            );
+            forest.set_inventory(self.inventory.clone());
+            return SceneTransition::Switch(Box::new(forest));
         }
 
         // Ambient particles

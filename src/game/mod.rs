@@ -10,3 +10,5 @@ pub mod npc;
 pub mod particles;
 pub mod player;
 pub mod world;
+
+pub mod trade;

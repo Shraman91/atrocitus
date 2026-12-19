@@ -90,6 +90,17 @@ impl Scene for LoadingScene {
 
         if self.time >= self.min_time && !self.completed {
             self.completed = true;
+            let save = crate::game::classes::SaveData::load();
+            if save.in_forest {
+                return SceneTransition::Switch(Box::new(
+                    super::forest::ForestScene::from_checkpoint(
+                        save.chosen_class,
+                        crate::game::world::ForestPartId::Chapel,
+                        save.souls.unwrap_or(100),
+                        true,
+                    ),
+                ));
+            }
             let world = self.world_cache.take().unwrap_or_else(|| World::build(240, 160));
             return SceneTransition::Switch(Box::new(LobbyScene::new(world)));
         }

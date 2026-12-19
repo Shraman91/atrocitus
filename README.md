@@ -10,7 +10,24 @@
 1. **Half-Block Pixel Layer (`▀`)**: Operates at double vertical resolution ($W \times 2H$) for rich 2.5D graphics, dynamic lighting, contact shadow ellipses, layered sprites, and atmospheric post-processing.
 2. **Real Monospace Character UI Layer (`UiCanvas`)**: Draws crisp, native 1-cell monospace terminal characters over the pixel canvas with box-drawing borders (`─ │ ┌ ┐ └ ┘`), `unicode-width` word-wrapping, padding, and 2-cell screen anchoring.
 
-### Key Systems
+## The Dread Keep
+
+Follow the fog walls through the Chapel, Autumnal Woods and Gloomwood Deep. Rest at the keep's antechamber bonfire before approaching the central dais. The Blighted Greatwood wakes when you approach, and the camera lowers into perspective. WASD, mouse aim, class attacks, blocking and rolling keep their exploration bindings.
+
+Break the two flank sacs and the crown sac to expose the heart. Aim at the glowing growths for ranged attacks. Watch the marked ground for erupting roots, falling pods and the sweep. Pods leave a short-lived poisonous cloud. Victory grants souls and opens the northern throne gate to the hub.
+
+Resting, defeating the Greatwood, and leaving the forest through the pause menu save progress. Continue restores a forest checkpoint at the room's bonfire. Defeated bosses, explored forest maps, backpack contents, forge upgrades, collected loot and bloodstains persist. Starting a new journey replaces the active save after confirmation.
+
+Use **B** to open the backpack and **Enter** to use the selected consumable. Witch purchases go directly into the backpack. Forge work consumes the displayed materials and souls. Attacking wears gear down, and repairs restore its reinforcement bonuses. **F1** toggles the forest controls and class hints.
+
+### Tuning the encounter
+
+- `data/areas/forest.ron` defines the room sequence, stage center, stone dais, gates, torches, props and loot.
+- `data/combat.ron` defines class and enemy combat values. The `greatwood` section sets sac health, core health, impact damage and the soul reward.
+- `src/assets/boss_sprites.rs` contains the shared rig, palette, pivots and effect frames. The fight camera projects the existing floor and depth-sorts the sprite billboards.
+- `src/engine/audio.rs` exposes optional encounter sound cues for a playback backend. The default terminal build is silent.
+
+## Key Systems
 - **Fluid WASD Movement & Mouse Aiming**: WASD provides smooth acceleration ($\sim 0.12\text{s}$) and deceleration ($\sim 0.08\text{s}$) with separate X/Y wall collision sliding. The mouse continuously aims player facing with 8-direction hysteresis buffer.
 - **Eased Dodge Roll**: Right-Click or Space triggers an ease-out roll toward the mouse cursor covering $\sim 65\text{px}$ over $0.45\text{s}$, with invulnerability glow, motion blur ghost trails, $0.8\text{s}$ cooldown, and input buffering during the final $100\text{ms}$.
 - **The Ashen Colosseum Hub & 4 Interactive NPCs**:

@@ -48,12 +48,14 @@ pub struct Player {
     pub roll_ghosts: Vec<(f32, f32, f32, Direction4, bool)>, // (x, y, life, dir, flip)
 
     // Combat Stats & Resources
+    pub armor_guard: u8,
     pub hp: i32,
     pub max_hp: i32,
     pub souls: u32,
     pub mana: f32,
     pub max_mana: f32,
-    pub mana_regen_rate: f32,
+    post_damage_iframes:f32,
+    shield_reduction:f32,
     pub poison_timer: f32,
     pub poison_tick_timer: f32,
     pub acid_timer: f32,
@@ -85,7 +87,9 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new(x: f32, y: f32) -> Self {
+    pub fn new(x: f32, y: f32) -> Self {Self::with_stats(x,y,&CombatData::default())}
+
+    pub fn with_stats(x:f32,y:f32,data:&CombatData)->Self {
         Self {
             x,
             y,
@@ -108,12 +112,14 @@ impl Player {
             roll_buffered: false,
             roll_ghosts: Vec::with_capacity(8),
 
-            hp: 10,
-            max_hp: 10,
-            souls: 100,
-            mana: 100.0,
-            max_mana: 100.0,
-            mana_regen_rate: 4.0,
+            armor_guard: 0,
+            hp:data.player.max_health,
+            max_hp:data.player.max_health,
+            souls:data.player.initial_souls,
+            mana:data.player.max_mana,
+            max_mana:data.player.max_mana,
+            post_damage_iframes:data.player.post_damage_iframes,
+            shield_reduction:data.knight.shield_damage_reduction.clamp(0.,1.),
             poison_timer: 0.0,
             poison_tick_timer: 0.0,
             acid_timer: 0.0,
@@ -218,7 +224,7 @@ impl Player {
             let dot = facing_x * attack_dir.0 + facing_y * attack_dir.1;
             if dot > 0.2 {
                 // Frontal block! 80% damage reduction
-                final_damage = ((damage as f32) * 0.20).round() as i32;
+                final_damage = ((damage as f32) * (1.-self.shield_reduction)).round() as i32;
                 self.hit_stop = 4;
                 self.screen_shake.add(0.25);
                 floating_texts.push(FloatingText::new(
@@ -237,8 +243,9 @@ impl Player {
             }
         }
 
+        final_damage = (final_damage as f32 * (1. - 0.09 * self.armor_guard as f32)).round() as i32;
         self.hp = (self.hp - final_damage).max(0);
-        self.i_frames_timer = 0.6;
+        self.i_frames_timer=self.post_damage_iframes;
         self.flinch_timer = 0.20;
         self.hit_stop = 3;
         self.screen_shake.add(0.45);
@@ -310,6 +317,51 @@ impl Player {
         self.is_attacking = false;
         self.is_blocking = false;
         self.flinch_timer = 0.0;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with_gear(
+        &mut self,
+        dt: f32,
+        input: &InputState,
+        mouse_world: (f32, f32),
+        world: &World,
+        projectiles: &mut Vec<Projectile>,
+        puddles: &mut Vec<HazardPuddle>,
+        hitboxes: &mut Vec<Hitbox>,
+        floating_texts: &mut Vec<FloatingText>,
+        particles: &mut ParticleSystem,
+        combat_data: &CombatData,
+        gear: &mut super::inventory::ForgeState,
+    ) {
+        let (hits, shots) = (hitboxes.len(), projectiles.len());
+        self.armor_guard = if gear.wear < 100 { gear.guard } else { 0 };
+        self.update(
+            dt,
+            input,
+            mouse_world,
+            world,
+            projectiles,
+            puddles,
+            hitboxes,
+            floating_texts,
+            particles,
+            combat_data,
+        );
+        if hitboxes.len() > hits || projectiles.len() > shots {
+            let power = if gear.wear < 100 {
+                gear.power as i32
+            } else {
+                0
+            };
+            for hit in &mut hitboxes[hits..] {
+                hit.damage += power;
+            }
+            for shot in &mut projectiles[shots..] {
+                shot.damage += power;
+            }
+            gear.wear = gear.wear.saturating_add(1).min(100);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -1,3 +1,7 @@
 /target
 save.ron
 
+forest-checkpoint.ron
+forest-checkpoint.tmp
+forest-checkpoint-alt.ron
+save.tmp
