@@ -99,9 +99,14 @@ impl LightingEngine {
         cam_y: i32,
         time_secs: f32,
     ) {
+        // Enforce a gentle readability floor so silhouettes and characters never melt into black.
+        let amb_r = (self.ambient.r.max(76) as f32) * (1.0 / 255.0);
+        let amb_g = (self.ambient.g.max(82) as f32) * (1.0 / 255.0);
+        let amb_b = (self.ambient.b.max(102) as f32) * (1.0 / 255.0);
+
         let w = fb.width;
         let h = fb.height;
-        let common_flicker = (time_secs * 37.0).sin() * 0.2;
+        let common_flicker = (time_secs * 37.0).sin() * 0.16;
         let visible_lights: Vec<_> = lights
             .iter()
             .filter_map(|light| {
@@ -109,8 +114,8 @@ impl LightingEngine {
                 let y = light.y - cam_y as f32;
                 let flicker = 1.0
                     + light.flicker_amount
-                        * ((time_secs * 14.0 + light.x * 0.1).sin() * 0.5
-                            + (time_secs * 23.0 + light.y * 0.1).cos() * 0.3
+                        * ((time_secs * 14.0 + light.x * 0.1).sin() * 0.45
+                            + (time_secs * 23.0 + light.y * 0.1).cos() * 0.28
                             + common_flicker);
                 let radius = light.radius * flicker;
                 (radius > 0.0
@@ -118,44 +123,54 @@ impl LightingEngine {
                     && y + radius >= 0.0
                     && x - radius < w as f32
                     && y - radius < h as f32)
-                    .then_some((x, y, radius, radius * radius, light))
+                    .then_some((
+                        x,
+                        y,
+                        radius,
+                        radius * radius,
+                        1.0 / radius,
+                        (light.color.r as f32 * (1.0 / 255.0)) * light.intensity * 1.45,
+                        (light.color.g as f32 * (1.0 / 255.0)) * light.intensity * 1.45,
+                        (light.color.b as f32 * (1.0 / 255.0)) * light.intensity * 1.45,
+                    ))
             })
             .collect();
 
         for y in 0..h {
-            let scr_y = y as i32;
+            let scr_y = y as f32;
             let row_offset = y * w;
 
             for x in 0..w {
-                let scr_x = x as i32;
+                let scr_x = x as f32;
                 let idx = row_offset + x;
                 let pixel = fb.pixels[idx];
+                let pr = pixel.r as f32;
+                let pg = pixel.g as f32;
+                let pb = pixel.b as f32;
 
-                // Calculate cumulative light at this screen pixel
-                let mut lit_r = (pixel.r as f32 * self.ambient.r as f32) / 255.0;
-                let mut lit_g = (pixel.g as f32 * self.ambient.g as f32) / 255.0;
-                let mut lit_b = (pixel.b as f32 * self.ambient.b as f32) / 255.0;
+                // Cumulative light at this screen pixel with smooth quadratic falloff
+                let mut gain_r = amb_r;
+                let mut gain_g = amb_g;
+                let mut gain_b = amb_b;
 
-                for &(lx, ly, eff_radius, eff_radius2, light) in &visible_lights {
-                    let dx = scr_x as f32 - lx;
-                    let dy = (scr_y as f32 - ly) * 1.4; // 2.5D vertical perspective flattening
+                for &(lx, ly, _eff_r, eff_r2, inv_r, lr, lg, lb) in &visible_lights {
+                    let dx = scr_x - lx;
+                    let dy = (scr_y - ly) * 1.4; // 2.5D vertical perspective flattening
                     let dist2 = dx * dx + dy * dy;
 
-                    if dist2 < eff_radius2 {
-                        let dist = dist2.sqrt();
-                        let falloff = (1.0 - (dist / eff_radius)).clamp(0.0, 1.0).powf(1.6);
-                        let factor = falloff * light.intensity;
-
-                        lit_r += pixel.r as f32 * (light.color.r as f32 / 255.0) * factor * 1.5;
-                        lit_g += pixel.g as f32 * (light.color.g as f32 / 255.0) * factor * 1.5;
-                        lit_b += pixel.b as f32 * (light.color.b as f32 / 255.0) * factor * 1.5;
+                    if dist2 < eff_r2 {
+                        let t = 1.0 - dist2.sqrt() * inv_r;
+                        let falloff = t * t * (1.3 - 0.3 * t);
+                        gain_r += lr * falloff;
+                        gain_g += lg * falloff;
+                        gain_b += lb * falloff;
                     }
                 }
 
                 fb.pixels[idx] = Color {
-                    r: lit_r.min(255.0) as u8,
-                    g: lit_g.min(255.0) as u8,
-                    b: lit_b.min(255.0) as u8,
+                    r: (pr * gain_r).min(255.0) as u8,
+                    g: (pg * gain_g).min(255.0) as u8,
+                    b: (pb * gain_b).min(255.0) as u8,
                     a: pixel.a,
                 };
             }

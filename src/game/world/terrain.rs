@@ -99,17 +99,21 @@ pub(super) fn paint_trails(part: &ForestPartConfig, pixels: &mut [Color]) {
         }
     }
     for (i, (pixel, distance)) in pixels.iter_mut().zip(distances).enumerate() {
-        if distance > 12. {
+        if distance > 13. {
             continue;
         }
         let (x, y) = (i % w, i / w);
-        let irregular = distance + (x as f32 * 0.23 + y as f32 * 0.13).sin() * 1.1;
-        let tone = 0.88 + 0.16 * grain(x / 4, y / 4) + 0.08 * grain(x, y);
-        let center = ((8. - irregular) / 3.).clamp(0., 1.);
-        let shoulder = ((12. - irregular) / 5.).clamp(0., 1.);
+        let irregular = distance + (x as f32 * 0.21 + y as f32 * 0.14).sin() * 0.95;
+        let tone = 0.90 + 0.12 * grain(x / 5, y / 5) + 0.05 * grain(x, y);
+        let smooth_step = |t: f32| {
+            let c = t.clamp(0., 1.);
+            c * c * (3. - 2. * c)
+        };
+        let center = smooth_step((8.5 - irregular) / 3.5);
+        let shoulder = smooth_step((13. - irregular) / 5.5);
         *pixel = pixel
-            .lerp(trim, shoulder * 0.58)
-            .lerp(surface.scale(tone), center * 0.83);
+            .lerp(trim, shoulder * 0.56)
+            .lerp(surface.scale(tone), center * 0.80);
     }
 }
 
@@ -127,7 +131,7 @@ mod tests {
         let mut blocked = Vec::new();
         let area = ForestAreaConfig::fallback_default();
         for part in &area.parts {
-            let world = World::build_forest_part(&part);
+            let world = World::build_forest_part(part);
             for trail in &part.trails {
                 for span in trail.windows(2) {
                     let [(ax, ay), (bx, by)] = [span[0], span[1]];

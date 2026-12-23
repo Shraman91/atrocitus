@@ -17,6 +17,7 @@ fn is_key_physically_down(key: VirtualKey) -> Option<bool> {
         VirtualKey::A => b'A' as i32,
         VirtualKey::S => b'S' as i32,
         VirtualKey::D => b'D' as i32,
+        VirtualKey::R => b'R' as i32,
         VirtualKey::E => b'E' as i32,
         VirtualKey::B => b'B' as i32,
         VirtualKey::M => b'M' as i32,
@@ -53,6 +54,7 @@ pub enum VirtualKey {
     A,
     S,
     D,
+    R,
     E,
     B,
     M,
@@ -328,6 +330,7 @@ fn map_crossterm_key(event: &KeyEvent) -> Vec<VirtualKey> {
                     keys.push(VirtualKey::Right);
                 }
                 'e' => keys.push(VirtualKey::E),
+                'r' => keys.push(VirtualKey::R),
                 'b' => keys.push(VirtualKey::B),
                 'm' => keys.push(VirtualKey::M),
                 'k' => keys.push(VirtualKey::K),

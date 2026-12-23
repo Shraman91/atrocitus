@@ -129,7 +129,7 @@ impl Scene for BlacksmithScene {
         let py = (ui.rows.saturating_sub(ph)) / 2;
 
         let panel_rect = Rect::new(px as i32, py as i32, pw as i32, ph as i32);
-        ui.draw_panel(panel_rect, "FORGEMASTER VALEN - THE ANVIL", PanelStyle::double());
+        ui.draw_panel(panel_rect, " ⚒ FORGEMASTER VALEN — THE ANVIL ", PanelStyle::double());
 
         let save = SaveData::load();
         let class_name = if let Some(c) = save.chosen_class {
@@ -138,26 +138,41 @@ impl Scene for BlacksmithScene {
             "UNARMORED ADVENTURER"
         };
 
+        let bg = Some(Color::rgb(14, 16, 22));
+        let quip = match self.selected_tab {
+            0 => "“Bring iron and ember. A dull edge only feeds the dirt.”",
+            1 => "“Good steel takes the blow so your ribs needn’t argue.”",
+            _ => "“Chipped, cracked, and blood-soured… hand it over.”",
+        };
+        ui.print_styled(
+            (px + 4) as i32,
+            (py + 1) as i32,
+            quip,
+            Palette::TEXT_MUTED,
+            bg,
+            false,
+            true,
+        );
+
         // Tabs
         let tabs = [" [REINFORCE WEAPON] ", " [TEMPER ARMOR] ", " [REPAIR DURABILITY] "];
         let mut tab_col = px + 4;
-        let tab_row = py + 2;
+        let tab_row = py + 3;
 
         for (idx, &tab) in tabs.iter().enumerate() {
             let is_sel = idx == self.selected_tab;
             let col = if is_sel { Palette::BONFIRE_RED } else { Palette::TEXT_MUTED };
-            let bg = if is_sel { Some(Color::rgb(28, 18, 20)) } else { Some(Color::rgb(14, 16, 22)) };
+            let tab_bg = if is_sel { Some(Color::rgb(28, 18, 20)) } else { bg };
             if is_sel {
-                ui.print_bold(tab_col, tab_row, tab, col, bg);
+                ui.print_bold(tab_col, tab_row, tab, col, tab_bg);
             } else {
-                ui.print(tab_col, tab_row, tab, col, bg);
+                ui.print(tab_col, tab_row, tab, col, tab_bg);
             }
             tab_col += tab.len() + 2;
         }
 
         // Active Loadout Info
-        let bg = Some(Color::rgb(14, 16, 22));
-        ui.print(px + 4, py + 4, &format!("Current Mantle: {}", class_name), Palette::TEXT_GOLD, bg);
+        ui.print(px + 4, py + 5, &format!("◈ Mantle: {}", class_name), Palette::TEXT_GOLD, bg);
 
         // Options according to tab
         for (i, recipe) in crate::game::trade::RECIPES[self.selected_tab]
@@ -167,7 +182,7 @@ impl Scene for BlacksmithScene {
             let opt = recipe.label;
             let req = if recipe.count > 0 {
                 format!(
-                    "{} x {} and {} souls",
+                    "{}× {}  ·  {} souls",
                     recipe.count, recipe.material, recipe.price
                 )
             } else {
@@ -176,7 +191,7 @@ impl Scene for BlacksmithScene {
             let opt_row = py + 7 + i * 3;
             let is_sel = i == self.selected_option;
             let (prefix, text_col, bold) = if is_sel {
-                ("▶ ", Palette::BONFIRE_ORANGE, true)
+                ("▸ ", Palette::BONFIRE_ORANGE, true)
             } else {
                 ("  ", Palette::TEXT_BRIGHT, false)
             };
@@ -192,13 +207,14 @@ impl Scene for BlacksmithScene {
 
         // Feedback toast
         if let Some((msg, _)) = self.feedback_message {
-            ui.print_bold(px + 4, py + ph - 3, msg, Palette::BONFIRE_YELLOW, bg);
+            let reply = format!("◆ “{}”", msg);
+            ui.print_bold(px + 4, py + ph - 3, &reply, Palette::BONFIRE_YELLOW, bg);
         }
 
         // Footer
         ui.print_centered(
             py + ph + 1,
-            "[A/D] Tabs  |  [W/S] Select  |  [ENTER/CLICK] Forge  |  [ESC] Leave",
+            "[A/D] Tabs  ·  [W/S] Select  ·  [Enter / Click] Forge  ·  [Esc] Leave",
             Palette::TEXT_MUTED,
             None,
         );

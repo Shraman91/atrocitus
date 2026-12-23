@@ -201,12 +201,19 @@ impl Scene for ClassSelectScene {
                 true,
             );
 
-            // Rotating Character Preview in framebuffer
+            // Soft silhouette spotlight behind each class card character
+            let char_pixel_x = (cx as i32) + (card_w as i32 - 18) / 2;
+            let char_pixel_y = ((start_row + 1) * 2) as i32 + 1;
+            fb.draw_circle(
+                char_pixel_x + 9,
+                char_pixel_y + 13,
+                11,
+                Color::rgba(accent.r, accent.g, accent.b, if is_sel { 44 } else { 22 }),
+                true,
+            );
+
             let idle_frame = ((self.time * 2.5) as usize) % 4;
             let body_sprite = &bank.body_idle[preview_dir_idx][idle_frame];
-            let char_pixel_x = (cx as i32) + (card_w as i32 - 18) / 2;
-            let char_pixel_y = ((start_row + 2) * 2) as i32;
-
             if let Some(gear_set) = bank.get_class_gear(class_def.kind()) {
                 let gear_sprites: [Option<&crate::assets::sprites::Sprite>; 6] = [
                     Some(&gear_set.head[preview_dir_idx]),

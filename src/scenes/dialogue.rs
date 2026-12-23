@@ -1,12 +1,12 @@
 use super::class_select::ClassSelectScene;
+use super::dialogue_ui::{DialogueBoxSpec, draw_dialogue_box, visible_char_count};
 use super::{Scene, SceneTransition};
 use crate::assets::palette::Palette;
 use crate::assets::sprites::SpriteBank;
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
-use crate::ui::canvas::PanelStyle;
-use crate::ui::layout::{word_wrap, Rect};
+use crate::ui::canvas::BorderKind;
 use crate::ui::UiCanvas;
 
 pub struct DialogueScene {
@@ -28,10 +28,11 @@ impl DialogueScene {
     pub fn new() -> Self {
         Self {
             lines: vec![
-                "Welcome, Ashen One, to the ruined Colosseum of the Ancients.",
-                "The embers of your soul are scattered... cold and formless.",
-                "Before the Gate of Trials opens, you must claim your mantle.",
-                "Choose your destiny, wanderer. What power will you wield?",
+                "*Her lantern sways; warm ash settles along the hem of her veil.*\n“Rise, ~Ashen One~. The ruined {Colosseum} remembers your tread — even if your bones do not.”",
+                "“Listen… no roar climbs the stone tiers now. Only the hush of cold {cinders}, and the low breath of a flame starved for purpose.”",
+                "“Beyond the northern {Gate of Trials}, the old wood wakes beneath the ~Dread Keep~. Its roots drink deeply of the forgotten.”",
+                "“Bare hands and borrowed rags will not endure what sleeps there. Before the gate yields to you, bind your ash to a ~Mantle~.”",
+                "*She tilts the pale lantern toward you, steady and quiet.*\n“Speak the shape of your soul, wanderer. Which {discipline} will you carry into the dark?”",
             ],
             current_line: 0,
             char_timer: 0.0,
@@ -54,10 +55,10 @@ impl Scene for DialogueScene {
             self.letterbox_anim = (self.letterbox_anim + dt * 3.0).min(1.0);
         }
 
-        let full_text = self.lines[self.current_line];
-        if self.chars_revealed < full_text.len() {
-            self.char_timer += dt * 38.0;
-            self.chars_revealed = (self.char_timer as usize).min(full_text.len());
+        let total_chars = visible_char_count(self.lines[self.current_line]);
+        if self.chars_revealed < total_chars {
+            self.char_timer += dt * 42.0;
+            self.chars_revealed = (self.char_timer as usize).min(total_chars);
         }
 
         let wants_advance = input.just_pressed(VirtualKey::Space)
@@ -65,23 +66,18 @@ impl Scene for DialogueScene {
             || input.just_pressed(VirtualKey::E)
             || input.mouse_left_just_pressed;
 
-        let wants_exit = input.just_pressed(VirtualKey::Escape);
-
-        if wants_exit {
+        if input.just_pressed(VirtualKey::Escape) {
             return SceneTransition::Pop;
         }
 
         if wants_advance {
-            if self.chars_revealed < full_text.len() {
-                // Instantly reveal current line
-                self.chars_revealed = full_text.len();
+            if self.chars_revealed < total_chars {
+                self.chars_revealed = total_chars;
             } else if self.current_line + 1 < self.lines.len() {
-                // Next line
                 self.current_line += 1;
                 self.chars_revealed = 0;
                 self.char_timer = 0.0;
             } else {
-                // Transition to Class Selection
                 return SceneTransition::Swap(Box::new(ClassSelectScene::new()));
             }
         }
@@ -93,41 +89,41 @@ impl Scene for DialogueScene {
         let w = fb.width as i32;
         let h = fb.height as i32;
 
-        // Cinematic Letterbox black bars on Framebuffer
-        let bar_height = (h as f32 * 0.12 * self.letterbox_anim).round() as i32;
+        // Cinematic letterbox bars with a faint ember trim line.
+        let eased = self.letterbox_anim * self.letterbox_anim * (3.0 - 2.0 * self.letterbox_anim);
+        let bar_height = (h as f32 * 0.12 * eased).round() as i32;
         fb.draw_rect(0, 0, w, bar_height, Palette::VOID_BLACK, true);
         fb.draw_rect(0, h - bar_height, w, bar_height, Palette::VOID_BLACK, true);
-
-        // Lower Dialogue Card using UiCanvas
-        let panel_h = 9;
-        let panel_y = ui.rows.saturating_sub(panel_h + 2);
-        let panel_w = (ui.cols.saturating_sub(8)).min(100);
-        let panel_x = (ui.cols.saturating_sub(panel_w)) / 2;
-
-        let panel_rect = Rect::new(panel_x as i32, panel_y as i32, panel_w as i32, panel_h as i32);
-        ui.draw_panel(panel_rect, "THE VEILED FIREKEEPER", PanelStyle::rounded());
-
-        // Dialogue Body Text with typewriter reveal using word_wrap
-        let full_text = self.lines[self.current_line];
-        let visible_text = &full_text[..self.chars_revealed];
-
-        let text_max_w = panel_w.saturating_sub(6);
-        let wrapped_lines = word_wrap(visible_text, text_max_w);
-
-        let bg_color = Some(Color::rgb(14, 16, 22));
-        for (idx, line) in wrapped_lines.iter().enumerate() {
-            if idx < (panel_h - 4) {
-                ui.print(panel_x + 3, panel_y + 2 + idx, line, Palette::TEXT_BRIGHT, bg_color);
-            }
+        if bar_height > 2 {
+            let trim = Color::rgba(220, 128, 42, (eased * 110.0) as u8);
+            fb.draw_line(0, bar_height - 1, w - 1, bar_height - 1, trim);
+            fb.draw_line(0, h - bar_height, w - 1, h - bar_height, trim);
         }
 
-        // Action Prompts at bottom right of the panel
-        let prompt = if self.current_line + 1 == self.lines.len() && self.chars_revealed == full_text.len() {
-            "[SPACE / CLICK] CHOOSE CLASS  |  [ESC] LEAVE"
+        let raw_line = self.lines[self.current_line];
+        let total_chars = visible_char_count(raw_line);
+        let prompt = if self.current_line + 1 == self.lines.len() && self.chars_revealed >= total_chars {
+            "[Space / Click] Claim Mantle  ·  [Esc] Leave"
         } else {
-            "[SPACE / CLICK] CONTINUE  |  [ESC] LEAVE"
+            "[Space / Click] Continue  ·  [Esc] Leave"
         };
-        let prompt_col = (panel_x + panel_w).saturating_sub(prompt.len() + 3);
-        ui.print(prompt_col, panel_y + panel_h - 2, prompt, Palette::TEXT_GOLD, bg_color);
+
+        draw_dialogue_box(
+            ui,
+            &DialogueBoxSpec {
+                speaker: "THE VEILED FIREKEEPER",
+                epithet: "Keeper of the Dying Flame",
+                emblem: "✦",
+                accent: Palette::BONFIRE_ORANGE,
+                raw_line,
+                chars_revealed: self.chars_revealed,
+                total_chars,
+                page_index: self.current_line,
+                page_count: self.lines.len(),
+                prompt,
+                time: self.time,
+                border: BorderKind::Double,
+            },
+        );
     }
 }

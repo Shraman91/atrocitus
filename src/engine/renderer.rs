@@ -165,6 +165,7 @@ impl DiffRenderer {
         let mut last_dim = false;
         let mut cursor_row = usize::MAX;
         let mut cursor_col = usize::MAX;
+        let mut any_changed = false;
 
         for row in 0..rows {
             let row_offset = row * self.cols;
@@ -174,6 +175,11 @@ impl DiffRenderer {
                 let changed = self.force_full_redraw || cell != self.prev_cells[idx];
 
                 if changed {
+                    if !any_changed {
+                        // DEC Synchronized Output prevents mid-frame tearing/flicker.
+                        write!(self.writer, "\x1b[?2026h")?;
+                        any_changed = true;
+                    }
                     // Update cursor if not adjacent to last printed cell
                     if cursor_row != row || cursor_col != col {
                         write!(self.writer, "\x1b[{};{}H", row + 1, col + 1)?;
@@ -217,9 +223,11 @@ impl DiffRenderer {
             }
         }
 
-        // Reset text styling at end of draw batch
-        write!(self.writer, "\x1b[0m")?;
-        self.writer.flush()?;
+        if any_changed {
+            // Reset text styling and end synchronized frame batch
+            write!(self.writer, "\x1b[0m\x1b[?2026l")?;
+            self.writer.flush()?;
+        }
 
         // Swap buffers for next frame diff
         std::mem::swap(&mut self.prev_cells, &mut self.curr_cells);

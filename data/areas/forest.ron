@@ -10,8 +10,8 @@ ForestAreaConfig(
             id: Chapel,
             name: "The Desecrated Chapel",
             subtitle: "Resting place of forgotten saints, now swarming with carrion and rot",
-            width: 630,
-            height: 405,
+            width: 670,
+            height: 435,
             ambient_color: (81, 87, 102),
             bonfire: Some((
                 x: 220.0,
@@ -38,6 +38,10 @@ ForestAreaConfig(
                 [(302.0, 200.0), (372.0, 211.0), (457.0, 204.0), (498.0, 222.0), (532.0, 248.0), (561.0, 210.0), (562.0, 163.0), (572.0, 120.0)],
                 [(532.0, 248.0), (543.0, 302.0), (497.0, 346.0), (402.0, 341.0), (313.0, 327.0), (220.0, 290.0)],
                 [(419.0, 132.0), (469.0, 121.0), (524.0, 127.0), (572.0, 120.0)],
+                // Expanded exploration loops (west crypt terrace, north sanctuary walk, east cloister)
+                [(156.0, 238.0), (168.0, 325.0), (120.0, 368.0), (64.0, 368.0), (190.0, 382.0), (320.0, 378.0), (402.0, 341.0)],
+                [(325.0, 68.0), (425.0, 38.0), (495.0, 38.0), (524.0, 127.0)],
+                [(497.0, 346.0), (595.0, 355.0), (624.0, 250.0), (620.0, 145.0), (572.0, 120.0)],
             ],
             landmarks: [
                 (name: "Fallen Belfry", position: (75.0, 80.0)),
@@ -55,6 +59,9 @@ ForestAreaConfig(
                 (x: 360.0, y: 120.0, radius: 44.0, intensity: 0.80, color: (220, 160, 50), flicker: 0.08),
                 (x: 531.0, y: 245.0, radius: 42.0, intensity: 0.82, color: (204, 150, 94), flicker: 0.045),
                 (x: 572.0, y: 114.0, radius: 42.0, intensity: 0.82, color: (140, 164, 195), flicker: 0.045),
+                (x: 120.0, y: 372.0, radius: 48.0, intensity: 0.84, color: (242, 166, 76), flicker: 0.06),
+                (x: 618.0, y: 245.0, radius: 48.0, intensity: 0.82, color: (162, 190, 232), flicker: 0.05),
+                (x: 458.0, y: 40.0, radius: 44.0, intensity: 0.78, color: (240, 170, 90), flicker: 0.06),
             ],
             props: [
                 // Gothic Altar at head of nave
@@ -118,6 +125,14 @@ ForestAreaConfig(
                 (x: 546, y: 73, prop_type: FallenArchRubble),
                 (x: 493, y: 287, prop_type: GraveStone),
                 (x: 466, y: 301, prop_type: ChapelPew),
+                // Expanded Chapel crypt & cloister storytelling props
+                (x: 92, y: 332, prop_type: GraveStone),
+                (x: 138, y: 344, prop_type: RottingCorpse),
+                (x: 245, y: 394, prop_type: BonePile),
+                (x: 586, y: 382, prop_type: GraveStone),
+                (x: 632, y: 288, prop_type: BrokenColumn),
+                (x: 632, y: 185, prop_type: RottingCorpse),
+                (x: 446, y: 66, prop_type: RottingCorpse),
             ],
             enemy_spawns: [
                 // Cemetery Solo Patrol
@@ -139,6 +154,10 @@ ForestAreaConfig(
                 (kind: Worm, x: 220.0, y: 65.0),
                 (kind: Fly, x: 504.0, y: 223.0),
                 (kind: Worm, x: 558.0, y: 267.0),
+                // Expanded crypt & cloister scouts
+                (kind: Worm, x: 118.0, y: 375.0),
+                (kind: Fly, x: 604.0, y: 260.0),
+                (kind: Fly, x: 465.0, y: 52.0),
             ],
             ground_items: [
                 (
@@ -207,8 +226,8 @@ ForestAreaConfig(
             id: AutumnWoods,
             name: "The Autumnal Woods",
             subtitle: "Golden rust canopies, crumbling sepulchres, and restless bones",
-            width: 690,
-            height: 435,
+            width: 740,
+            height: 470,
             ambient_color: (97, 91, 84),
             bonfire: Some((
                 x: 240.0,
@@ -242,6 +261,10 @@ ForestAreaConfig(
                 [(455.0, 189.0), (503.0, 194.0), (552.0, 182.0), (603.0, 174.0), (638.0, 220.0), (635.0, 275.0), (591.0, 322.0)],
                 [(246.0, 273.0), (256.0, 304.0), (258.0, 338.0), (304.0, 345.0), (362.0, 366.0), (453.0, 370.0), (526.0, 354.0), (591.0, 322.0)],
                 [(638.0, 220.0), (598.0, 267.0), (535.0, 276.0), (477.0, 248.0), (422.0, 237.0)],
+                // Expanded Autumn ridge, southern orchard & western hollow bypasses
+                [(240.0, 71.0), (345.0, 42.0), (465.0, 44.0), (575.0, 62.0), (668.0, 108.0), (684.0, 195.0), (684.0, 225.0), (638.0, 220.0)],
+                [(362.0, 366.0), (440.0, 422.0), (568.0, 428.0), (668.0, 390.0), (695.0, 295.0), (635.0, 275.0)],
+                [(166.0, 252.0), (166.0, 320.0), (88.0, 335.0), (145.0, 405.0), (258.0, 398.0), (304.0, 345.0)],
             ],
             landmarks: [
                 (name: "Lost Caravan", position: (120.0, 155.0)),
@@ -259,6 +282,9 @@ ForestAreaConfig(
                 (x: 421.0, y: 185.0, radius: 38.0, intensity: 0.66, color: (177, 192, 222), flicker: 0.03),
                 (x: 604.0, y: 175.0, radius: 42.0, intensity: 0.82, color: (253, 156, 76), flicker: 0.045),
                 (x: 588.0, y: 330.0, radius: 42.0, intensity: 0.82, color: (157, 171, 201), flicker: 0.045),
+                (x: 472.0, y: 48.0, radius: 46.0, intensity: 0.80, color: (250, 165, 80), flicker: 0.06),
+                (x: 562.0, y: 422.0, radius: 46.0, intensity: 0.80, color: (242, 148, 66), flicker: 0.06),
+                (x: 145.0, y: 392.0, radius: 44.0, intensity: 0.78, color: (255, 170, 88), flicker: 0.06),
             ],
             props: [
                 // Western Birch Grove & Abandoned Caravan
@@ -309,7 +335,14 @@ ForestAreaConfig(
                 (x: 614, y: 326, prop_type: AutumnTree),
                 (x: 32, y: 17, prop_type: AutumnTree),
                 (x: 75, y: 18, prop_type: BrokenColumn),
-                (x: 655, y: 270, prop_type: BrokenCart),
+                (x: 668, y: 248, prop_type: BrokenCart),
+                // Expanded Autumn ridge & orchard landmarks
+                (x: 495, y: 68, prop_type: FallenLog),
+                (x: 694, y: 128, prop_type: AutumnTree),
+                (x: 486, y: 382, prop_type: BrokenCart),
+                (x: 618, y: 416, prop_type: AutumnTree),
+                (x: 40, y: 368, prop_type: AutumnTree),
+                (x: 192, y: 418, prop_type: FallenLog),
             ],
             enemy_spawns: [
                 // Solitary Trail Patrol
@@ -334,6 +367,10 @@ ForestAreaConfig(
                 (kind: Sludge, x: 240.0, y: 85.0),
                 (kind: Skeleton, x: 575.0, y: 155.0),
                 (kind: Sludge, x: 615.0, y: 203.0),
+                // Expanded ridge & orchard patrols
+                (kind: Skeleton, x: 515.0, y: 52.0),
+                (kind: Sludge, x: 530.0, y: 422.0),
+                (kind: Skeleton, x: 165.0, y: 392.0),
             ],
             ground_items: [
                 (
@@ -402,8 +439,8 @@ ForestAreaConfig(
             id: DeepForest,
             name: "The Gloomwood Deep",
             subtitle: "Suffocating mire, twisted roots, and foul predators in the dark",
-            width: 735,
-            height: 480,
+            width: 785,
+            height: 515,
             ambient_color: (67, 81, 82),
             bonfire: Some((
                 x: 260.0,
@@ -438,6 +475,9 @@ ForestAreaConfig(
                 [(331.0, 52.0), (410.0, 35.0), (493.0, 35.0), (563.0, 57.0), (617.0, 94.0), (665.0, 128.0)],
                 [(595.0, 276.0), (568.0, 331.0), (497.0, 363.0), (402.0, 393.0), (276.0, 411.0), (181.0, 425.0), (109.0, 394.0)],
                 [(249.0, 258.0), (269.0, 347.0), (276.0, 411.0)],
+                // Expanded southern fen & eastern bioluminescent loop
+                [(77.0, 415.0), (185.0, 472.0), (345.0, 476.0), (505.0, 452.0), (640.0, 418.0), (722.0, 335.0), (735.0, 210.0), (665.0, 128.0)],
+                [(595.0, 276.0), (595.0, 320.0), (668.0, 322.0), (722.0, 335.0)],
             ],
             landmarks: [
                 (name: "Spore Hollow", position: (95.0, 215.0)),
@@ -454,6 +494,8 @@ ForestAreaConfig(
                 (x: 587.0, y: 267.0, radius: 42.0, intensity: 0.82, color: (94, 223, 194), flicker: 0.045),
                 (x: 661.0, y: 128.0, radius: 42.0, intensity: 0.82, color: (111, 166, 206), flicker: 0.045),
                 (x: 108.0, y: 388.0, radius: 42.0, intensity: 0.82, color: (85, 162, 143), flicker: 0.045),
+                (x: 345.0, y: 468.0, radius: 50.0, intensity: 0.90, color: (68, 228, 190), flicker: 0.05),
+                (x: 718.0, y: 315.0, radius: 50.0, intensity: 0.90, color: (62, 196, 240), flicker: 0.05),
             ],
             props: [
                 // Ancient Gnarled Canopy Trees
@@ -505,6 +547,12 @@ ForestAreaConfig(
                 (x: 50, y: 360, prop_type: GnarledTree),
                 (x: 94, y: 370, prop_type: RottenStump),
                 (x: 428, y: 360, prop_type: GlowingMushrooms),
+                // Expanded southern fen & eastern loop flora
+                (x: 332, y: 446, prop_type: GlowingMushrooms),
+                (x: 550, y: 468, prop_type: RootBriar),
+                (x: 682, y: 392, prop_type: GnarledTree),
+                (x: 706, y: 288, prop_type: GlowingMushrooms),
+                (x: 744, y: 162, prop_type: RottenStump),
             ],
             enemy_spawns: [
                 // Southwestern Mushroom Grove Swarm (Flies)
@@ -534,6 +582,10 @@ ForestAreaConfig(
                 (kind: Fly, x: 585.0, y: 244.0),
                 (kind: Sludge, x: 623.0, y: 285.0),
                 (kind: Worm, x: 502.0, y: 336.0),
+                // Expanded southern fen & eastern loop encounters
+                (kind: Sludge, x: 350.0, y: 472.0),
+                (kind: Fly, x: 716.0, y: 330.0),
+                (kind: Skeleton, x: 502.0, y: 452.0),
             ],
             ground_items: [
                 (

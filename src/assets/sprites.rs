@@ -88,15 +88,42 @@ impl Sprite {
         }
     }
 
-    /// Adds a cool rim light on the leftmost opaque edge of each row
+    /// Adds a subtle cool rim light on the leftmost non-outline pixel of each row
+    /// without erasing bright highlights or emissive accents.
     pub fn add_cool_rim(&mut self, rim_col: Color) {
         for y in 0..self.height {
             for x in 0..self.width {
                 let idx = y * self.width + x;
                 let col = self.pixels[idx];
                 if col.a > 0 && col != Palette::OUTLINE_DARK {
-                    self.pixels[idx] = rim_col;
+                    // Only blend rim onto dark/mid tones so eyes, gold trims, and glows stay crisp.
+                    let luma = (u16::from(col.r) + u16::from(col.g) + u16::from(col.b)) / 3;
+                    if luma < 185 {
+                        self.pixels[idx] = col.lerp(rim_col, 0.55);
+                    }
                     break;
+                }
+            }
+        }
+    }
+
+    /// Draws this sprite at an integer pixel scale factor for crystal-clear magnified previews.
+    pub fn draw_scaled(&self, fb: &mut Framebuffer, x: i32, y: i32, scale: usize, flip_x: bool) {
+        let s = scale.max(1) as i32;
+        for sy in 0..self.height {
+            let src_row = sy * self.width;
+            for sx in 0..self.width {
+                let col_x = if flip_x { self.width - 1 - sx } else { sx };
+                let col = self.pixels[src_row + col_x];
+                if col.a == 0 {
+                    continue;
+                }
+                let px = x + sx as i32 * s;
+                let py = y + sy as i32 * s;
+                for dy in 0..s {
+                    for dx in 0..s {
+                        fb.set_pixel_blend(px + dx, py + dy, col);
+                    }
                 }
             }
         }
@@ -225,6 +252,7 @@ pub struct SpriteBank {
     // Player Base Body (Wanderer)
     pub body_idle: [[Sprite; 4]; 4],  // 4 directions x 4 breathing frames
     pub body_walk: [[Sprite; 6]; 4],  // 4 directions x 6 walk frames
+    pub body_run: [[Sprite; 6]; 4],   // 4 directions x 6 dynamic run frames
     pub body_roll: [[Sprite; 7]; 4],  // 4 directions x 7 roll frames with smear/dust
     pub body_lmb: [[Sprite; 4]; 4],   // 4 directions x 4 attack frames
     pub body_rmb: [[Sprite; 4]; 4],   // 4 directions x 4 secondary attack frames
@@ -374,6 +402,41 @@ impl SpriteBank {
                     generate_base_body_walk(Direction4::SouthEast, 3),
                     generate_base_body_walk(Direction4::SouthEast, 4),
                     generate_base_body_walk(Direction4::SouthEast, 5),
+                ],
+            ],
+
+            body_run: [
+                [
+                    generate_base_body_run(Direction4::South, 0),
+                    generate_base_body_run(Direction4::South, 1),
+                    generate_base_body_run(Direction4::South, 2),
+                    generate_base_body_run(Direction4::South, 3),
+                    generate_base_body_run(Direction4::South, 4),
+                    generate_base_body_run(Direction4::South, 5),
+                ],
+                [
+                    generate_base_body_run(Direction4::North, 0),
+                    generate_base_body_run(Direction4::North, 1),
+                    generate_base_body_run(Direction4::North, 2),
+                    generate_base_body_run(Direction4::North, 3),
+                    generate_base_body_run(Direction4::North, 4),
+                    generate_base_body_run(Direction4::North, 5),
+                ],
+                [
+                    generate_base_body_run(Direction4::East, 0),
+                    generate_base_body_run(Direction4::East, 1),
+                    generate_base_body_run(Direction4::East, 2),
+                    generate_base_body_run(Direction4::East, 3),
+                    generate_base_body_run(Direction4::East, 4),
+                    generate_base_body_run(Direction4::East, 5),
+                ],
+                [
+                    generate_base_body_run(Direction4::SouthEast, 0),
+                    generate_base_body_run(Direction4::SouthEast, 1),
+                    generate_base_body_run(Direction4::SouthEast, 2),
+                    generate_base_body_run(Direction4::SouthEast, 3),
+                    generate_base_body_run(Direction4::SouthEast, 4),
+                    generate_base_body_run(Direction4::SouthEast, 5),
                 ],
             ],
 
@@ -697,9 +760,10 @@ fn paint_humanoid_base(
             sp.fill_rect(7, hy + 2, 4, 3, skin_mid);
             sp.set_pixel(7, hy + 2, skin_shadow);
             sp.set_pixel(10, hy + 2, skin_warm);
-            // Shadowed eyes
-            sp.set_pixel(8, hy + 3, skin_shadow);
-            sp.set_pixel(10, hy + 3, skin_shadow);
+            // High-contrast readable eyes
+            sp.set_pixel(8, hy + 3, Palette::OUTLINE_DARK);
+            sp.set_pixel(10, hy + 3, Palette::OUTLINE_DARK);
+            sp.set_pixel(8, hy + 2, skin_warm);
             // Scarf around neck
             sp.fill_rect(6, hy + 5, 6, 2, scarf_mid);
             sp.set_pixel(7, hy + 5, scarf_light);
@@ -737,17 +801,23 @@ fn paint_humanoid_base(
         }
     }
 
-    // Torso / Jerkin (rows hy+7..hy+14)
+    // Smoothly tapered jerkin / torso (rows hy+7..hy+14)
     let ty = hy + 7;
     for y in ty..(ty + 7).min(20) {
+        let waist_taper = if y >= ty + 5 { 1 } else { 0 };
         let x_start = match dir {
             Direction4::East => 6,
-            _ => 5,
+            _ => 5 + waist_taper,
         };
-        for x in x_start..13 {
-            let col = if x < 7 {
+        let x_end = match dir {
+            Direction4::East => 12,
+            _ => 13 - waist_taper,
+        };
+        for x in x_start..x_end {
+            let fold = (x == 9 && y >= ty + 2) || (x == 7 && y == ty + 4);
+            let col = if x <= x_start || fold {
                 cloth_dark
-            } else if x > 10 {
+            } else if x >= x_end - 2 {
                 cloth_light
             } else {
                 cloth_mid
@@ -830,20 +900,59 @@ fn generate_base_body_idle(dir: Direction4, frame: usize) -> Sprite {
 fn generate_base_body_walk(dir: Direction4, frame: usize) -> Sprite {
     let mut sp = Sprite::new(18, 30);
     let (head_off, l_arm, r_arm, l_leg, r_leg, scarf_lift) = match frame % 6 {
-        // Frame 0: Left heel contact forward (+2, 0), right foot push-off back (-2, 0)
         0 => (0, -2, 2, (2, 0), (-2, 0), 0),
-        // Frame 1: Left leg weight-bearing plant (+1, 0), right leg passing with knee lift (0, -2)
         1 => (1, -1, 1, (1, 0), (0, -2), 1),
-        // Frame 2: Left leg under torso (0, 0), right leg swinging forward (+1, -1). Torso rises
-        2 => (0, 0, 0, (0, 0), (1, -1), 0),
-        // Frame 3: Right heel contact forward (+2, 0), left foot push-off back (-2, 0)
+        2 => (-1, 0, 0, (0, 0), (1, -1), 0),
         3 => (0, 2, -2, (-2, 0), (2, 0), 0),
-        // Frame 4: Right leg weight-bearing plant (+1, 0), left leg passing with knee lift (0, -2)
         4 => (1, 1, -1, (0, -2), (1, 0), 1),
-        // Frame 5: Right leg under torso (0, 0), left leg swinging forward (+1, -1). Torso rises
-        _ => (0, 0, 0, (1, -1), (0, 0), 0),
+        _ => (-1, 0, 0, (1, -1), (0, 0), 0),
     };
     paint_humanoid_base(&mut sp, dir, head_off, l_arm, r_arm, l_leg, r_leg, scarf_lift);
+    sp
+}
+
+fn generate_base_body_run(dir: Direction4, frame: usize) -> Sprite {
+    let mut sp = Sprite::new(18, 30);
+    // Energetic forward lean, wide airborne stride, pumping arms, trailing scarf
+    let (head_off, l_arm, r_arm, l_leg, r_leg, scarf_lift) = match frame % 6 {
+        0 => (1, -4, 4, (3, -1), (-3, 0), 2),
+        1 => (0, -2, 3, (2, 0), (-1, -2), 2),
+        2 => (-1, 1, -1, (0, -1), (2, -2), 1),
+        3 => (1, 4, -4, (-3, 0), (3, -1), 2),
+        4 => (0, 3, -2, (-1, -2), (2, 0), 2),
+        _ => (-1, -1, 1, (2, -2), (0, -1), 1),
+    };
+    paint_humanoid_base(&mut sp, dir, head_off, l_arm, r_arm, l_leg, r_leg, scarf_lift);
+
+    // Extra streaming scarf ribbon & subtle speed streak behind runner
+    let trail_color = Palette::ASH_WHITE;
+    let dust = Color::rgba(195, 205, 224, 150);
+    let sy = (10 + head_off).max(6) as usize;
+    match dir {
+        Direction4::East | Direction4::SouthEast => {
+            let tail_len = if frame.is_multiple_of(2) { 4 } else { 3 };
+            sp.fill_rect(1, sy, tail_len, 2, trail_color);
+            sp.set_pixel(1, sy + 1, Color::rgb(175, 185, 205));
+            if frame.is_multiple_of(3) {
+                sp.set_pixel(2, 26, dust);
+                sp.set_pixel(1, 25, dust);
+            }
+        }
+        Direction4::North => {
+            sp.fill_rect(6, sy + 1, 6, 2, trail_color);
+            if frame.is_multiple_of(3) {
+                sp.set_pixel(5, 27, dust);
+                sp.set_pixel(12, 27, dust);
+            }
+        }
+        Direction4::South => {
+            sp.fill_rect(7, sy + 1, 2, 3, trail_color);
+            if frame.is_multiple_of(3) {
+                sp.set_pixel(4, 26, dust);
+                sp.set_pixel(13, 26, dust);
+            }
+        }
+    }
     sp
 }
 
@@ -851,99 +960,144 @@ fn generate_base_body_roll(dir: Direction4, frame: usize) -> Sprite {
     let mut sp = Sprite::new(18, 30);
     let dark = Palette::CLOTH_DARK;
     let mid = Palette::CLOTH_MID;
+    let light = Palette::CLOTH_LIGHT;
+    let belt = Palette::LEATHER_MID;
+    let gold = Palette::GOLD_TRIM;
     let scarf = Palette::ASH_WHITE;
-    let dust = Color::rgba(210, 215, 230, 180);
+    let smear = Color::rgba(220, 232, 250, 175);
+    let dust = Color::rgba(196, 198, 212, 165);
 
     match frame % 7 {
+        // 0: Deep crouch coil before launch
         0 => {
-            paint_humanoid_base(&mut sp, dir, 3, 2, 2, (0, 2), (0, 2), 0);
+            paint_humanoid_base(&mut sp, dir, 3, 2, 3, (-1, 1), (2, 1), 1);
+            sp.set_pixel(3, 26, dust);
+            sp.set_pixel(14, 26, dust);
         }
+        // 1: Diving shoulder tuck
         1 => {
-            sp.fill_rect(5, 14, 8, 5, mid);
-            sp.fill_rect(3, 15, 3, 3, dark);
-            sp.fill_rect(12, 13, 3, 3, Palette::SKIN_MID);
-            sp.fill_rect(2, 17, 3, 2, scarf);
-            sp.set_pixel(1, 18, dust);
+            sp.fill_rect(5, 13, 8, 7, mid);
+            sp.fill_rect(6, 12, 6, 2, light);
+            sp.fill_rect(4, 15, 3, 4, dark);
+            sp.fill_rect(12, 14, 3, 3, Palette::SKIN_MID); // bracing hand
+            sp.fill_rect(7, 17, 5, 1, belt);
+            sp.set_pixel(9, 17, gold);
+            sp.fill_rect(2, 15, 3, 2, scarf);
+            sp.set_pixel(1, 16, smear);
+            sp.fill_rect(2, 22, 4, 2, dust);
         }
+        // 2: Compact inverted ball spin
         2 => {
-            sp.fill_rect(5, 12, 8, 8, mid);
-            sp.fill_rect(6, 13, 6, 6, dark);
-            sp.fill_rect(4, 15, 3, 2, scarf);
-            sp.set_pixel(2, 15, dust);
-            sp.set_pixel(1, 16, dust);
+            sp.fill_rect(6, 11, 6, 10, mid);
+            sp.fill_rect(4, 13, 10, 6, mid);
+            sp.fill_rect(6, 13, 6, 5, dark);
+            sp.fill_rect(5, 11, 5, 1, light);
+            sp.fill_rect(6, 15, 6, 1, belt);
+            sp.set_pixel(8, 15, gold);
+            sp.fill_rect(3, 14, 3, 2, scarf);
+            sp.fill_rect(2, 16, 2, 2, smear);
+            sp.set_pixel(1, 18, dust);
+            sp.set_pixel(14, 18, smear);
         }
+        // 3: Mid-roll apex — boots tucked overhead, swirling scarf
         3 => {
-            sp.fill_rect(5, 10, 8, 8, mid);
-            sp.fill_rect(6, 8, 4, 3, Palette::IRON_DARK);
-            sp.fill_rect(7, 17, 4, 2, scarf);
-            sp.set_pixel(3, 11, dust);
-            sp.set_pixel(14, 11, dust);
+            sp.fill_rect(6, 10, 6, 10, mid);
+            sp.fill_rect(4, 12, 10, 6, light);
+            sp.fill_rect(6, 12, 5, 5, dark);
+            sp.fill_rect(6, 9, 5, 2, Palette::IRON_MID); // tucked boots overhead
+            sp.fill_rect(7, 17, 5, 2, scarf);
+            sp.fill_rect(11, 15, 3, 2, Palette::SKIN_MID);
+            sp.set_pixel(3, 11, smear);
+            sp.set_pixel(14, 12, smear);
+            sp.fill_rect(2, 21, 3, 1, dust);
+            sp.fill_rect(12, 21, 3, 1, dust);
         }
+        // 4: Uncoiling drive with forward knee
         4 => {
-            sp.fill_rect(4, 16, 9, 6, mid);
-            sp.fill_rect(12, 17, 4, 4, dark);
-            sp.fill_rect(2, 19, 3, 2, dust);
-            sp.fill_rect(1, 20, 2, 2, dust);
+            sp.fill_rect(4, 14, 9, 7, mid);
+            sp.fill_rect(5, 13, 7, 2, light);
+            sp.fill_rect(11, 17, 4, 4, dark);
+            sp.fill_rect(12, 21, 3, 3, Palette::IRON_MID); // planting boot
+            sp.fill_rect(6, 16, 5, 1, belt);
+            sp.fill_rect(2, 17, 3, 2, scarf);
+            sp.fill_rect(1, 20, 4, 2, dust);
+            sp.set_pixel(2, 22, dust);
         }
+        // 5: Low skid push-off recovery
         5 => {
-            sp.fill_rect(4, 18, 10, 5, mid);
-            sp.fill_rect(13, 19, 3, 3, Palette::SKIN_MID);
-            sp.fill_rect(2, 20, 3, 2, dust);
-            sp.fill_rect(1, 21, 2, 1, dust);
+            sp.fill_rect(5, 15, 8, 6, mid);
+            sp.fill_rect(6, 11, 5, 4, Palette::SKIN_MID);
+            sp.fill_rect(6, 10, 5, 1, scarf);
+            sp.fill_rect(12, 19, 3, 3, Palette::SKIN_MID);
+            sp.fill_rect(5, 21, 3, 4, dark);
+            sp.fill_rect(10, 21, 3, 4, Palette::IRON_MID);
+            sp.fill_rect(1, 23, 4, 2, dust);
+            sp.set_pixel(14, 23, dust);
         }
+        // 6: Crisp balanced landing settle
         _ => {
-            paint_humanoid_base(&mut sp, dir, 1, 1, 1, (0, 1), (0, 1), 0);
+            paint_humanoid_base(&mut sp, dir, 1, 1, -1, (1, 0), (-1, 0), 1);
+            sp.set_pixel(3, 26, dust);
+            sp.set_pixel(14, 26, dust);
         }
     }
 
     sp.add_outline(Palette::OUTLINE_DARK);
+    sp.add_cool_rim(Palette::RIM_LIGHT_COOL);
     sp
 }
 
 fn generate_base_body_lmb(dir: Direction4, frame: usize) -> Sprite {
     let mut sp = Sprite::new(18, 30);
-    let slash_white = Color::rgb(245, 250, 255);
-    let slash_core = Color::rgb(215, 235, 255);
+    let slash_white = Color::WHITE;
+    let slash_core = Color::rgb(218, 238, 255);
     let slash_glow = Palette::MAGE_CYAN;
 
     match frame % 4 {
-        // Frame 0: Anticipation / Windup - pull back weapon, crouch ready
+        // Frame 0: Coiled anticipation / windup with bright weapon glint
         0 => {
-            paint_humanoid_base(&mut sp, dir, 0, -3, 3, (-1, 0), (1, 0), 0);
+            paint_humanoid_base(&mut sp, dir, 1, -4, 3, (-2, 0), (1, 0), 1);
+            let (gx, gy) = match dir {
+                Direction4::North => (4, 8),
+                Direction4::South => (2, 11),
+                _ => (3, 10),
+            };
+            sp.set_pixel(gx, gy, slash_white);
+            sp.set_pixel(gx.saturating_sub(1), gy, slash_core);
+            sp.set_pixel(gx + 1, gy, slash_core);
+            sp.set_pixel(gx, gy.saturating_sub(1), slash_core);
+            sp.set_pixel(gx, gy + 1, slash_glow);
+        }
+        // Frame 1: Explosive forward lunge & sweeping multi-tone crescent slash
+        1 => {
+            paint_humanoid_base(&mut sp, dir, 1, 4, -3, (3, 0), (-2, 0), 2);
             match dir {
-                Direction4::East | Direction4::SouthEast => {
-                    sp.set_pixel(3, 11, slash_white);
-                    sp.set_pixel(2, 12, slash_core);
-                }
                 Direction4::North => {
-                    sp.set_pixel(4, 9, slash_white);
-                    sp.set_pixel(5, 10, slash_core);
+                    sp.fill_rect(4, 5, 10, 2, slash_glow);
+                    sp.fill_rect(5, 6, 8, 2, slash_core);
+                    sp.fill_rect(7, 6, 5, 1, slash_white);
                 }
                 _ => {
-                    sp.set_pixel(2, 12, slash_white);
-                    sp.set_pixel(3, 13, slash_core);
+                    sp.fill_rect(10, 6, 5, 2, slash_glow);
+                    sp.fill_rect(12, 8, 4, 4, slash_white);
+                    sp.fill_rect(13, 12, 4, 4, slash_core);
+                    sp.fill_rect(10, 15, 5, 2, slash_glow);
+                    sp.set_pixel(16, 10, slash_white);
+                    sp.set_pixel(16, 13, slash_white);
+                    sp.set_pixel(14, 17, slash_glow);
                 }
             }
         }
-        // Frame 1: Dynamic forward lunge & sweeping primary slash arc
-        1 => {
-            paint_humanoid_base(&mut sp, dir, 1, 3, -3, (2, 0), (-1, 0), 1);
-            sp.fill_rect(10, 8, 4, 2, slash_core);
-            sp.fill_rect(13, 9, 3, 4, slash_white);
-            sp.fill_rect(12, 13, 4, 3, slash_core);
-            sp.set_pixel(16, 11, slash_glow);
-            sp.set_pixel(16, 12, slash_glow);
-            sp.set_pixel(15, 16, slash_glow);
-        }
-        // Frame 2: Follow-through cleave & lingering energy wake
+        // Frame 2: Heavy follow-through & dissipating spark ribbon
         2 => {
-            paint_humanoid_base(&mut sp, dir, 0, 3, -1, (1, 0), (-1, 0), 0);
-            sp.fill_rect(14, 13, 3, 2, slash_core);
+            paint_humanoid_base(&mut sp, dir, 0, 3, -2, (2, 0), (-1, 0), 1);
+            sp.fill_rect(12, 13, 4, 2, slash_core);
             sp.set_pixel(16, 14, slash_white);
-            sp.set_pixel(15, 15, slash_glow);
-            sp.set_pixel(13, 16, slash_glow);
+            sp.set_pixel(15, 16, slash_glow);
+            sp.set_pixel(13, 17, slash_glow);
+            sp.set_pixel(11, 18, Color::rgba(160, 210, 255, 150));
         }
-        // Frame 3: Recovery into balanced guard
+        // Frame 3: Balanced guard recovery
         _ => {
             paint_humanoid_base(&mut sp, dir, 0, 1, 0, (0, 0), (0, 0), 0);
             sp.set_pixel(13, 13, slash_core);
@@ -957,17 +1111,21 @@ fn generate_base_body_rmb(dir: Direction4, frame: usize) -> Sprite {
     let spark = Palette::BONFIRE_YELLOW;
     match frame % 4 {
         0 => {
-            paint_humanoid_base(&mut sp, dir, 1, -3, -3, (0, 1), (0, 1), 0);
+            paint_humanoid_base(&mut sp, dir, 2, -3, -3, (-1, 1), (1, 1), 1);
+            sp.set_pixel(3, 12, spark);
+            sp.set_pixel(14, 12, spark);
         }
         1 => {
-            paint_humanoid_base(&mut sp, dir, 0, 2, 2, (2, 0), (-1, 0), 1);
-            sp.set_pixel(15, 16, spark);
-            sp.set_pixel(16, 15, Palette::BONFIRE_CORE);
-            sp.set_pixel(17, 16, Palette::BONFIRE_ORANGE);
+            paint_humanoid_base(&mut sp, dir, 0, 3, 3, (3, 0), (-2, 0), 2);
+            sp.fill_rect(13, 13, 4, 4, Palette::BONFIRE_ORANGE);
+            sp.fill_rect(14, 14, 2, 2, Palette::BONFIRE_CORE);
+            sp.set_pixel(16, 12, spark);
+            sp.set_pixel(16, 17, spark);
         }
         2 => {
             paint_humanoid_base(&mut sp, dir, 0, 1, 1, (1, 0), (0, 0), 0);
-            sp.set_pixel(16, 17, spark);
+            sp.set_pixel(15, 16, spark);
+            sp.set_pixel(16, 15, Palette::BONFIRE_ORANGE);
         }
         _ => {
             paint_humanoid_base(&mut sp, dir, 0, 0, 0, (0, 0), (0, 0), 0);
@@ -1039,16 +1197,16 @@ fn generate_mage_gear_set() -> ClassGearSet {
     let mut cape: [Sprite; 4] = core::array::from_fn(|_| Sprite::new(18, 30));
     let mut main_hand: [Sprite; 4] = core::array::from_fn(|_| Sprite::new(18, 30));
 
-    let hat_dark = Color::rgb(22, 16, 38);
-    let hat_mid = Color::rgb(42, 32, 70);
-    let hat_rim = Color::rgb(65, 50, 105);
+    let hat_dark = Color::rgb(42, 30, 72);
+    let hat_mid = Color::rgb(72, 54, 118);
+    let hat_rim = Color::rgb(116, 88, 174);
     let jewel = Palette::MAGE_CYAN;
-    let robe_dark = Color::rgb(24, 20, 42);
-    let robe_mid = Color::rgb(40, 32, 68);
+    let robe_dark = Color::rgb(44, 34, 76);
+    let robe_mid = Color::rgb(72, 58, 118);
     let gold = Palette::GOLD_TRIM;
-    let staff_wood = Color::rgb(65, 42, 26);
+    let staff_wood = Color::rgb(112, 74, 44);
     let orb_cyan = Palette::MAGE_CYAN;
-    let orb_core = Color::rgb(215, 245, 255);
+    let orb_core = Color::rgb(230, 250, 255);
 
     for (d_idx, _) in [Direction4::South, Direction4::North, Direction4::East, Direction4::SouthEast].iter().enumerate() {
         let sp_h = &mut head[d_idx];
@@ -1321,9 +1479,9 @@ fn generate_assassin_gear_set() -> ClassGearSet {
     let mut main_hand: [Sprite; 4] = core::array::from_fn(|_| Sprite::new(18, 30));
     let mut off_hand: [Sprite; 4] = core::array::from_fn(|_| Sprite::new(18, 30));
 
-    let shadow_dark = Color::rgb(14, 15, 20);
-    let cowl_mid = Color::rgb(28, 30, 38);
-    let red_glow = Palette::ASSASSIN_RED;
+    let shadow_dark = Color::rgb(32, 36, 48);
+    let cowl_mid = Color::rgb(58, 66, 86);
+    let red_glow = Color::rgb(255, 72, 76);
     let dagger_steel = Palette::STEEL_GLINT;
 
     for (d_idx, _) in [Direction4::South, Direction4::North, Direction4::East, Direction4::SouthEast].iter().enumerate() {
@@ -1431,8 +1589,8 @@ fn generate_hunter_gear_set() -> ClassGearSet {
     let mut main_hand: [Sprite; 4] = core::array::from_fn(|_| Sprite::new(18, 30));
     let mut off_hand: [Sprite; 4] = core::array::from_fn(|_| Sprite::new(18, 30));
 
-    let leather = Color::rgb(45, 36, 26);
-    let duster_buff = Color::rgb(75, 60, 44);
+    let leather = Color::rgb(78, 58, 42);
+    let duster_buff = Color::rgb(124, 98, 70);
     let brass = Palette::HUNTER_BRASS;
     let blade = Palette::STEEL_GLINT;
 
@@ -1538,11 +1696,11 @@ fn generate_alchemist_gear_set() -> ClassGearSet {
     let mut accessory: [Sprite; 4] = core::array::from_fn(|_| Sprite::new(18, 30));
     let mut off_hand: [Sprite; 4] = core::array::from_fn(|_| Sprite::new(18, 30));
 
-    let leather = Color::rgb(42, 32, 24);
-    let apron_dark = Color::rgb(28, 45, 38);
+    let leather = Color::rgb(76, 56, 40);
+    let apron_dark = Color::rgb(48, 82, 68);
     let teal_glow = Palette::ALCHEMIST_TEAL;
-    let eye_core = Color::rgb(190, 255, 240);
-    let vial_red = Color::rgb(225, 45, 45);
+    let eye_core = Color::rgb(210, 255, 246);
+    let vial_red = Color::rgb(245, 72, 72);
 
     for (d_idx, _) in [Direction4::South, Direction4::North, Direction4::East, Direction4::SouthEast].iter().enumerate() {
         let sp_h = &mut head[d_idx];
@@ -3232,28 +3390,33 @@ fn generate_bonfire_frame(frame: usize) -> Sprite {
 fn generate_firekeeper_frame(frame: usize) -> Sprite {
     let mut sp = Sprite::new(18, 30);
     let veil = Palette::ASH_WHITE;
-    let hair = Palette::MOON_PALE;
-    let robe_dark = Palette::ABYSS;
-    let robe_mid = Palette::STONE_DARK;
+    let hair = Color::rgb(198, 212, 232);
+    let robe_dark = Color::rgb(36, 40, 58);
+    let robe_mid = Color::rgb(62, 68, 92);
     let gold = Palette::GOLD_TRIM;
     let lantern_core = Palette::BONFIRE_CORE;
     let lantern_glow = Palette::BONFIRE_YELLOW;
 
     let breathe = if frame == 1 || frame == 2 { 1 } else { 0 };
 
-    // Head, Veil & Hair
+    // Head, Luminous Veil & Silver Hair
     sp.fill_rect(7, 3 + breathe, 4, 5, hair);
     sp.fill_rect(6, 5 + breathe, 6, 2, veil);
+    sp.set_pixel(7, 6 + breathe, Palette::MOON_PALE);
+    sp.set_pixel(10, 6 + breathe, Palette::MOON_PALE);
     sp.fill_rect(6, 2 + breathe, 6, 1, gold);
+    sp.set_pixel(8, 2 + breathe, Palette::BONFIRE_CORE);
 
-    // Flowing Robes
+    // Flowing Indigo-Slate Robes with Gold Hem
     for y in (8 + breathe)..27 {
         let expand = (y - (8 + breathe)) / 5;
         let x0 = (6 - expand).max(2);
         let x1 = (11 + expand).min(15);
         for x in x0..=x1 {
-            let col = if x == x0 || x == x1 {
+            let col = if x == x0 || x == x1 || y == 26 {
                 gold
+            } else if (8..=9).contains(&x) && y < 22 {
+                Color::rgb(82, 88, 118)
             } else if (x + y) % 2 == 0 {
                 robe_dark
             } else {
@@ -3263,16 +3426,17 @@ fn generate_firekeeper_frame(frame: usize) -> Sprite {
         }
     }
 
-    // Swaying Iron Lantern
+    // Swaying Iron Lantern with warm halo core
     let lx = match frame % 4 {
         1 => 13,
         3 => 15,
         _ => 14,
     };
     let ly = 16 + breathe;
+    sp.fill_rect(lx, ly - 1, 1, 2, Palette::IRON_LIGHT);
     sp.fill_rect(lx, ly, 3, 4, Palette::IRON_DARK);
     sp.fill_rect(lx + 1, ly + 1, 1, 2, lantern_glow);
-    if frame == 2 {
+    if frame == 2 || frame == 0 {
         sp.set_pixel(lx + 1, ly + 1, lantern_core);
     }
 
@@ -3284,41 +3448,53 @@ fn generate_firekeeper_frame(frame: usize) -> Sprite {
 fn generate_blacksmith_frame(frame: usize) -> Sprite {
     let mut sp = Sprite::new(22, 34);
     let skin = Palette::SKIN_MID;
+    let skin_hi = Palette::SKIN_WARM_HIGHLIGHT;
     let apron = Palette::LEATHER_MID;
+    let apron_hi = Palette::LEATHER_LIGHT;
     let iron_dark = Palette::IRON_DARK;
     let iron_mid = Palette::IRON_MID;
-    let iron_bright = Palette::IRON_LIGHT;
+    let iron_bright = Palette::STEEL_GLINT;
     let spark = Palette::BONFIRE_YELLOW;
 
-    // Muscular Head & Grizzled Beard
+    // Muscular Head, Readable Eyes & Grizzled Beard
     sp.fill_rect(7, 4, 6, 6, skin);
-    sp.fill_rect(7, 7, 6, 4, Color::rgb(42, 38, 36));
+    sp.fill_rect(7, 4, 6, 1, skin_hi);
+    sp.set_pixel(8, 6, Palette::OUTLINE_DARK);
+    sp.set_pixel(11, 6, Palette::OUTLINE_DARK);
+    sp.fill_rect(7, 7, 6, 4, Color::rgb(82, 74, 68));
+    sp.fill_rect(8, 8, 4, 2, Color::rgb(112, 102, 92));
 
-    // Torso & Heavy Apron
+    // Torso & Forge-Lit Heavy Apron
     sp.fill_rect(5, 10, 10, 14, apron);
+    sp.fill_rect(7, 11, 6, 10, apron_hi);
+    sp.fill_rect(5, 16, 10, 1, Palette::GOLD_TRIM);
     sp.fill_rect(4, 10, 2, 7, skin);
     sp.fill_rect(14, 10, 2, 7, skin);
 
     // Sturdy Legs & Boots
     sp.fill_rect(5, 24, 4, 8, iron_dark);
     sp.fill_rect(11, 24, 4, 8, iron_dark);
+    sp.fill_rect(6, 24, 2, 3, iron_mid);
+    sp.fill_rect(12, 24, 2, 3, iron_mid);
 
-    // Anvil in front (x: 13..21, y: 22..30)
+    // Anvil in front with glowing hot billet
     sp.fill_rect(13, 22, 8, 8, iron_mid);
-    sp.fill_rect(14, 21, 5, 1, Palette::BONFIRE_RED);
+    sp.fill_rect(13, 22, 8, 1, iron_bright);
+    sp.fill_rect(14, 21, 5, 1, Palette::BONFIRE_ORANGE);
+    sp.set_pixel(16, 21, Palette::BONFIRE_CORE);
 
     // Hammer Animation:
     match frame % 4 {
         0 => {
-            sp.fill_rect(16, 17, 2, 5, Color::rgb(65, 45, 25));
+            sp.fill_rect(16, 17, 2, 5, Color::rgb(118, 82, 46));
             sp.fill_rect(15, 20, 4, 2, iron_bright);
         }
         1 => {
-            sp.fill_rect(17, 5, 2, 7, Color::rgb(65, 45, 25));
+            sp.fill_rect(17, 5, 2, 7, Color::rgb(118, 82, 46));
             sp.fill_rect(16, 4, 4, 3, iron_bright);
         }
         2 => {
-            sp.fill_rect(15, 17, 2, 5, Color::rgb(65, 45, 25));
+            sp.fill_rect(15, 17, 2, 5, Color::rgb(118, 82, 46));
             sp.fill_rect(14, 20, 5, 2, iron_bright);
             // Sparks flying
             sp.set_pixel(13, 19, spark);
@@ -3330,7 +3506,7 @@ fn generate_blacksmith_frame(frame: usize) -> Sprite {
             sp.set_pixel(17, 13, Palette::BONFIRE_ORANGE);
         }
         _ => {
-            sp.fill_rect(16, 14, 2, 6, Color::rgb(65, 45, 25));
+            sp.fill_rect(16, 14, 2, 6, Color::rgb(118, 82, 46));
             sp.fill_rect(15, 13, 4, 2, iron_bright);
             sp.set_pixel(16, 19, Palette::ASH_WHITE);
             sp.set_pixel(17, 18, Palette::ASH_WHITE);
@@ -3344,22 +3520,30 @@ fn generate_blacksmith_frame(frame: usize) -> Sprite {
 
 fn generate_adventurer_npc_frame(frame: usize) -> Sprite {
     let mut sp = Sprite::new(18, 30);
-    let cowl = Color::rgb(35, 42, 52);
-    let tunic = Color::rgb(55, 65, 78);
+    let cowl = Color::rgb(64, 78, 98);
+    let cowl_hi = Color::rgb(104, 124, 152);
+    let tunic = Color::rgb(82, 98, 120);
     let teal = Palette::MAGE_CYAN;
-    let steel = Palette::IRON_LIGHT;
+    let steel = Palette::STEEL_GLINT;
 
-    // Hooded Cowl
+    // Hooded Cowl with bright shadowed eyes
     sp.fill_rect(5, 3, 8, 7, cowl);
-    sp.set_pixel(8, 6, teal);
+    sp.fill_rect(6, 3, 6, 2, cowl_hi);
+    sp.fill_rect(6, 5, 6, 3, Palette::OUTLINE_DARK);
+    sp.set_pixel(7, 6, teal);
+    sp.set_pixel(10, 6, teal);
 
-    // Travel Tunic with teal stitching
+    // Travel Tunic with teal trim & clasp
     sp.fill_rect(4, 10, 10, 10, tunic);
     sp.fill_rect(8, 10, 1, 10, teal);
+    sp.fill_rect(4, 16, 10, 1, Palette::LEATHER_LIGHT);
+    sp.set_pixel(8, 16, Palette::GOLD_TRIM);
 
     // Legs & Boots
-    sp.fill_rect(5, 20, 3, 8, Palette::IRON_DARK);
-    sp.fill_rect(10, 20, 3, 8, Palette::IRON_DARK);
+    sp.fill_rect(5, 20, 3, 8, Palette::IRON_MID);
+    sp.fill_rect(10, 20, 3, 8, Palette::IRON_MID);
+    sp.fill_rect(5, 26, 3, 2, Palette::IRON_DARK);
+    sp.fill_rect(10, 26, 3, 2, Palette::IRON_DARK);
 
     // Gladius Blade
     sp.fill_rect(13, 11, 2, 11, steel);
@@ -3371,12 +3555,12 @@ fn generate_adventurer_npc_frame(frame: usize) -> Sprite {
         1 => 18,
         _ => 21,
     };
-    sp.fill_rect(15, wy, 2, 2, Color::rgb(140, 145, 160));
+    sp.fill_rect(15, wy, 2, 2, Color::rgb(175, 182, 198));
 
     if frame == 2 {
         let gx = 13;
         let gy = 22;
-        sp.set_pixel(gx, gy, Color::rgb(240, 250, 255));
+        sp.set_pixel(gx, gy, Color::WHITE);
         sp.set_pixel(gx - 1, gy, steel);
         sp.set_pixel(gx + 1, gy, steel);
         sp.set_pixel(gx, gy - 1, steel);
@@ -3390,17 +3574,24 @@ fn generate_adventurer_npc_frame(frame: usize) -> Sprite {
 
 fn generate_witch_frame(frame: usize) -> Sprite {
     let mut sp = Sprite::new(18, 30);
-    let hat = Color::rgb(32, 18, 48);
-    let robe_dark = Color::rgb(50, 18, 70);
-    let robe_mid = Color::rgb(75, 28, 105);
-    let violet = Color::rgb(215, 80, 255);
+    let hat = Color::rgb(68, 38, 102);
+    let hat_hi = Color::rgb(108, 66, 152);
+    let robe_dark = Color::rgb(78, 32, 110);
+    let robe_mid = Color::rgb(112, 48, 156);
+    let violet = Color::rgb(228, 108, 255);
     let candle_flame = Palette::BONFIRE_YELLOW;
 
-    // Crooked Hat with Candle
-    sp.fill_rect(3, 8, 12, 2, hat);
+    // Crooked Hat with Candle & Buckled Band
+    sp.fill_rect(3, 8, 12, 2, hat_hi);
     sp.fill_rect(5, 5, 7, 3, hat);
     sp.fill_rect(7, 2, 4, 3, hat);
-    sp.set_pixel(9, 1, hat);
+    sp.set_pixel(9, 1, hat_hi);
+    sp.fill_rect(5, 7, 7, 1, violet);
+
+    // Pale face peeking beneath brim
+    sp.fill_rect(7, 10, 4, 2, Palette::SKIN_LIGHT);
+    sp.set_pixel(7, 10, Palette::OUTLINE_DARK);
+    sp.set_pixel(10, 10, violet);
 
     // Candle perched on hat
     sp.fill_rect(4, 5, 1, 3, Palette::ASH_WHITE);
@@ -3409,26 +3600,34 @@ fn generate_witch_frame(frame: usize) -> Sprite {
         sp.set_pixel(4, 3, Palette::BONFIRE_CORE);
     }
 
-    // Flowing Violet Robes
-    for y in 10..27 {
+    // Flowing Violet Robes with bright trim
+    for y in 12..27 {
         let expand = (y - 10) / 4;
         let x0 = (5 - expand).max(2);
         let x1 = (11 + expand).min(15);
         for x in x0..=x1 {
-            sp.set_pixel(x, y, if (x + y) % 2 == 0 { robe_dark } else { robe_mid });
+            let col = if x == x0 || x == x1 || y == 26 {
+                violet
+            } else if (x + y) % 2 == 0 {
+                robe_dark
+            } else {
+                robe_mid
+            };
+            sp.set_pixel(x, y, col);
         }
     }
 
     // Boiling Flask
-    sp.fill_rect(13, 16, 3, 4, Color::rgb(180, 190, 215));
+    sp.fill_rect(13, 16, 3, 4, Color::rgb(205, 218, 240));
     sp.fill_rect(13, 17, 3, 3, violet);
+    sp.set_pixel(14, 18, Color::WHITE);
 
     match frame % 4 {
         1 => {
             sp.set_pixel(14, 15, violet);
         }
         2 => {
-            sp.set_pixel(14, 13, Color::rgb(245, 180, 255));
+            sp.set_pixel(14, 13, Color::rgb(255, 210, 255));
             sp.set_pixel(13, 12, violet);
             sp.set_pixel(16, 14, violet);
         }
@@ -3461,16 +3660,19 @@ fn generate_sludge_idle(frame: usize) -> Sprite {
     let x_pad = (3 - dw).max(1) as usize;
 
     for y in y_start..=y_end {
-        let span = ((y - y_start) as f32 / (y_end - y_start) as f32).sin();
-        let half_w = (span * (10.0 + dw as f32)).round() as usize;
+        let ny = (y - y_start) as f32 / (y_end - y_start).max(1) as f32;
+        let span = (ny * std::f32::consts::PI).sin().max(0.25);
+        let half_w = (span * (10.5 + dw as f32)).round() as usize;
         let x0 = 13_usize.saturating_sub(half_w).max(x_pad);
         let x1 = (13 + half_w).min(25 - x_pad);
 
         for x in x0..=x1 {
-            let col = if x == x0 || x == x1 || y == y_start {
+            let col = if y == y_start || ((x == x0 || x == x1) && ny < 0.65) {
                 yellow
-            } else if y > y_end - 2 {
+            } else if ny > 0.78 {
                 moss
+            } else if ny < 0.35 {
+                mid.lerp(yellow, 0.45)
             } else {
                 mid
             };
@@ -3481,6 +3683,12 @@ fn generate_sludge_idle(frame: usize) -> Sprite {
     let cy = (11 + dy).clamp(4, 16) as usize;
     sp.fill_rect(11, cy, 4, 3, core);
     sp.fill_rect(12, cy - 1, 2, 5, core);
+    // Crisp dark acidic eyes & specular sheen for clear silhouette expression
+    sp.set_pixel(9, cy, Palette::OUTLINE_DARK);
+    sp.set_pixel(16, cy, Palette::OUTLINE_DARK);
+    sp.set_pixel(10, cy - 1, Palette::SLUDGE_CORE);
+    sp.set_pixel(15, cy - 1, Palette::SLUDGE_CORE);
+    sp.set_pixel(8, y_start + 1, Color::WHITE);
 
     if frame == 2 {
         sp.fill_rect(10, 14, 6, 2, Palette::VOID_BLACK);
@@ -3488,6 +3696,7 @@ fn generate_sludge_idle(frame: usize) -> Sprite {
     }
 
     sp.add_outline(Palette::OUTLINE_DARK);
+    sp.add_cool_rim(Palette::SLUDGE_CORE);
     sp
 }
 

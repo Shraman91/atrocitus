@@ -58,6 +58,9 @@ pub struct ForestScene {
     is_paused: bool,
     pause_selected: usize,
     last_mouse_world: (f32, f32),
+    cam_yaw: f32,
+    arena_aim_world: Option<(f32, f32)>,
+    arena_aim_hold: f32,
 
     // Combat & Resources
     enemies: Vec<Enemy>,
@@ -86,6 +89,7 @@ pub struct ForestScene {
 
     // Ground Item Pickups
     ground_items: Vec<GroundItem>,
+    discovered_landmarks: Vec<String>,
 }
 
 impl ForestScene {
@@ -152,6 +156,9 @@ impl ForestScene {
             is_paused: false,
             pause_selected: 0,
             last_mouse_world: (0.0, 0.0),
+            cam_yaw: 0.0,
+            arena_aim_world: None,
+            arena_aim_hold: 0.0,
 
             enemies,
             projectiles: Vec::with_capacity(32),
@@ -177,6 +184,7 @@ impl ForestScene {
             traversal_prompt_text: String::new(),
 
             ground_items,
+            discovered_landmarks: Vec::new(),
         }
     }
 
@@ -297,6 +305,9 @@ impl ForestScene {
 
         self.area_banner_timer = 5.0;
         self.victory_banner_timer = 0.0;
+        self.cam_yaw = 0.0;
+        self.arena_aim_world = None;
+        self.arena_aim_hold = 0.0;
     }
 
     fn respawn_area_enemies(&mut self) {
@@ -313,30 +324,6 @@ impl ForestScene {
             }
             self.next_enemy_id += part_cfg.enemy_spawns.len() + 10;
         }
-    }
-}
-
-#[cfg(test)]
-mod exploration_tests {
-    use super::*;
-
-    #[test]
-    fn a_hidden_fog_door_only_traverses_on_approach() {
-        let bank = SpriteBank::build();
-        let mut scene = ForestScene::new(Some(ClassKind::Knight), ForestPartId::Chapel, 0);
-        let fog = scene.area_config.get_part(ForestPartId::Chapel).unwrap().fog_wall.clone().unwrap();
-        let mut interact = InputState::new();
-        interact.press_key_for_test(VirtualKey::E);
-        scene.update(1. / 60., &interact, &bank);
-        assert!(scene.traversal_target.is_none());
-        scene.player.x = fog.x;
-        scene.player.y = fog.y + 12.;
-        scene.update(1. / 60., &interact, &bank);
-        assert_eq!(scene.traversal_target, Some(fog.target_part));
-        for _ in 0..40 {
-            scene.update(1. / 60., &InputState::new(), &bank);
-        }
-        assert_eq!(scene.current_part_id, fog.target_part);
     }
 }
 
@@ -487,18 +474,42 @@ impl Scene for ForestScene {
             .area_config
             .get_part(self.current_part_id)
             .and_then(|p| p.stage_center);
-        let mouse_world = if self.boss.perspective() && stage.is_some() {
-            self.arena_aim(input.mouse_pos)
+        let in_perspective = self.boss.perspective() && stage.is_some();
+        let (mouse_world, view_control) = if in_perspective {
+            let fresh_mouse = input.mouse_moved
+                || input.mouse_left_just_pressed
+                || input.mouse_right_just_pressed;
+            if fresh_mouse && input.mouse_ever_detected {
+                self.arena_aim_world = Some(self.arena_aim(input.mouse_pos));
+                self.arena_aim_hold = 0.45;
+            } else if input.mouse_left_held || input.mouse_right_held {
+                self.arena_aim_hold = self.arena_aim_hold.max(0.15);
+            } else {
+                self.arena_aim_hold = (self.arena_aim_hold - dt).max(0.0);
+            }
+            let aim_active = self.arena_aim_hold > 0.0 && input.mouse_ever_detected;
+            let mw = self
+                .arena_aim_world
+                .unwrap_or_else(|| (
+                    self.player.x + self.player.facing_angle.cos() * 32.0,
+                    self.player.y + self.player.facing_angle.sin() * 32.0,
+                ));
+            let yaw = crate::game::player::wrap_angle(self.cam_yaw)
+                * self.boss.blend_factor();
+            (mw, Some((yaw, aim_active)))
         } else {
-            input.mouse_world_at(self.camera.x, self.camera.y)
+            self.arena_aim_world = None;
+            self.arena_aim_hold = 0.0;
+            (input.mouse_world_at(self.camera.x, self.camera.y), None)
         };
         self.last_mouse_world = mouse_world;
 
         // 1. Update Player
-        self.player.update_with_gear(
+        self.player.update_with_gear_in_view(
             dt,
             input,
             mouse_world,
+            view_control,
             &self.world,
             &mut self.projectiles,
             &mut self.puddles,
@@ -878,6 +889,9 @@ impl Scene for ForestScene {
                 ));
                 if self.boss.active() {
                     self.boss = Encounter::new(self.combat_data.greatwood);
+                    self.cam_yaw = 0.0;
+                    self.arena_aim_world = None;
+                    self.arena_aim_hold = 0.0;
                 }
                 self.projectiles.clear();
                 self.puddles.clear();
@@ -920,9 +934,26 @@ impl Scene for ForestScene {
             self.retrieved_souls_banner_timer -= dt;
         }
 
-        // 8. Update Floating Texts & Map Reveal
+        // 8. Update Floating Texts, Map Reveal & Landmark Discovery
         self.floating_texts.retain_mut(|ft| ft.update(dt));
         self.map_grid.reveal(self.player.x, self.player.y, 45.0);
+        if !self.player.is_dead
+            && let Some(part_cfg) = self.area_config.get_part(self.current_part_id)
+        {
+            for lm in &part_cfg.landmarks {
+                let d = (self.player.x - lm.position.0).hypot(self.player.y - lm.position.1);
+                if d < 36.0 && !self.discovered_landmarks.iter().any(|n| n == &lm.name) {
+                    self.discovered_landmarks.push(lm.name.clone());
+                    self.floating_texts.push(FloatingText::new(
+                        self.player.x,
+                        self.player.y - 34.0,
+                        format!("◈ {}", lm.name.to_uppercase()),
+                        Palette::TEXT_GOLD,
+                        2.4,
+                    ));
+                }
+            }
+        }
 
         // 9. Bonfire Update & Resting
         if let Some(bonfire) = &mut self.bonfire {
@@ -1220,7 +1251,7 @@ impl Scene for ForestScene {
                     sprite.draw(fb, sx, sy, false);
                 }
                 RenderItem::Enemy(e) => {
-                    e.draw(fb, bank, cam_x, cam_y);
+                    e.draw_with_glows(fb, bank, cam_x, cam_y, &mut glows);
                 }
                 RenderItem::Boss => {
                     let (x, y) = part_cfg.stage_center.unwrap();
@@ -1261,11 +1292,11 @@ impl Scene for ForestScene {
         }
         all_lights.push(crate::engine::lighting::PointLight {
             x: self.player.x,
-            y: self.player.y - 8.0,
-            radius: 38.0,
-            intensity: 0.55,
-            color: Color::rgb(180, 200, 235),
-            flicker_amount: 0.03,
+            y: self.player.y - 10.0,
+            radius: 52.0,
+            intensity: 0.72,
+            color: Color::rgb(205, 220, 245),
+            flicker_amount: 0.02,
         });
         all_lights.extend_from_slice(&self.world.torch_lights);
         if let Some((x, y)) = part_cfg.stage_center {
@@ -1445,7 +1476,8 @@ impl ForestScene {
             Palette::TEXT_MUTED
         };
 
-        let top_line = format!("╺[MANTLE: {}]╸   ✦ {} SOULS", class_name, self.player.souls);
+        let pace = self.player.move_mode.label();
+        let top_line = format!("╺[MANTLE: {}]╸   ✦ {} SOULS   [R] {}", class_name, self.player.souls, pace);
         ui.print(2, 1, &top_line, class_col, hud_bg);
 
         // Hearts Display (5 Hearts, 10 HP total, half-heart granularity)
@@ -1539,9 +1571,9 @@ impl ForestScene {
         if self.show_controls {
             let hint = if self.boss.active() {
                 if self.boss.exposed() {
-                    "Strike the exposed heart. Watch for a second root strike."
+                    "Strike the exposed heart  ·  Mouse / A-D turn  ·  Watch for double root, stomp & sweep  ·  [F1] Hide"
                 } else {
-                    "Break the flank sacs and circle behind the crown. Space to roll. [F1] Hide"
+                    "Break the 3 sacs  ·  Mouse / A-D turn  ·  Dodge stomp & hand sweep (Space)  ·  [F1] Hide"
                 }
             } else if self.controls_hint_timer > 0.0 {
                 match self.player.equipped_class {
@@ -1557,7 +1589,7 @@ impl ForestScene {
                     _ => "Move with WASD and press Space to dodge. [F1] Hide",
                 }
             } else {
-                "[WASD] Move  [Mouse] Aim  [LMB] Attack  [RMB] Skill  [Space] Roll  [E] Interact  [M] Map  [B] Pack  [K] Spells  [Esc] Pause"
+                "[WASD] Move  [R] Walk/Run  [Shift] Swap Pace  [Mouse] Aim  [LMB] Attack  [RMB] Skill  [Space] Roll  [E] Interact  [M] Map  [B] Pack  [Esc] Pause"
             };
             let cy = rows.saturating_sub(2);
             ui.print(2, cy, hint, Palette::TEXT_MUTED, None);
@@ -1608,7 +1640,12 @@ impl ForestScene {
         let (health, trail) = self.boss.health();
         let track = Color::rgb(32, 20, 32);
         let fill = if self.boss.exposed() { Color::rgb(229, 118, 75) } else { Color::rgb(190, 62, 80) };
-        ui.print_centered(row.saturating_sub(1), "BLIGHTED GREATWOOD", Palette::TEXT_GOLD, Some(track));
+        let title = if let Some(cue) = self.boss.telegraph_callout() {
+            format!("◈ BLIGHTED GREATWOOD  —  {} ◈", cue)
+        } else {
+            "◈ BLIGHTED GREATWOOD ◈".to_string()
+        };
+        ui.print_centered(row.saturating_sub(1), &title, Palette::TEXT_GOLD, Some(track));
         for col in 0..width {
             let live = (health * width as f32 - col as f32).clamp(0., 1.);
             let recent = (trail * width as f32 - col as f32).clamp(0., 1.);
@@ -1617,5 +1654,29 @@ impl ForestScene {
             let shade = fill.lerp(Color::rgb(252, 154, 104), 0.22 * (1. - col as f32 / width as f32));
             ui.print(left + col, row, glyph.encode_utf8(&mut [0; 4]), shade, Some(fading));
         }
+    }
+}
+
+#[cfg(test)]
+mod exploration_tests {
+    use super::*;
+
+    #[test]
+    fn a_hidden_fog_door_only_traverses_on_approach() {
+        let bank = SpriteBank::build();
+        let mut scene = ForestScene::new(Some(ClassKind::Knight), ForestPartId::Chapel, 0);
+        let fog = scene.area_config.get_part(ForestPartId::Chapel).unwrap().fog_wall.clone().unwrap();
+        let mut interact = InputState::new();
+        interact.press_key_for_test(VirtualKey::E);
+        scene.update(1. / 60., &interact, &bank);
+        assert!(scene.traversal_target.is_none());
+        scene.player.x = fog.x;
+        scene.player.y = fog.y + 12.;
+        scene.update(1. / 60., &interact, &bank);
+        assert_eq!(scene.traversal_target, Some(fog.target_part));
+        for _ in 0..40 {
+            scene.update(1. / 60., &InputState::new(), &bank);
+        }
+        assert_eq!(scene.current_part_id, fog.target_part);
     }
 }

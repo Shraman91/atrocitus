@@ -277,65 +277,87 @@ impl World {
         let arena_rx = eff_w as f32 * 0.44;
         let arena_ry = eff_h as f32 * 0.38;
 
-        // 1. Generate Rich Elliptical Colosseum Floor with multi-tone shading
+        // 1. Generate Smooth Painterly Elliptical Colosseum Floor with multi-tone shading
         for y in 0..eff_h {
             let dy = (y as f32 - cy) / arena_ry;
             let row_offset = y * eff_w;
+            let fy = y as f32;
 
             for x in 0..eff_w {
                 let dx = (x as f32 - cx) / arena_rx;
                 let dist2 = dx * dx + dy * dy;
+                let fx = x as f32;
 
                 let col = if dist2 < 0.85 {
-                    // Interior Arena Floor
-                    let noise = ((x * 19 + y * 37) ^ ((x >> 2) + (y >> 2))) % 79;
-                    let blood = ((x * 23 + y * 47) % 97) == 0 && (dist2 > 0.28 && dist2 < 0.72);
-                    let flagstone = ((x / 14 + y / 10) % 5 == 0) && (x % 14 > 1 && y % 10 > 1);
+                    let drift = (fx * 0.045 + fy * 0.068).sin() * 0.5
+                        + (fx * 0.022 - fy * 0.052).cos() * 0.5;
+                    let grit = terrain::grain(x, y);
+                    let macro_tone = terrain::grain(x / 6, y / 4);
+                    // Softly weathered warm sand drifts
+                    let sand = Palette::ARENA_SAND_DARK
+                        .lerp(Palette::ARENA_SAND_MID, (0.42 + drift * 0.35 + macro_tone * 0.25).clamp(0., 1.))
+                        .lerp(Palette::ARENA_SAND_LIGHT, ((drift - 0.15) * 0.45 + macro_tone * 0.18).clamp(0., 0.55))
+                        .scale(0.92 + grit * 0.12);
 
-                    // Puddles reflecting firelight near perimeter
-                    let is_puddle = ((x as i32 - (cx as i32 - 45)).pow(2)
-                        + (y as i32 - (cy as i32 + 25)).pow(2) * 2) < 32
-                        || ((x as i32 - (cx as i32 + 52)).pow(2)
-                            + (y as i32 - (cy as i32 - 18)).pow(2) * 2) < 26;
-
-                    if is_puddle {
-                        if (x + y) % 3 == 0 {
-                            Palette::PUDDLE_REFLECT
-                        } else {
-                            Palette::PUDDLE_WATER
-                        }
-                    } else if blood {
-                        Palette::BLOOD_STAIN
-                    } else if flagstone {
-                        if (x + y) % 3 == 0 {
-                            Palette::STONE_WARM_MID
-                        } else if (x + y) % 2 == 0 {
-                            Palette::CAVEA_STONE_MID
+                    // Soft curved flagstone courses embedded in the sand
+                    let row_i = y / 10;
+                    let sx = if row_i % 2 == 0 { x } else { x + 7 };
+                    let stone_mask = ((fx * 0.032 - fy * 0.028).cos() * (fx * 0.019 + fy * 0.041).sin() + 0.15).clamp(0., 1.);
+                    let mut c = sand;
+                    if stone_mask > 0.35 {
+                        let stone_t = ((stone_mask - 0.35) / 0.45).clamp(0., 1.);
+                        let seam = sx % 14 == 0 || y % 10 == 0;
+                        let bevel = sx % 14 == 1 || y % 10 == 1;
+                        let slab = if seam {
+                            Palette::STONE_CRACK.lerp(Palette::CAVEA_STONE_DARK, 0.35)
+                        } else if bevel {
+                            Palette::STONE_WARM_MID.lerp(Palette::CAVEA_STONE_LIGHT, 0.4)
                         } else {
                             Palette::CAVEA_STONE_DARK
-                        }
-                    } else if noise < 22 {
-                        Palette::ARENA_SAND_LIGHT
-                    } else if noise < 55 {
-                        Palette::ARENA_SAND_MID
-                    } else {
-                        Palette::ARENA_SAND_DARK
+                                .lerp(Palette::CAVEA_STONE_MID, 0.35 + terrain::grain(sx / 14, row_i) * 0.45)
+                        };
+                        c = c.lerp(slab, stone_t * 0.72);
                     }
+
+                    // Soft weathered blood stains
+                    let blood_d1 = (fx - (cx - 26.)).hypot((fy - (cy + 14.)) * 1.4);
+                    let blood_d2 = (fx - (cx + 34.)).hypot((fy - (cy - 10.)) * 1.5);
+                    if blood_d1 < 8. || blood_d2 < 6. {
+                        let bd = (blood_d1 / 8.).min(blood_d2 / 6.);
+                        let stain = ((1. - bd) * 0.65 + (drift * 0.15)).clamp(0., 0.68);
+                        c = c.lerp(Palette::BLOOD_STAIN, stain);
+                    }
+
+                    // Softly reflective rain puddles catching warm firelight
+                    let pd1 = (fx - (cx - 45.)).hypot((fy - (cy + 25.)) * 1.45);
+                    let pd2 = (fx - (cx + 52.)).hypot((fy - (cy - 18.)) * 1.45);
+                    let p_edge = (pd1 - 6.2).min(pd2 - 5.4) + (fx * 0.28 + fy * 0.21).sin() * 0.7;
+                    if p_edge < 0. {
+                        let ripple = ((fx * 0.35 + fy * 0.25).sin() * 0.5 + 0.5).powi(3);
+                        let water = Palette::PUDDLE_WATER.lerp(Palette::PUDDLE_REFLECT, ripple * 0.55);
+                        c = c.lerp(water, ((-p_edge) / 1.8).clamp(0.35, 0.92));
+                    } else if p_edge < 1.8 {
+                        c = c.scale(0.84 + (p_edge / 1.8) * 0.16);
+                    }
+                    c
                 } else if dist2 < 0.95 {
-                    // Chiseled Roman stone rim with moss growth
-                    let is_moss = (x * 7 + y * 13) % 29 == 0;
-                    if is_moss {
-                        Palette::MOSS_GREEN_MID
-                    } else if (x / 8 + y / 8) % 2 == 0 {
-                        Palette::CAVEA_STONE_LIGHT
+                    // Smooth chiseled Roman stone rim with soft creeping moss
+                    let t = ((dist2 - 0.85) / 0.10).clamp(0., 1.);
+                    let block = (x / 10) + (y / 8);
+                    let seam = x % 10 == 0 || y % 8 == 0;
+                    let rim = if seam {
+                        Palette::STONE_CRACK.lerp(Palette::CAVEA_STONE_DARK, 0.4)
                     } else {
                         Palette::CAVEA_STONE_MID
-                    }
+                            .lerp(Palette::CAVEA_STONE_LIGHT, 0.35 + terrain::grain(block, y / 8) * 0.38)
+                            .lerp(Palette::STONE_COOL_DARK, t * 0.45)
+                    };
+                    let moss_wave = ((fx * 0.08 + fy * 0.11).sin() * (fx * 0.05 - fy * 0.09).cos()).max(0.);
+                    rim.lerp(Palette::MOSS_GREEN_MID, moss_wave * 0.48)
                 } else if dist2 < 1.05 {
-                    // Cavea tiers base shadow (cool blue-black)
-                    Palette::STONE_COOL_DARK
+                    let t = ((dist2 - 0.95) / 0.10).clamp(0., 1.);
+                    Palette::STONE_COOL_DARK.lerp(Palette::VOID_BLACK, t)
                 } else {
-                    // Outer darkness / spectator void
                     Palette::VOID_BLACK
                 };
 
@@ -343,31 +365,37 @@ impl World {
             }
         }
 
-        // 2. Visible Paved Cobblestone Path from Bonfire North to Gate of Trials
-        let path_half_w = 7;
+        // 2. Smooth Paved Cobblestone Path from Bonfire North to Gate of Trials
+        let path_half_w = 7.0f32;
         let gate_top_y = config.gate_y as usize;
         let bonfire_y = cy as usize;
         for y in gate_top_y..=bonfire_y {
             let row_offset = y * eff_w;
-            for x in (cx as usize - path_half_w)..=(cx as usize + path_half_w) {
-                let dist_from_center = (x as i32 - cx as i32).abs();
-                if dist_from_center == path_half_w as i32 {
-                    // Curb stones with warm highlight
-                    ground_pixels[row_offset + x] = Palette::STONE_WARM_LIGHT;
-                } else if dist_from_center == path_half_w as i32 - 1 {
-                    ground_pixels[row_offset + x] = Palette::STONE_WARM_MID;
-                } else {
-                    // Paved dark flagstone interior
-                    ground_pixels[row_offset + x] = if (x + y) % 2 == 0 {
-                        Palette::CAVEA_STONE_MID
-                    } else {
-                        Palette::CAVEA_STONE_DARK
-                    };
+            let row_i = y / 5;
+            for x in (cx - path_half_w - 2.0).max(0.0) as usize
+                ..=(cx + path_half_w + 2.0).min(eff_w as f32 - 1.0) as usize
+            {
+                let dist = (x as f32 - cx).abs();
+                let curb_edge = path_half_w - dist;
+                if curb_edge < -1.5 {
+                    continue;
                 }
+                let sx = if row_i % 2 == 0 { x } else { x + 4 };
+                let seam = sx % 8 == 0 || y % 5 == 0;
+                let stone_col = if (-0.4..0.8).contains(&curb_edge) {
+                    Palette::STONE_WARM_MID.lerp(Palette::STONE_WARM_LIGHT, 0.55)
+                } else if seam {
+                    Palette::STONE_CRACK.lerp(Palette::CAVEA_STONE_DARK, 0.4)
+                } else {
+                    Palette::CAVEA_STONE_DARK
+                        .lerp(Palette::CAVEA_STONE_MID, 0.45 + terrain::grain(sx / 8, row_i) * 0.4)
+                };
+                let blend = ((curb_edge + 1.5) / 2.2).clamp(0., 1.);
+                ground_pixels[row_offset + x] = ground_pixels[row_offset + x].lerp(stone_col, blend);
             }
         }
 
-        // 3. Central Raised Stone Dais with 3 Concentric Steps
+        // 3. Smooth Central Raised Stone Dais with 3 Beveled Concentric Steps
         let dais_rx = config.dais_radius_x;
         let dais_ry = config.dais_radius_y;
         let dais_min_y = (cy - dais_ry - 4.0).max(0.0) as usize;
@@ -380,42 +408,41 @@ impl World {
             let row_offset = y * eff_w;
             for x in dais_min_x..=dais_max_x {
                 let dx = (x as f32 - cx) / dais_rx;
-                let d2 = dx * dx + dy * dy;
-
-                if d2 <= 1.05 {
-                    let col = if d2 > 0.85 {
-                        // Step 3 (Outer step riser)
-                        if (x + y) % 2 == 0 {
-                            Palette::STONE_WARM_LIGHT
-                        } else {
-                            Palette::STONE_COOL_DARK
-                        }
-                    } else if d2 > 0.60 {
-                        // Step 2 (Middle tread)
-                        if (x + y) % 3 == 0 {
-                            Palette::STONE_WARM_MID
-                        } else {
-                            Palette::CAVEA_STONE_MID
-                        }
-                    } else if d2 > 0.25 {
-                        // Step 1 (Inner dais platform)
-                        if (x + y) % 4 == 0 {
-                            Palette::STONE_CRACK
-                        } else {
-                            Palette::CAVEA_STONE_LIGHT
-                        }
-                    } else {
-                        // Center Bonfire Hearth (Charred ashes & cracked slate)
-                        if (x + y) % 3 == 0 {
-                            Palette::STONE_CRACK
-                        } else if (x + y) % 2 == 0 {
-                            Palette::STONE_DARK
-                        } else {
-                            Palette::ASH_WHITE
-                        }
-                    };
-                    ground_pixels[row_offset + x] = col;
+                let r = dx.hypot(dy);
+                if r > 1.08 {
+                    continue;
                 }
+                let grit = terrain::grain(x, y);
+                let angle = dy.atan2(dx);
+                let joint = (angle * 10.).sin().abs();
+                let mut col = if r > 1.0 {
+                    // Soft ambient contact shadow ring under dais
+                    ground_pixels[row_offset + x].scale(0.68 + ((r - 1.0) / 0.08) * 0.32)
+                } else if r > 0.86 {
+                    // Outer step riser with bevel
+                    let lit = (1. - dy * 0.4).clamp(0.65, 1.15);
+                    Palette::STONE_WARM_MID.lerp(Palette::STONE_WARM_LIGHT, (1. - (r - 0.86) / 0.14) * 0.6).scale(lit)
+                } else if r > 0.62 {
+                    // Middle step tread with carved stone radial seams
+                    let base = Palette::CAVEA_STONE_MID.lerp(Palette::STONE_WARM_MID, 0.32);
+                    if joint < 0.09 { base.scale(0.62) } else { base.scale(0.92 + grit * 0.12) }
+                } else if r > 0.32 {
+                    // Inner platform stone
+                    let base = Palette::CAVEA_STONE_MID.lerp(Palette::CAVEA_STONE_LIGHT, 0.48);
+                    let lip = (1. - (r - 0.60).abs() / 0.04).clamp(0., 1.);
+                    base.lerp(Palette::STONE_WARM_LIGHT, lip * 0.45).scale(0.92 + grit * 0.1)
+                } else {
+                    // Soft ember-dusted bonfire hearth ash (no harsh salt-and-pepper!)
+                    let ash_t = (1. - r / 0.32).clamp(0., 1.);
+                    Palette::STONE_DARK
+                        .lerp(Color::rgb(96, 92, 102), ash_t * 0.65)
+                        .lerp(Color::rgb(138, 126, 120), (ash_t * 0.5 + grit * 0.18).clamp(0., 0.7))
+                        .lerp(Color::rgb(142, 74, 34), (ash_t * ash_t * 0.42).clamp(0., 0.45))
+                };
+                if r <= 1.0 {
+                    col = col.scale(0.94 + grit * 0.09);
+                }
+                ground_pixels[row_offset + x] = col;
             }
         }
 
@@ -541,44 +568,62 @@ impl World {
         // Ground generation per part
         match part_cfg.id {
             ForestPartId::Chapel => {
-                // Desecrated Chapel: Ruined gothic stone floor, nave flagstones, blood pools near corpses, mossy graveyard perimeter
+                // Smooth Desecrated Chapel: beveled gothic flagstones, mossy churchyard drifts, weathered nave aisle
                 let nave_half_w = (cx * 0.56).clamp(50.0, 125.0);
                 let nave_half_h = (cy * 0.84).clamp(60.0, 140.0);
                 for y in 0..eff_h {
                     let row = y * eff_w;
+                    let fy = y as f32;
                     for x in 0..eff_w {
-                        let dx = (x as f32 - cx).abs();
-                        let dy = (y as f32 - cy).abs();
+                        let fx = x as f32;
+                        let dx = (fx - cx).abs();
+                        let dy = (fy - cy).abs();
                         let in_bounds = x >= 14 && x < eff_w - 14 && y >= 14 && y < eff_h - 14;
 
-                        let col = if in_bounds && dx < nave_half_w && dy < nave_half_h {
-                            let flagstone = (x / 12 + y / 8) % 4 == 0 && (x % 12 > 1 && y % 8 > 1);
-                            let crack = ((x * 17 + y * 31) % 67) == 0;
-                            if crack {
-                                Palette::STONE_CRACK
-                            } else if flagstone {
-                                if (x + y) % 3 == 0 {
-                                    Palette::STONE_WARM_MID
+                        let col = if in_bounds {
+                            let grit = terrain::grain(x, y);
+                            let drift = (fx * 0.042 + fy * 0.064).sin() * 0.5
+                                + (fx * 0.025 - fy * 0.048).cos() * 0.5;
+                            let moss_patch = ((fx * 0.055 - fy * 0.038).sin()
+                                + (fx * 0.028 + fy * 0.062).cos())
+                            .max(0.)
+                                * 0.5;
+
+                            let edge_x = (nave_half_w - dx) / 8.0;
+                            let edge_y = (nave_half_h - dy) / 8.0;
+                            let nave_blend = edge_x.min(edge_y).clamp(0., 1.);
+
+                            // Overgrown churchyard loam & creeping moss
+                            let yard = Palette::ARENA_SAND_DARK
+                                .lerp(Palette::WEED_DARK, (0.35 + drift * 0.38).clamp(0., 1.))
+                                .lerp(Palette::MOSS_GREEN_DARK, (moss_patch * 0.72).clamp(0., 0.75))
+                                .lerp(Palette::MOSS_GREEN_MID, ((moss_patch - 0.38) * 0.9).clamp(0., 0.55))
+                                .scale(0.90 + grit * 0.14);
+
+                            if nave_blend <= 0.0 {
+                                yard
+                            } else {
+                                // Smooth beveled nave flagstones
+                                let row_i = y / 9;
+                                let sx = if row_i % 2 == 0 { x } else { x + 7 };
+                                let slab = if sx % 14 == 0 || y % 9 == 0 {
+                                    Palette::STONE_CRACK.lerp(Palette::CAVEA_STONE_DARK, 0.35)
+                                } else if sx % 14 == 1 || y % 9 == 1 {
+                                    Palette::CAVEA_STONE_MID.lerp(Palette::STONE_WARM_MID, 0.38)
                                 } else {
-                                    Palette::CAVEA_STONE_MID
-                                }
-                            } else if (x + y) % 2 == 0 {
-                                Palette::CAVEA_STONE_DARK
-                            } else {
-                                Palette::STONE_COOL_DARK
-                            }
-                        } else if in_bounds {
-                            // Overgrown churchyard grounds with moss and dirt
-                            let moss = ((x * 19 + y * 23) % 19) == 0;
-                            if moss {
-                                Palette::MOSS_GREEN_MID
-                            } else if (x + y) % 3 == 0 {
-                                Palette::WEED_DARK
-                            } else {
-                                Palette::ARENA_SAND_DARK
+                                    Palette::CAVEA_STONE_DARK
+                                        .lerp(
+                                            Palette::CAVEA_STONE_MID,
+                                            0.38 + terrain::grain(sx / 14, row_i) * 0.42,
+                                        )
+                                        .lerp(Palette::STONE_WARM_DARK, (drift * 0.25 + 0.1).clamp(0., 0.28))
+                                };
+                                let weathered = slab
+                                    .lerp(Palette::MOSS_GREEN_DARK, (moss_patch * 0.45).clamp(0., 0.4))
+                                    .scale(0.93 + grit * 0.10);
+                                yard.lerp(weathered, nave_blend * 0.92)
                             }
                         } else {
-                            // Void boundary
                             Palette::VOID_BLACK
                         };
 
@@ -586,20 +631,26 @@ impl World {
                     }
                 }
 
-                // Desecrated nave central aisle
+                // Smooth Desecrated Nave Central Aisle Runner
                 for y in 24..((cy + nave_half_h) as usize).min(eff_h.saturating_sub(14)) {
                     let row = y * eff_w;
-                    for x in (cx as usize).saturating_sub(9)..=(cx as usize + 9).min(eff_w - 1) {
-                        let dist = (x as i32 - cx as i32).abs();
-                        if dist == 9 {
-                            ground_pixels[row + x] = Palette::STONE_WARM_LIGHT;
-                        } else {
-                            ground_pixels[row + x] = if (x + y) % 2 == 0 {
-                                Palette::CAVEA_STONE_LIGHT
-                            } else {
-                                Palette::CAVEA_STONE_MID
-                            };
+                    let row_i = y / 6;
+                    for x in (cx as usize).saturating_sub(10)..=(cx as usize + 10).min(eff_w - 1) {
+                        let dist = (x as f32 - cx).abs();
+                        if dist > 9.5 {
+                            continue;
                         }
+                        let sx = if row_i % 2 == 0 { x } else { x + 5 };
+                        let aisle = if dist > 8.2 {
+                            Palette::STONE_WARM_MID.lerp(Palette::STONE_WARM_LIGHT, 0.65)
+                        } else if sx % 10 == 0 || y % 6 == 0 {
+                            Palette::STONE_CRACK.lerp(Palette::CAVEA_STONE_DARK, 0.45)
+                        } else {
+                            Palette::CAVEA_STONE_MID
+                                .lerp(Palette::CAVEA_STONE_LIGHT, 0.36 + terrain::grain(sx / 10, row_i) * 0.32)
+                        };
+                        let t = ((9.5 - dist) / 1.4).clamp(0., 1.);
+                        ground_pixels[row + x] = ground_pixels[row + x].lerp(aisle, t * 0.9);
                     }
                 }
             }

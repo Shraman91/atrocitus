@@ -10,6 +10,7 @@ pub mod backpack;
 pub mod blacksmith;
 pub mod class_select;
 pub mod dialogue;
+pub mod dialogue_ui;
 pub mod gallery;
 pub mod loading;
 pub mod lobby;
@@ -318,6 +319,8 @@ mod tests {
             for f in 0..6 {
                 assert_eq!(bank.body_walk[d][f].width, 18);
                 assert_eq!(bank.body_walk[d][f].height, 30);
+                assert_eq!(bank.body_run[d][f].width, 18);
+                assert_eq!(bank.body_run[d][f].height, 30);
             }
             for f in 0..7 {
                 assert_eq!(bank.body_roll[d][f].width, 18);
@@ -385,7 +388,7 @@ mod tests {
             let mut ui = UiCanvas::new(cols, rows);
 
             for char_idx in 0..14 {
-                for state_idx in 0..7 {
+                for state_idx in 0..8 {
                     for dir_idx in 0..4 {
                         let mut gallery = gallery::GalleryScene::new();
                         gallery.on_resize(cols, rows * 2);
@@ -409,7 +412,8 @@ mod tests {
                             3 => '4',
                             4 => '5',
                             5 => '6',
-                            _ => '7',
+                            6 => '7',
+                            _ => '8',
                         };
                         tab_input.press_key_for_test(crate::engine::input::VirtualKey::Char(key_char));
                         gallery.update(0.1, &tab_input, &bank);

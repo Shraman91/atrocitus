@@ -58,6 +58,23 @@ ColosseumConfig(
             color: (255, 155, 42),
             flicker: 0.08,
         ),
+        // Warm outer avenue sconce lights for wider exploration clarity
+        (
+            x: 62.0,
+            y: 124.0,
+            radius: 40.0,
+            intensity: 0.76,
+            color: (255, 162, 58),
+            flicker: 0.07,
+        ),
+        (
+            x: 218.0,
+            y: 124.0,
+            radius: 40.0,
+            intensity: 0.76,
+            color: (255, 162, 58),
+            flicker: 0.07,
+        ),
     ],
 
     // Roof light shafts (volumetric rays cutting through collapsed roof)
@@ -95,6 +112,8 @@ ColosseumConfig(
         (x: 82, y: 86, prop_type: WallTorch),
         (x: 198, y: 92, prop_type: WallTorch),
         (x: 140, y: 148, prop_type: WallTorch),
+        (x: 62, y: 120, prop_type: WallTorch),
+        (x: 218, y: 120, prop_type: WallTorch),
 
         // Broken Columns (strategically positioned away from walking paths)
         (x: 74, y: 120, prop_type: BrokenColumn),

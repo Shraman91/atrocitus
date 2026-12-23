@@ -111,10 +111,16 @@ impl Scene for WitchShopScene {
             title_color: witch_accent,
             bg_color: Some(Color::rgb(14, 16, 22)),
         };
-        ui.draw_panel(panel_rect, "SHADY WITCH MORGANA - FORBIDDEN ARCANA", style);
+        ui.draw_panel(panel_rect, " ☾ SHADY WITCH MORGANA — FORBIDDEN ARCANA ", style);
 
         let bg = Some(Color::rgb(14, 16, 22));
-        ui.print(px + 4, py + 2, "“Seek power beyond the sacred flames? I have wares for the daring...”", Palette::TEXT_MUTED, bg);
+        let quip = match self.selected_idx {
+            0 => "“A quiet dart brewed where moonlight never dared climb…”",
+            1 => "“Wrap yourself in cinder-breath, and even death blinks.”",
+            2 => "“Power remembers what it cost. One drop of blood, darling.”",
+            _ => "“Careful with the stopper — it hungers for iron and flesh.”",
+        };
+        ui.print_styled((px + 4) as i32, (py + 2) as i32, quip, Color::rgb(186, 162, 206), bg, false, true);
 
         let items = crate::game::trade::WARES;
         for (i, &(name, cost, desc)) in items.iter().enumerate() {
@@ -122,12 +128,12 @@ impl Scene for WitchShopScene {
             let is_sel = i == self.selected_idx;
 
             let (prefix, name_col, bold) = if is_sel {
-                ("▶ ", witch_accent, true)
+                ("▸ ", witch_accent, true)
             } else {
                 ("  ", Palette::TEXT_BRIGHT, false)
             };
 
-            let line = format!("{}{:<26}  Cost: {} souls", prefix, name, cost);
+            let line = format!("{}{:<26}  ✦ {} souls", prefix, name, cost);
             if bold {
                 ui.print_bold(px + 4, row, &line, name_col, bg);
             } else {
@@ -137,12 +143,13 @@ impl Scene for WitchShopScene {
         }
 
         if let Some((msg, _)) = self.feedback_message {
-            ui.print_bold(px + 4, py + ph - 2, msg, Palette::BONFIRE_YELLOW, bg);
+            let reply = format!("◈ “{}”", msg);
+            ui.print_bold(px + 4, py + ph - 2, &reply, Palette::BONFIRE_YELLOW, bg);
         }
 
         ui.print_centered(
             py + ph + 1,
-            "[W/S] Browse  |  [ENTER/CLICK] Barter  |  [ESC] Leave",
+            "[W/S] Browse  ·  [Enter / Click] Barter  ·  [Esc] Leave",
             Palette::TEXT_MUTED,
             None,
         );

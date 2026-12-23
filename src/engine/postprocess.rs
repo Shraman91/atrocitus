@@ -34,20 +34,33 @@ impl PostProcessor {
         }
     }
 
-    /// Renders drifting ground fog bands with sine displacement.
+    /// Renders drifting ground fog bands with smooth sine displacement.
     pub fn apply_drifting_fog(fb: &mut Framebuffer, time_secs: f32) {
-        let fog_color = Color::rgb(35, 48, 68);
+        let fog_color = Color::rgb(38, 52, 74);
+        let w = fb.width;
+        let h = fb.height;
+        let start_y = h / 3;
+        let inv_span = 1.0 / (h as f32 * 0.67).max(1.0);
 
-        for y in (fb.height / 3)..fb.height {
-            let row_offset = y * fb.width;
-            let y_factor = (y as f32 - fb.height as f32 / 3.0) / (fb.height as f32 * 0.67);
+        // Precompute horizontal wave term once per column instead of per pixel.
+        let wave1: Vec<f32> = (0..w)
+            .map(|x| ((x as f32 * 0.08) + time_secs * 0.65).sin())
+            .collect();
+        let x_phase: Vec<f32> = (0..w)
+            .map(|x| (x as f32 * 0.03) - time_secs * 0.35)
+            .collect();
 
-            for x in 0..fb.width {
-                let wave1 = ((x as f32 * 0.08) + time_secs * 0.8).sin();
-                let wave2 = ((x as f32 * 0.03) - time_secs * 0.4 + y as f32 * 0.1).cos();
-                let density = ((wave1 + wave2) * 0.5 + 0.5).powf(2.0);
+        for y in start_y..h {
+            let row_offset = y * w;
+            let raw_y = ((y as f32 - start_y as f32) * inv_span).clamp(0.0, 1.0);
+            let y_factor = raw_y * raw_y * (3.0 - 2.0 * raw_y);
+            let y_phase = y as f32 * 0.1;
 
-                let fog_alpha = (density * y_factor * 45.0).clamp(0.0, 50.0) as u8;
+            for x in 0..w {
+                let wave2 = (x_phase[x] + y_phase).cos();
+                let density = ((wave1[x] + wave2) * 0.5 + 0.5).powi(2);
+
+                let fog_alpha = (density * y_factor * 38.0).clamp(0.0, 42.0) as u8;
                 if fog_alpha > 0 {
                     let idx = row_offset + x;
                     let fog = Color::rgba(fog_color.r, fog_color.g, fog_color.b, fog_alpha);
@@ -57,18 +70,26 @@ impl PostProcessor {
         }
     }
 
-    /// Adds subtle dark-fantasy film grain to prevent color banding.
-    pub fn apply_film_grain(fb: &mut Framebuffer, frame_seed: u64) {
-        for (i, p) in fb.pixels.iter_mut().enumerate() {
-            let hash = (i as u64)
-                .wrapping_mul(0x9E3779B97F4A7C15)
-                .wrapping_add(frame_seed)
-                .rotate_left(13);
-            let grain = ((hash & 0x0F) as i32) - 7; // -7 to +8 jitter
-
-            p.r = (p.r as i32 + grain).clamp(0, 255) as u8;
-            p.g = (p.g as i32 + grain).clamp(0, 255) as u8;
-            p.b = (p.b as i32 + grain).clamp(0, 255) as u8;
+    /// Adds a subtle static 4x4 ordered anti-banding dither instead of harsh flickering noise.
+    /// This keeps color gradients smooth without causing every terminal cell to churn each frame.
+    pub fn apply_film_grain(fb: &mut Framebuffer, _frame_seed: u64) {
+        const BAYER4: [i32; 16] = [
+            -2, 1, -1, 2,
+             2, -1, 1, -2,
+            -1, 2, -2, 1,
+             1, -2, 2, -1,
+        ];
+        let w = fb.width;
+        for y in 0..fb.height {
+            let row_offset = y * w;
+            let by = (y & 3) * 4;
+            for x in 0..w {
+                let dither = BAYER4[by + (x & 3)];
+                let p = &mut fb.pixels[row_offset + x];
+                p.r = (p.r as i32 + dither).clamp(0, 255) as u8;
+                p.g = (p.g as i32 + dither).clamp(0, 255) as u8;
+                p.b = (p.b as i32 + dither).clamp(0, 255) as u8;
+            }
         }
     }
 

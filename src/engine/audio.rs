@@ -24,12 +24,14 @@ pub enum SoundCue {
     GreatwoodWindsUp,
     RootImpact,
     PodBurst,
+    GreatwoodStomp,
+    GreatwoodSweep,
     SacRupture,
     GreatwoodFalls,
 }
 
 impl SoundCue {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 17] = [
         Self::WeaponSwing,
         Self::SpellCast,
         Self::Flintlock,
@@ -43,6 +45,8 @@ impl SoundCue {
         Self::GreatwoodWindsUp,
         Self::RootImpact,
         Self::PodBurst,
+        Self::GreatwoodStomp,
+        Self::GreatwoodSweep,
         Self::SacRupture,
         Self::GreatwoodFalls,
     ];
@@ -84,6 +88,14 @@ impl SoundCue {
                 (0.025, 0.19, 163., 45., 0.76, 0.16),
             ],
             Self::PodBurst => &[(0., 0.24, 335., 80., 0.73, 0.25)],
+            Self::GreatwoodStomp => &[
+                (0., 0.42, 76., 28., 0.22, 0.30),
+                (0.015, 0.26, 130., 40., 0.68, 0.17),
+            ],
+            Self::GreatwoodSweep => &[
+                (0., 0.30, 290., 95., 0.88, 0.23),
+                (0.05, 0.22, 120., 52., 0.40, 0.18),
+            ],
             Self::SacRupture => &[
                 (0., 0.21, 458., 91., 0.46, 0.23),
                 (0.05, 0.22, 96., 40., 0.23, 0.17),

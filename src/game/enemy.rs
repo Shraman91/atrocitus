@@ -600,6 +600,18 @@ impl Enemy {
     }
 
     pub fn draw(&self, fb: &mut Framebuffer, bank: &SpriteBank, cam_x: i32, cam_y: i32) {
+        let mut ignored = Vec::new();
+        self.draw_with_glows(fb, bank, cam_x, cam_y, &mut ignored);
+    }
+
+    pub fn draw_with_glows(
+        &self,
+        fb: &mut Framebuffer,
+        bank: &SpriteBank,
+        cam_x: i32,
+        cam_y: i32,
+        glows: &mut Vec<(usize, Color)>,
+    ) {
         if self.is_corpse_consumed {
             return;
         }
@@ -673,18 +685,21 @@ impl Enemy {
                 };
                 spr.draw_frame(frame_idx, sx, spr_sy, self.flip_x, |px, py, rgb, emissive| {
                     let col = Color::rgb(rgb[0], rgb[1], rgb[2]);
-                    if emissive {
-                        fb.set_pixel_add(px, py, col);
-                    } else {
-                        fb.set_pixel(px, py, col);
+                    fb.set_pixel(px, py, col);
+                    if emissive && fb.in_bounds(px, py) {
+                        glows.push((py as usize * fb.width + px as usize, col));
                     }
                 });
             }
             EnemyKind::Fly => {
                 let spr = &enemy_sprites::FLY;
                 let frame_idx = (self.anim_timer * 12.0) as usize % 2; // Wings flutter rapidly
-                spr.draw_frame(frame_idx, sx, spr_sy, self.flip_x, |px, py, rgb, _emissive| {
-                    fb.set_pixel(px, py, Color::rgb(rgb[0], rgb[1], rgb[2]));
+                spr.draw_frame(frame_idx, sx, spr_sy, self.flip_x, |px, py, rgb, emissive| {
+                    let col = Color::rgb(rgb[0], rgb[1], rgb[2]);
+                    fb.set_pixel(px, py, col);
+                    if emissive && fb.in_bounds(px, py) {
+                        glows.push((py as usize * fb.width + px as usize, col));
+                    }
                 });
             }
             EnemyKind::Worm => {
@@ -693,8 +708,12 @@ impl Enemy {
                     EnemyState::AttackWindup { .. } | EnemyState::Attacking { .. } => 2,
                     _ => (self.anim_timer * 7.0) as usize % 3,
                 };
-                spr.draw_frame(frame_idx, sx, spr_sy, self.flip_x, |px, py, rgb, _emissive| {
-                    fb.set_pixel(px, py, Color::rgb(rgb[0], rgb[1], rgb[2]));
+                spr.draw_frame(frame_idx, sx, spr_sy, self.flip_x, |px, py, rgb, emissive| {
+                    let col = Color::rgb(rgb[0], rgb[1], rgb[2]);
+                    fb.set_pixel(px, py, col);
+                    if emissive && fb.in_bounds(px, py) {
+                        glows.push((py as usize * fb.width + px as usize, col));
+                    }
                 });
             }
         }

@@ -15,6 +15,8 @@ const LORE_TIPS: &[&str] = &[
     "A flame unkept seeks fuel in the soul.",
     "Rest at the coiled blade to restore weary flesh.",
     "The bells have ceased their tolling across the ruins.",
+    "When the Dread Keep shudders beneath you, stand clear of the roots.",
+    "Three swollen sacs bind the Greatwood’s blighted heart.",
 ];
 
 const STAGES: &[&str] = &[

@@ -810,6 +810,7 @@ impl Scene for LobbyScene {
         render_queue.sort_by_key(|&(y, _)| y);
 
         // Render Depth-Sorted Entities
+        let mut glows = Vec::new();
         for (_, item) in render_queue {
             match item {
                 RenderableItem::Prop(p) => {
@@ -828,7 +829,7 @@ impl Scene for LobbyScene {
                     npc.draw(fb, bank, cam_x, cam_y);
                 }
                 RenderableItem::Enemy(enemy) => {
-                    enemy.draw(fb, bank, cam_x, cam_y);
+                    enemy.draw_with_glows(fb, bank, cam_x, cam_y, &mut glows);
                 }
             }
         }
@@ -849,11 +850,11 @@ impl Scene for LobbyScene {
         let witch_light = self.witch.get_light(self.time);
         let player_aura = crate::engine::lighting::PointLight {
             x: self.player.x,
-            y: self.player.y - 8.0,
-            radius: 38.0,
-            intensity: 0.55,
-            color: Color::rgb(180, 200, 235),
-            flicker_amount: 0.03,
+            y: self.player.y - 10.0,
+            radius: 52.0,
+            intensity: 0.72,
+            color: Color::rgb(205, 222, 245),
+            flicker_amount: 0.02,
         };
 
         let mut shadow_casters = self.world.get_shadow_casters();
@@ -877,8 +878,12 @@ impl Scene for LobbyScene {
         all_lights.push(player_aura);
         all_lights.extend_from_slice(&self.world.torch_lights);
 
+        glows.retain(|(index, col)| fb.pixels[*index] == *col);
         self.lighting.render_shadows(fb, &bonfire_light, &shadow_casters, cam_x, cam_y);
         self.lighting.apply_lighting(fb, &all_lights, cam_x, cam_y, self.time);
+        for (index, col) in glows {
+            fb.pixels[index] = col;
+        }
 
         // Volumetric Light Shafts
         self.world.draw_light_shafts(fb, cam_x, cam_y, self.time);
@@ -1004,7 +1009,8 @@ impl Scene for LobbyScene {
         };
         let hud_bg = Some(Color::rgb(14, 16, 22));
 
-        let top_line = format!("╺[MANTLE: {}]╸   ✦ {} SOULS", class_name, self.player.souls);
+        let pace = self.player.move_mode.label();
+        let top_line = format!("╺[MANTLE: {}]╸   ✦ {} SOULS   [R] {}", class_name, self.player.souls, pace);
         ui.print(2, 1, &top_line, class_col, hud_bg);
 
         // Hearts Display (5 Hearts, 10 HP total, half-heart granularity)
@@ -1095,7 +1101,7 @@ impl Scene for LobbyScene {
         // Controls Hint Box (Bottom-Left 2-cell margin)
         if self.show_controls || self.controls_hint_timer > 0.0 {
             let base_r = ui.rows.saturating_sub(4);
-            ui.print(2, base_r, "[WASD] Move  [Mouse] Aim  [LMB] Attack  [RMB] Ability  [Space] Roll", Palette::TEXT_GOLD, hud_bg);
+            ui.print(2, base_r, "[WASD] Move  [R] Walk/Run  [Shift] Swap Pace  [Mouse] Aim  [LMB] Attack  [RMB] Ability  [Space] Roll", Palette::TEXT_GOLD, hud_bg);
             ui.print(2, base_r + 1, "[E] Interact/Siphon  [F6] Hitbox Debug  [F7] Spawn Enemy (Cycle)", Palette::TEXT_NORMAL, hud_bg);
             ui.print(2, base_r + 2, "[M] Map  [B] Backpack  [K] Spells  [F4] Gallery  [Esc] Pause", Palette::TEXT_MUTED, hud_bg);
         }

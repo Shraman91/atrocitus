@@ -1,8 +1,10 @@
 use super::*;
 use crate::assets::boss_sprites as art;
 use crate::engine::audio::{SoundCue, play};
-
 use crate::game::combat::GreatwoodConfig;
+use crate::game::player::wrap_angle;
+use std::f32::consts::FRAC_PI_2;
+
 const TREE_SCALE: f32 = 0.74;
 const SAC_FOOTPRINTS: [(f32, f32); 3] = [(-12., 2.), (12., 2.), (0., -9.)];
 const ASH_DURATION: f32 = 2.15;
@@ -10,6 +12,13 @@ const WINDUP: f32 = 1.5;
 const IMPACT: f32 = 2.4;
 const SECOND_WINDUP: f32 = 2.77;
 const SECOND_IMPACT: f32 = 3.48;
+const SWEEP_ACTIVE_END: f32 = 2.78;
+const STOMP_RADIUS: f32 = 46.0;
+const STOMP_RING_DURATION: f32 = 0.65;
+const SWEEP_INNER_RADIUS: f32 = 12.0;
+const SWEEP_OUTER_RADIUS: f32 = 54.0;
+const SWEEP_OUTER_EXPOSED: f32 = 58.0;
+const SWEEP_HALF_ANGLE: f32 = 1.13; // ~65 deg each side (~130 deg total arc)
 
 #[derive(Default, PartialEq, Eq)]
 pub(super) enum Phase {
@@ -17,6 +26,34 @@ pub(super) enum Phase {
     Dormant,
     Fighting,
     Fallen,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BossAttack {
+    RootSpike,
+    HandSweep,
+    SeedPod,
+    AoEStomp,
+}
+
+impl BossAttack {
+    fn from_index(index: usize) -> Self {
+        match index % 4 {
+            0 => Self::RootSpike,
+            1 => Self::SeedPod,
+            2 => Self::HandSweep,
+            _ => Self::AoEStomp,
+        }
+    }
+
+    pub(super) fn callout(self) -> &'static str {
+        match self {
+            Self::RootSpike => "RISING ROOTS",
+            Self::HandSweep => "SWEEPING BOUGH",
+            Self::SeedPod => "BLIGHTED SPORES",
+            Self::AoEStomp => "ROOT TREMOR",
+        }
+    }
 }
 
 pub(super) struct Encounter {
@@ -31,6 +68,10 @@ pub(super) struct Encounter {
     target: (f32, f32),
     attack: usize,
     double_root: bool,
+    sweep_angle: f32,
+    sweep_side: f32,
+    sweep_hit_landed: bool,
+    stomp_ring_timer: f32,
 }
 
 impl Encounter {
@@ -48,11 +89,13 @@ impl Encounter {
             target: (0., 0.),
             attack: 0,
             double_root: false,
+            sweep_angle: FRAC_PI_2,
+            sweep_side: 1.,
+            sweep_hit_landed: false,
+            stomp_ring_timer: 0.,
         }
     }
-}
 
-impl Encounter {
     pub fn restore_fallen(&mut self) {
         self.phase = Phase::Fallen;
         self.sacs = [0; 3];
@@ -64,12 +107,25 @@ impl Encounter {
     pub fn perspective(&self) -> bool {
         self.active() || self.settling > 0.
     }
+
+    pub fn blend_factor(&self) -> f32 {
+        let raw = if self.phase == Phase::Fallen {
+            (self.settling / 1.3).clamp(0., 1.)
+        } else {
+            (self.elapsed / 1.1).clamp(0., 1.)
+        };
+        // Smoothstep eases camera transitions cleanly at start and settle.
+        raw * raw * (3. - 2. * raw)
+    }
+
     pub fn active(&self) -> bool {
         self.phase == Phase::Fighting
     }
+
     pub(super) fn exposed(&self) -> bool {
         self.sacs == [0; 3]
     }
+
     pub fn hp(&self) -> i32 {
         self.core + self.sacs.iter().sum::<i32>()
     }
@@ -81,6 +137,28 @@ impl Encounter {
         )
     }
 
+    pub(super) fn current_attack(&self) -> BossAttack {
+        BossAttack::from_index(self.attack)
+    }
+
+    fn attack_duration(&self) -> f32 {
+        match self.current_attack() {
+            BossAttack::SeedPod => 4.1,
+            BossAttack::RootSpike if self.double_root => 4.1,
+            BossAttack::AoEStomp => 3.55,
+            BossAttack::HandSweep => 3.5,
+            BossAttack::RootSpike => 3.4,
+        }
+    }
+
+    pub(super) fn telegraph_callout(&self) -> Option<&'static str> {
+        if self.active() && self.cycle >= WINDUP && self.cycle < self.attack_duration() {
+            Some(self.current_attack().callout())
+        } else {
+            None
+        }
+    }
+
     fn ash_progress(&self) -> f32 {
         if self.phase == Phase::Fallen {
             1. - self.settling / ASH_DURATION
@@ -89,12 +167,21 @@ impl Encounter {
         }
     }
 
+    fn sweep_outer_radius(&self) -> f32 {
+        if self.exposed() {
+            SWEEP_OUTER_EXPOSED
+        } else {
+            SWEEP_OUTER_RADIUS
+        }
+    }
+
     fn warning_radius(&self) -> f32 {
-        match self.attack % 3 {
-            1 => 15.,
-            2 => 18.,
-            _ if self.double_root && self.cycle >= SECOND_WINDUP => 16.,
-            _ => 14.,
+        match self.current_attack() {
+            BossAttack::SeedPod => 15.,
+            BossAttack::HandSweep => self.sweep_outer_radius(),
+            BossAttack::AoEStomp => STOMP_RADIUS,
+            BossAttack::RootSpike if self.double_root && self.cycle >= SECOND_WINDUP => 16.,
+            BossAttack::RootSpike => 14.,
         }
     }
 
@@ -147,10 +234,31 @@ impl Encounter {
     fn pose(&self, time: f32, mut put: impl FnMut(i32, i32, Color, bool)) {
         let ash = self.ash_progress();
         let age = self.pose_age();
+        let attack = self.current_attack();
         if ash >= 1. {
             return;
         }
+
+        // Body lift/slam offset for the AoE stomp attack.
+        let body_y_off = if self.active() && attack == BossAttack::AoEStomp {
+            if (WINDUP..IMPACT).contains(&age) {
+                let t = ((age - WINDUP) / (IMPACT - WINDUP)).clamp(0., 1.);
+                -(t * t * 14.).round() as i32
+            } else if (IMPACT..IMPACT + 0.34).contains(&age) {
+                let t = ((age - IMPACT) / 0.34).clamp(0., 1.);
+                (4. * (1. - t)).round() as i32
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+
         for part in art::BOSS_PARTS {
+            let mut part_dx = 0i32;
+            let mut part_dy = body_y_off;
+            let is_left_arm = part.name == "arm_left";
+            let is_right_arm = part.name == "arm_right";
             let frame = match part.name {
                 "canopy" => art::CANOPY.frame_at(time),
                 "trunk" if self.phase == Phase::Fallen => 4,
@@ -159,10 +267,34 @@ impl Encounter {
                 "trunk" => (time / 0.7) as usize % 2,
                 "core" if self.exposed() && self.active() => art::CORE.frame_at(time),
                 "core" => continue,
+                "arm_left" | "arm_right" if self.active() && attack == BossAttack::HandSweep => {
+                    let is_active_arm = (self.sweep_side < 0. && is_left_arm)
+                        || (self.sweep_side >= 0. && is_right_arm);
+                    if !is_active_arm {
+                        0
+                    } else if (WINDUP..IMPACT).contains(&age) {
+                        let t = ((age - WINDUP) / (IMPACT - WINDUP)).clamp(0., 1.);
+                        part_dx = (self.sweep_side * 12. * t).round() as i32;
+                        part_dy -= (5. * t).round() as i32;
+                        1
+                    } else if (IMPACT..SWEEP_ACTIVE_END).contains(&age) {
+                        let t = ((age - IMPACT) / (SWEEP_ACTIVE_END - IMPACT)).clamp(0., 1.);
+                        part_dx = (self.sweep_side * (14. - 34. * t)).round() as i32;
+                        part_dy += 4;
+                        3
+                    } else {
+                        0
+                    }
+                }
                 "arm_left" | "arm_right"
-                    if self.active() && age >= IMPACT && self.attack % 3 == 2 =>
+                    if self.active() && attack == BossAttack::AoEStomp && age >= IMPACT =>
                 {
-                    3
+                    2
+                }
+                "arm_left" | "arm_right"
+                    if self.active() && attack == BossAttack::AoEStomp && age >= WINDUP =>
+                {
+                    1
                 }
                 "arm_left" | "arm_right" if self.active() && age >= IMPACT => 2,
                 "arm_left" | "arm_right" if self.active() && age >= WINDUP => 1,
@@ -182,7 +314,7 @@ impl Encounter {
                 }
                 _ => 0,
             };
-            part.draw(frame, 0, 0, |x, y, [r, g, b], glow| {
+            part.draw(frame, part_dx, part_dy, |x, y, [r, g, b], glow| {
                 let color = Color::rgb(r, g, b);
                 if ash == 0. {
                     put(x, y, color, glow);
@@ -208,67 +340,165 @@ impl Encounter {
     }
 }
 
-// North-facing pinhole camera. The same inverse maps floor texels and mouse aim.
+// Player-oriented pinhole camera supporting full 360-degree yaw.
+// yaw = 0 faces North (-Y); turning left decreases yaw, turning right increases yaw.
+// The same orthonormal transform inverts floor texels and mouse aiming exactly.
+#[derive(Clone, Copy)]
 struct View {
     x: f32,
     y: f32,
     w: f32,
     h: f32,
     blend: f32,
+    yaw: f32,
     samples: f32,
 }
+
 impl View {
     fn zoom(&self) -> f32 {
         self.samples * (1. + self.blend * ((self.h / self.samples / 124.).clamp(0.6, 1.08) - 1.))
     }
-    fn scale(&self, y: f32) -> f32 {
-        self.zoom() / (1. + self.blend * (self.y - y) / 100.).max(0.15)
-    }
-    fn project(&self, x: f32, y: f32) -> (f32, f32, f32) {
-        let k = self.scale(y);
-        (
-            self.w * 0.5 + (x - self.x) * k,
-            self.baseline() + (y - self.y) * k * (1. - 0.48 * self.blend),
-            k,
-        )
-    }
+
     fn baseline(&self) -> f32 {
         self.h * (0.5 + 0.26 * self.blend)
     }
-    fn ground(&self, x: f32, y: f32) -> Option<(f32, f32)> {
-        let v = y - self.baseline();
+
+    fn scale_ry(&self, ry: f32) -> f32 {
+        self.zoom() / (1. + self.blend * (-ry) / 100.).max(0.15)
+    }
+
+    fn world_to_cam(&self, wx: f32, wy: f32) -> (f32, f32) {
+        let (s, c) = self.yaw.sin_cos();
+        let dx = wx - self.x;
+        let dy = wy - self.y;
+        (dx * c + dy * s, -dx * s + dy * c)
+    }
+
+    fn cam_to_world(&self, rx: f32, ry: f32) -> (f32, f32) {
+        let (s, c) = self.yaw.sin_cos();
+        (self.x + rx * c - ry * s, self.y + rx * s + ry * c)
+    }
+
+    fn depth(&self, wx: f32, wy: f32) -> f32 {
+        self.world_to_cam(wx, wy).1
+    }
+
+    fn project(&self, wx: f32, wy: f32) -> (f32, f32, f32) {
+        let (rx, ry) = self.world_to_cam(wx, wy);
+        let k = self.scale_ry(ry);
+        (
+            self.w * 0.5 + rx * k,
+            self.baseline() + ry * k * (1. - 0.48 * self.blend),
+            k,
+        )
+    }
+
+    fn ground(&self, sx: f32, sy: f32) -> Option<(f32, f32)> {
+        let v = sy - self.baseline();
         let denom = self.zoom() * (1. - 0.48 * self.blend) + v * self.blend / 100.;
         if denom <= 0.01 {
             return None;
         }
-        let wy = self.y + v / denom;
-        Some((self.x + (x - self.w * 0.5) / self.scale(wy), wy))
+        let ry = v / denom;
+        let rx = (sx - self.w * 0.5) / self.scale_ry(ry);
+        Some(self.cam_to_world(rx, ry))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct WallHit {
+    foot_sy: f32,
+    top_sy: f32,
+    scale: f32,
+    wall_u: f32,
+}
+
+impl View {
+    fn raycast_keep_wall(&self, sx_rel: f32, world_w: f32, world_h: f32) -> Option<WallHit> {
+        if self.blend < 0.02 {
+            return None;
+        }
+        let eye_dist = 100. / self.blend;
+        let (s, c) = self.yaw.sin_cos();
+        let fwd = (s, -c);
+        let right = (c, s);
+        let slope = (sx_rel / self.zoom()) * (self.blend / 100.);
+        let eye = (self.x - fwd.0 * eye_dist, self.y - fwd.1 * eye_dist);
+        let dir = (fwd.0 + slope * right.0, fwd.1 + slope * right.1);
+        let (min_x, max_x) = (14., world_w - 14.);
+        let (min_y, max_y) = (17., world_h - 17.);
+
+        let mut best_t = f32::INFINITY;
+        let mut best_u = 0.;
+
+        // North & South walls
+        if dir.1.abs() > 1e-5 {
+            for wy in [min_y, max_y] {
+                let t = (wy - eye.1) / dir.1;
+                if t > 2. && t < best_t {
+                    let wx = eye.0 + t * dir.0;
+                    if (min_x..=max_x).contains(&wx) {
+                        best_t = t;
+                        best_u = wx;
+                    }
+                }
+            }
+        }
+        // West & East walls
+        if dir.0.abs() > 1e-5 {
+            for wx in [min_x, max_x] {
+                let t = (wx - eye.0) / dir.0;
+                if t > 2. && t < best_t {
+                    let wy = eye.1 + t * dir.1;
+                    if (min_y..=max_y).contains(&wy) {
+                        best_t = t;
+                        best_u = wy;
+                    }
+                }
+            }
+        }
+
+        if !best_t.is_finite() {
+            return None;
+        }
+        let ry_wall = eye_dist - best_t;
+        let scale = self.scale_ry(ry_wall);
+        let foot_sy = self.baseline() + ry_wall * scale * (1. - 0.48 * self.blend);
+        let raised = self.blend * 64.;
+        let top_sy = foot_sy - raised * scale;
+        Some(WallHit {
+            foot_sy,
+            top_sy,
+            scale,
+            wall_u: best_u,
+        })
     }
 }
 
 impl ForestScene {
     fn view(&self) -> View {
-        let blend = if self.boss.phase == Phase::Fallen {
-            (self.boss.settling / 1.3).min(1.)
-        } else {
-            (self.boss.elapsed / 1.1).min(1.)
-        };
-        let x = self.camera.x + self.camera.screen_w * 0.5;
-        let y = self.camera.y + self.camera.screen_h * 0.5;
-        let (cx, cy) = self
-            .area_config
-            .get_part(self.current_part_id)
-            .and_then(|p| p.stage_center)
-            .unwrap_or((x, y));
+        let blend = self.boss.blend_factor();
+        let yaw = wrap_angle(self.cam_yaw) * blend;
+        let (s, c) = yaw.sin_cos();
+        let top_x = self.camera.x + self.camera.screen_w * 0.5;
+        let top_y = self.camera.y + self.camera.screen_h * 0.5;
+        let (shake_ox, shake_oy) = self.player.screen_shake.get_offset(self.time);
+
+        // Player-oriented pivot looks slightly ahead along the camera forward direction.
+        let look_ahead = 22.0;
+        let target_x = self.player.x + s * look_ahead;
+        let target_y = self.player.y - c * look_ahead;
         View {
-            x: x + (cx - x) * 0.55 * blend,
-            y: y + (cy + 18. - y) * 0.55 * blend,
+            x: top_x + (target_x - top_x) * blend + shake_ox * blend,
+            y: top_y + (target_y - top_y) * blend + shake_oy * blend,
             w: self.camera.screen_w,
             h: self.camera.screen_h,
             blend,
+            yaw,
             samples: 1.,
         }
     }
+
     pub(super) fn arena_aim(&self, mouse: (f32, f32)) -> (f32, f32) {
         let view = self.view();
         if let Some(center) = self
@@ -291,10 +521,15 @@ impl ForestScene {
                 return center;
             }
         }
-        view.ground(mouse.0, mouse.1).unwrap_or((self.player.x, 0.))
+        view.ground(mouse.0, mouse.1).unwrap_or((
+            self.player.x + self.player.facing_angle.cos() * 24.,
+            self.player.y + self.player.facing_angle.sin() * 24.,
+        ))
     }
+
     pub(super) fn update_arena(&mut self, dt: f32, center: (f32, f32)) {
         self.boss.settling = (self.boss.settling - dt).max(0.);
+        self.boss.stomp_ring_timer = (self.boss.stomp_ring_timer - dt).max(0.);
         self.boss.health_trail =
             (self.boss.health_trail - dt * self.boss.max_hp * 0.31).max(self.boss.hp() as f32);
         if self.player.is_dead {
@@ -305,12 +540,22 @@ impl ForestScene {
         let distance = dx.hypot(dy);
         if self.boss.phase == Phase::Dormant && distance < 65. {
             self.boss.phase = Phase::Fighting;
+            // Face the player toward the Greatwood on engagement so the camera frames it cleanly.
+            self.player.facing_angle = (center.1 - self.player.y).atan2(center.0 - self.player.x);
+            self.cam_yaw = wrap_angle(self.player.facing_angle + FRAC_PI_2);
             play(SoundCue::GreatwoodAwakens);
             self.area_banner_timer = 0.;
         }
         if !self.boss.active() {
             return;
         }
+
+        // Smoothly rotate camera yaw toward player facing direction.
+        let desired_yaw = wrap_angle(self.player.facing_angle + FRAC_PI_2);
+        let yaw_diff = wrap_angle(desired_yaw - self.cam_yaw);
+        let yaw_follow = 1. - (-5.2 * dt.max(0.)).exp();
+        self.cam_yaw = wrap_angle(self.cam_yaw + yaw_diff * yaw_follow);
+
         if distance < 9. {
             let normal = if distance > 0.01 {
                 (dx / distance, dy / distance)
@@ -330,6 +575,7 @@ impl ForestScene {
             self.player.x = center.0 + dx * boundary / distance;
             self.player.y = center.1 + dy * boundary / distance;
         }
+
         self.boss.elapsed += dt;
         let old = self.boss.cycle;
         let pressure = if self.boss.exposed() { 1.13 } else { 1. };
@@ -340,54 +586,180 @@ impl ForestScene {
         let hit = crossed(IMPACT);
         let second_hit = crossed(SECOND_IMPACT);
         let spore_burst = crossed(3.3);
+        let attack = self.boss.current_attack();
+
         if windup {
-            self.boss.double_root = self.boss.exposed() && self.boss.attack % 3 == 0;
+            self.boss.double_root = self.boss.exposed() && attack == BossAttack::RootSpike;
+            self.boss.sweep_hit_landed = false;
             play(SoundCue::GreatwoodWindsUp);
-            self.boss.target = if self.boss.attack % 3 == 2 {
-                let side = if self.player.x < center.0 { -1. } else { 1. };
-                (center.0 + side * 24., center.1 + 3.)
-            } else {
-                (self.player.x, self.player.y)
-            };
+            match attack {
+                BossAttack::HandSweep => {
+                    self.boss.sweep_angle = dy.atan2(dx);
+                    self.boss.sweep_side = if dx < 0. { -1. } else { 1. };
+                    self.boss.target = (self.player.x, self.player.y);
+                }
+                BossAttack::AoEStomp => {
+                    self.boss.target = center;
+                }
+                BossAttack::RootSpike | BossAttack::SeedPod => {
+                    self.boss.target = (self.player.x, self.player.y);
+                }
+            }
         }
         if self.boss.double_root && second_windup {
             self.boss.target = (self.player.x, self.player.y);
             play(SoundCue::GreatwoodWindsUp);
         }
-        let pod = self.boss.attack % 3 == 1;
-        let impact = hit || (self.boss.double_root && second_hit);
-        let spores = pod && spore_burst;
-        if impact {
-            play(if pod {
-                SoundCue::PodBurst
-            } else {
-                SoundCue::RootImpact
-            });
-        }
-        if impact || spores {
-            let (x, y) = self.boss.target;
-            if (self.player.x - x).hypot(self.player.y - y) < self.boss.warning_radius() {
-                self.player.take_damage(
-                    self.combat_data.greatwood.impact_damage,
-                    center,
-                    HeightBand::Mid,
-                    spores.then_some(StatusEffectKind::Poison),
-                    &mut self.floating_texts,
-                    &mut self.particles,
-                );
+
+        match attack {
+            BossAttack::RootSpike => {
+                if hit || (self.boss.double_root && second_hit) {
+                    play(SoundCue::RootImpact);
+                    self.player.screen_shake.add(0.42);
+                    let (x, y) = self.boss.target;
+                    if (self.player.x - x).hypot(self.player.y - y) < self.boss.warning_radius() {
+                        self.player.take_damage(
+                            self.combat_data.greatwood.impact_damage,
+                            center,
+                            HeightBand::Mid,
+                            None,
+                            &mut self.floating_texts,
+                            &mut self.particles,
+                        );
+                    }
+                }
+            }
+            BossAttack::SeedPod => {
+                if hit {
+                    play(SoundCue::PodBurst);
+                    self.player.screen_shake.add(0.32);
+                }
+                if hit || spore_burst {
+                    let (x, y) = self.boss.target;
+                    if (self.player.x - x).hypot(self.player.y - y) < self.boss.warning_radius() {
+                        self.player.take_damage(
+                            self.combat_data.greatwood.impact_damage,
+                            center,
+                            HeightBand::Mid,
+                            spore_burst.then_some(StatusEffectKind::Poison),
+                            &mut self.floating_texts,
+                            &mut self.particles,
+                        );
+                    }
+                }
+            }
+            BossAttack::HandSweep => {
+                if hit {
+                    play(SoundCue::GreatwoodSweep);
+                    self.player.screen_shake.add(0.5);
+                    for i in 0..10 {
+                        let frac = i as f32 / 9. - 0.5;
+                        let a = self.boss.sweep_angle + frac * SWEEP_HALF_ANGLE * 1.8;
+                        let r = 24. + (i % 3) as f32 * 9.;
+                        self.particles.spawn_spark(
+                            center.0 + a.cos() * r,
+                            center.1 + a.sin() * r,
+                            -a.sin() * self.boss.sweep_side * 16.,
+                            a.cos() * self.boss.sweep_side * 16.,
+                        );
+                    }
+                }
+                if self.boss.cycle >= IMPACT
+                    && self.boss.cycle <= SWEEP_ACTIVE_END
+                    && !self.boss.sweep_hit_landed
+                {
+                    let sweep_t =
+                        ((self.boss.cycle - IMPACT) / (SWEEP_ACTIVE_END - IMPACT)).clamp(0., 1.);
+                    let arm_angle = self.boss.sweep_angle
+                        + self.boss.sweep_side * (1. - 2. * sweep_t) * SWEEP_HALF_ANGLE;
+                    let p_angle = dy.atan2(dx);
+                    let ang_diff = wrap_angle(p_angle - arm_angle).abs();
+                    let outer_r = self.boss.sweep_outer_radius();
+                    if distance >= SWEEP_INNER_RADIUS && distance <= outer_r && ang_diff <= 0.44 {
+                        self.boss.sweep_hit_landed = true;
+                        let damaged = self.player.take_damage(
+                            self.combat_data.greatwood.impact_damage,
+                            center,
+                            HeightBand::Mid,
+                            None,
+                            &mut self.floating_texts,
+                            &mut self.particles,
+                        );
+                        if damaged {
+                            // Tangential knockback in the sweep's motion direction.
+                            let tx = -p_angle.sin() * -self.boss.sweep_side;
+                            let ty = p_angle.cos() * -self.boss.sweep_side;
+                            self.push_player_within_arena(center, boundary, tx * 10., ty * 10.);
+                        }
+                    }
+                }
+            }
+            BossAttack::AoEStomp => {
+                if hit {
+                    play(SoundCue::GreatwoodStomp);
+                    self.boss.stomp_ring_timer = STOMP_RING_DURATION;
+                    self.player.screen_shake.add(0.75);
+                    for i in 0..20 {
+                        let a = i as f32 * std::f32::consts::TAU / 20.;
+                        self.particles.spawn_spark(
+                            center.0 + a.cos() * 14.,
+                            center.1 + a.sin() * 14.,
+                            a.cos() * 34.,
+                            a.sin() * 34.,
+                        );
+                    }
+                    if distance < STOMP_RADIUS {
+                        let damaged = self.player.take_damage(
+                            self.combat_data.greatwood.impact_damage,
+                            center,
+                            HeightBand::Mid,
+                            None,
+                            &mut self.floating_texts,
+                            &mut self.particles,
+                        );
+                        if damaged {
+                            let (nx, ny) = if distance > 0.01 {
+                                (dx / distance, dy / distance)
+                            } else {
+                                (0., 1.)
+                            };
+                            self.push_player_within_arena(center, boundary, nx * 13., ny * 13.);
+                        }
+                    }
+                }
             }
         }
-        let duration = if pod || self.boss.double_root {
-            4.1
-        } else {
-            3.4
-        };
+
+        let duration = self.boss.attack_duration();
         if self.boss.cycle >= duration {
             self.boss.cycle -= duration;
             self.boss.attack += 1;
             self.boss.double_root = false;
+            self.boss.sweep_hit_landed = false;
         }
     }
+
+    fn push_player_within_arena(
+        &mut self,
+        center: (f32, f32),
+        boundary: f32,
+        ox: f32,
+        oy: f32,
+    ) {
+        let nx = self.player.x + ox;
+        let ny = self.player.y + oy;
+        let dx = nx - center.0;
+        let dy = ny - center.1;
+        let dist = dx.hypot(dy);
+        if dist > boundary {
+            self.player.x = center.0 + dx * boundary / dist;
+            self.player.y = center.1 + dy * boundary / dist;
+        } else {
+            self.player.x = nx;
+            self.player.y = ny;
+        }
+    }
+
     pub(super) fn draw_tree(
         &self,
         fb: &mut Framebuffer,
@@ -474,8 +846,8 @@ impl ForestScene {
         k: f32,
         glows: &mut Vec<(usize, Color)>,
     ) {
-        const ORIGIN: (i32, i32) = (96, 136);
-        let mut pose = Framebuffer::new(192, 168);
+        const ORIGIN: (i32, i32) = (112, 152);
+        let mut pose = Framebuffer::new(224, 184);
         pose.clear(Color::TRANSPARENT);
         let mut emissive = vec![false; pose.pixels.len()];
         self.boss.pose(self.time, |dx, dy, col, glow| {
@@ -501,51 +873,146 @@ impl ForestScene {
             },
         );
     }
+
     pub(super) fn render_arena(&self, fb: &mut Framebuffer, bank: &SpriteBank, center: (f32, f32)) {
         let mut view = self.view();
         view.samples = fb.width as f32 / view.w;
         view.w = fb.width as f32;
         view.h = fb.height as f32;
+        let world_w = self.world.width as f32;
+        let world_h = self.world.height as f32;
         let mut glows = Vec::new();
         let mist = Color::rgb(66, 73, 94);
-        let (_, wall_foot, wall_scale) = view.project(0., 17.);
-        let raised = view.blend * 64.;
+        let attack = self.boss.current_attack();
         let telegraph = self.boss.active() && self.boss.cycle >= WINDUP;
         let warning_radius = self.boss.warning_radius();
+        let sweep_outer = self.boss.sweep_outer_radius();
+        let pulse = 0.82 + 0.18 * (self.time * 13.).sin();
+        let stomp_progress = if attack == BossAttack::AoEStomp && telegraph {
+            ((self.boss.cycle - WINDUP) / (IMPACT - WINDUP)).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let shock_r = if self.boss.stomp_ring_timer > 0. {
+            let p = 1. - self.boss.stomp_ring_timer / STOMP_RING_DURATION;
+            Some((10. + p * 44., (1. - p).clamp(0., 1.)))
+        } else {
+            None
+        };
+        let active_sweep_angle = if attack == BossAttack::HandSweep
+            && self.boss.cycle >= IMPACT
+            && self.boss.cycle <= SWEEP_ACTIVE_END
+        {
+            let t = ((self.boss.cycle - IMPACT) / (SWEEP_ACTIVE_END - IMPACT)).clamp(0., 1.);
+            Some(self.boss.sweep_angle + self.boss.sweep_side * (1. - 2. * t) * SWEEP_HALF_ANGLE)
+        } else {
+            None
+        };
+
+        // Precompute per-column wall raycasts and per-row ground scanlines for smooth 360-degree rendering.
+        let half_w = view.w * 0.5;
+        let col_walls: Vec<Option<WallHit>> = (0..fb.width)
+            .map(|x| view.raycast_keep_wall(x as f32 + 0.5 - half_w, world_w, world_h))
+            .collect();
+        let (sin_y, cos_y) = view.yaw.sin_cos();
+        let baseline = view.baseline();
+        let zoom = view.zoom();
+        let vert_scale = 1. - 0.48 * view.blend;
+
         for y in 0..fb.height {
             let sy = y as f32 + 0.5;
             let sky = Color::rgb(35, 38, 58).lerp(mist, (sy / view.h * 1.8).min(1.));
-            let wall_height = (wall_foot - sy) / wall_scale;
-            let row = view.ground(view.w * 0.5, sy).map(|(_, wy)| {
-                let scale = view.scale(wy);
-                let haze = ((view.y - wy - 12.) / 175.).clamp(0., 0.53) * view.blend;
-                (wy, scale, haze)
+            let v = sy - baseline;
+            let denom = zoom * vert_scale + v * view.blend / 100.;
+            let row_info = (denom > 0.01).then(|| {
+                let ry = v / denom;
+                let scale = view.scale_ry(ry);
+                let haze = ((-ry - 12.) / 175.).clamp(0., 0.53) * view.blend;
+                let inv_scale = 1. / scale;
+                let rx0 = (0.5 - half_w) * inv_scale;
+                let wx0 = view.x + rx0 * cos_y - ry * sin_y;
+                let wy0 = view.y + rx0 * sin_y + ry * cos_y;
+                let dwx = inv_scale * cos_y;
+                let dwy = inv_scale * sin_y;
+                (scale, haze, wx0, wy0, dwx, dwy)
             });
-            for x in 0..fb.width {
-                let sx = x as f32 + 0.5 - view.w * 0.5;
-                let wall_x = view.x + sx / wall_scale;
-                let pixel = if (0. ..raised).contains(&wall_height)
-                    && (14. ..self.world.width as f32 - 14.).contains(&wall_x)
-                {
-                    rampart(wall_x, wall_height, center.0).lerp(mist, 0.4)
-                } else if let Some((wy, scale, haze)) = row {
-                    let wx = view.x + sx / scale;
-                    if (0. ..self.world.width as f32).contains(&wx)
-                        && (0. ..self.world.height as f32).contains(&wy)
-                    {
+
+            let row_offset = y * fb.width;
+            for (x, wall_hit) in col_walls.iter().copied().enumerate() {
+                let wall_pixel = wall_hit.and_then(|hit| {
+                    (sy >= hit.top_sy && sy <= hit.foot_sy).then(|| {
+                        let wall_h = (hit.foot_sy - sy) / hit.scale;
+                        rampart(hit.wall_u, wall_h, center.0).lerp(mist, 0.4)
+                    })
+                });
+
+                let pixel = if let Some(wp) = wall_pixel {
+                    wp
+                } else if let Some((scale, haze, wx0, wy0, dwx, dwy)) = row_info {
+                    let xf = x as f32;
+                    let wx = wx0 + xf * dwx;
+                    let wy = wy0 + xf * dwy;
+                    if (0. ..world_w).contains(&wx) && (0. ..world_h).contains(&wy) {
                         let mut stone = sample_floor(&self.world, wx, wy, scale);
                         if telegraph {
-                            let radius = (wx - self.boss.target.0).hypot(wy - self.boss.target.1);
-                            let edge = (1. - (radius - warning_radius + 0.4).abs() / 1.1).max(0.);
-                            let fill = ((warning_radius - radius) * 0.55).clamp(0., 1.) * 0.22;
-                            let alpha =
-                                (edge * 0.64 + fill) * (0.82 + 0.18 * (self.time * 13.).sin());
-                            let warn = if self.boss.attack % 3 == 1 {
-                                Color::rgb(164, 200, 86)
-                            } else {
-                                Color::rgb(240, 127, 72)
-                            };
-                            stone = stone.lerp(warn, alpha);
+                            match attack {
+                                BossAttack::HandSweep => {
+                                    let ox = wx - center.0;
+                                    let oy = wy - center.1;
+                                    let r = ox.hypot(oy);
+                                    if (SWEEP_INNER_RADIUS..=sweep_outer).contains(&r) {
+                                        let ang = oy.atan2(ox);
+                                        let diff = wrap_angle(ang - self.boss.sweep_angle).abs();
+                                        if diff <= SWEEP_HALF_ANGLE {
+                                            let edge_r = (1. - (r - sweep_outer + 0.6).abs() / 1.4).max(0.);
+                                            let edge_a = (1. - (diff - SWEEP_HALF_ANGLE).abs() / 0.12).max(0.);
+                                            let alpha = ((edge_r.max(edge_a) * 0.68) + 0.24) * pulse;
+                                            stone = stone.lerp(Color::rgb(245, 118, 58), alpha);
+                                        }
+                                    }
+                                    if let Some(arm_ang) = active_sweep_angle {
+                                        let diff = wrap_angle(oy.atan2(ox) - arm_ang).abs();
+                                        if (SWEEP_INNER_RADIUS..=sweep_outer).contains(&r) && diff < 0.22 {
+                                            let bright = (1. - diff / 0.22).powi(2);
+                                            stone = stone.lerp(Color::rgb(255, 224, 148), bright * 0.92);
+                                        }
+                                    }
+                                }
+                                BossAttack::AoEStomp => {
+                                    let r = (wx - center.0).hypot(wy - center.1);
+                                    let outer_edge = (1. - (r - STOMP_RADIUS + 0.5).abs() / 1.6).max(0.);
+                                    let inner_target = STOMP_RADIUS * (1. - stomp_progress);
+                                    let timing_ring = if self.boss.cycle < IMPACT {
+                                        (1. - (r - inner_target).abs() / 2.2).max(0.) * 0.85
+                                    } else {
+                                        0.
+                                    };
+                                    let fill = if r < STOMP_RADIUS { 0.16 + 0.14 * stomp_progress } else { 0. };
+                                    let alpha = (outer_edge * 0.72 + timing_ring + fill) * pulse;
+                                    if alpha > 0.01 {
+                                        stone = stone.lerp(Color::rgb(242, 92, 62), alpha.min(0.9));
+                                    }
+                                }
+                                BossAttack::RootSpike | BossAttack::SeedPod => {
+                                    let radius = (wx - self.boss.target.0).hypot(wy - self.boss.target.1);
+                                    let edge = (1. - (radius - warning_radius + 0.4).abs() / 1.1).max(0.);
+                                    let fill = ((warning_radius - radius) * 0.55).clamp(0., 1.) * 0.22;
+                                    let alpha = (edge * 0.64 + fill) * pulse;
+                                    let warn = if attack == BossAttack::SeedPod {
+                                        Color::rgb(164, 200, 86)
+                                    } else {
+                                        Color::rgb(240, 127, 72)
+                                    };
+                                    stone = stone.lerp(warn, alpha);
+                                }
+                            }
+                        }
+                        if let Some((sr, fade)) = shock_r {
+                            let r = (wx - center.0).hypot(wy - center.1);
+                            let band = (1. - (r - sr).abs() / 3.4).max(0.);
+                            if band > 0. {
+                                stone = stone.lerp(Color::rgb(255, 214, 138), band * fade * 0.92);
+                            }
                         }
                         stone.lerp(mist, haze)
                     } else {
@@ -554,9 +1021,10 @@ impl ForestScene {
                 } else {
                     sky
                 };
-                fb.pixels[y * fb.width + x] = pixel;
+                fb.pixels[row_offset + x] = pixel;
             }
         }
+
         for p in &self.puddles {
             let (x, y, k) = view.project(p.x, p.y);
             fb.draw_ellipse(
@@ -595,10 +1063,11 @@ impl ForestScene {
                 Color::rgb(165, 44, 45),
             );
         }
-        if telegraph {
+
+        if telegraph && matches!(attack, BossAttack::RootSpike | BossAttack::SeedPod) {
             let (x, y, k) = view.project(self.boss.target.0, self.boss.target.1);
             let age = self.boss.pose_age();
-            let (fx, frame, lift) = if self.boss.attack % 3 != 1 {
+            let (fx, frame, lift) = if attack == BossAttack::RootSpike {
                 (
                     &art::ROOT_SPIKE,
                     if age < 2.4 {
@@ -634,20 +1103,24 @@ impl ForestScene {
                 |_, _, _| {},
             );
         }
-        let mut order: Vec<_> = self
+
+        // Depth-sort all props, the boss, and the player by camera-space depth (ry).
+        let mut order: Vec<(i32, usize)> = self
             .world
             .props
             .iter()
             .enumerate()
-            .map(|(i, p)| (p.base_y, i))
+            .map(|(i, p)| ((view.depth(p.x as f32, p.base_y as f32) * 100.) as i32, i))
             .collect();
         let n = order.len();
         if self.boss.phase == Phase::Fallen {
             let (x, y, k) = view.project(center.0, center.1);
             self.draw_ash(fb, x, y, k, 0.58);
         }
-        order.extend([(center.1 as i32, n), (self.player.y as i32, n + 1)]);
+        order.push(((view.depth(center.0, center.1) * 100.) as i32, n));
+        order.push(((view.depth(self.player.x, self.player.y) * 100.) as i32, n + 1));
         order.sort_unstable();
+
         for (_, i) in order {
             if i == n {
                 let (x, y, k) = view.project(center.0, center.1);
@@ -666,11 +1139,12 @@ impl ForestScene {
             if i == n + 1 {
                 let mut tile = Framebuffer::new(96, 96);
                 tile.clear(Color::TRANSPARENT);
-                self.player.draw(
+                self.player.draw_in_view(
                     &mut tile,
                     bank,
                     self.player.x.round() as i32 - 48,
                     self.player.y.round() as i32 - 64,
+                    view.yaw,
                 );
                 let (x, y, k) = view.project(self.player.x, self.player.y);
                 billboard(
@@ -699,6 +1173,7 @@ impl ForestScene {
                 );
             }
         }
+
         for p in &self.projectiles {
             let (x, y, k) = view.project(p.x, p.y);
             fb.draw_circle(
@@ -709,6 +1184,7 @@ impl ForestScene {
                 true,
             );
         }
+
         let mut lights = self.world.torch_lights.clone();
         if let Some(bonfire) = &self.bonfire {
             lights.push(bonfire.get_light());
@@ -716,10 +1192,10 @@ impl ForestScene {
         lights.push(crate::engine::lighting::PointLight {
             x: self.player.x,
             y: self.player.y - 8.,
-            radius: 38.,
-            intensity: 0.55,
-            color: Color::rgb(180, 200, 235),
-            flicker_amount: 0.03,
+            radius: 48.,
+            intensity: 0.68,
+            color: Color::rgb(205, 222, 245),
+            flicker_amount: 0.02,
         });
         for light in &mut lights {
             let (x, y, k) = view.project(light.x, light.y);
@@ -772,7 +1248,7 @@ impl ForestScene {
 }
 
 fn ash_grain(x: i32, y: i32) -> f32 {
-    let n = (x as u32).wrapping_mul(0x45d9_f3b) ^ (y as u32).wrapping_mul(0x27d4_eb2d);
+    let n = (x as u32).wrapping_mul(0x045d_9f3b) ^ (y as u32).wrapping_mul(0x27d4_eb2d);
     ((n ^ (n >> 13)).wrapping_mul(0x85eb_ca6b) >> 24) as f32 / 255.
 }
 
@@ -813,21 +1289,40 @@ fn billboard(
             Color::TRANSPARENT
         }
     };
-    for sy in (y.floor() as i32).max(0)..((y + h as f32 * k).ceil() as i32).min(fb.height as i32) {
+    let y0 = (y.floor() as i32).max(0);
+    let y1 = ((y + h as f32 * k).ceil() as i32).min(fb.height as i32);
+    let x0 = (x.floor() as i32).max(0);
+    let x1 = ((x + w as f32 * k).ceil() as i32).min(fb.width as i32);
+    for sy in y0..y1 {
         let v = (sy as f32 + 0.5 - y) / k - 0.5;
         let iy = v.floor() as i32;
         let fy = v - iy as f32;
-        for sx in (x.floor() as i32).max(0)..((x + w as f32 * k).ceil() as i32).min(fb.width as i32)
-        {
+        let row_offset = sy as usize * fb.width;
+        for sx in x0..x1 {
             let u = (sx as f32 + 0.5 - x) / k - 0.5;
             let ix = u.floor() as i32;
             let fx = u - ix as f32;
-            let a = filtered_edge(texel(ix, iy), texel(ix + 1, iy), fx);
-            let b = filtered_edge(texel(ix, iy + 1), texel(ix + 1, iy + 1), fx);
-            let col = filtered_edge(a, b, fy);
+            let p00 = texel(ix, iy);
+            let p10 = texel(ix + 1, iy);
+            let p01 = texel(ix, iy + 1);
+            let p11 = texel(ix + 1, iy + 1);
+            // Fast skip completely empty tiles.
+            if (p00.a | p10.a | p01.a | p11.a) == 0 {
+                continue;
+            }
+            let src_x = (v.round().max(0.) as usize).min(h - 1);
+            let src_y = (u.round().max(0.) as usize).min(w - 1);
+            let source = src_x * w + src_y;
+            // Preserve razor-sharp interior outlines/eyes while anti-aliasing alpha boundaries.
+            let col = if p00.a == 255 && p10.a == 255 && p01.a == 255 && p11.a == 255 {
+                pixels[source]
+            } else {
+                let a = filtered_edge(p00, p10, fx);
+                let b = filtered_edge(p01, p11, fx);
+                filtered_edge(a, b, fy)
+            };
             if col.a > 0 {
-                let index = sy as usize * fb.width + sx as usize;
-                let source = (v.round() as usize).min(h - 1) * w + (u.round() as usize).min(w - 1);
+                let index = row_offset + sx as usize;
                 let result = col.blend_over(fb.pixels[index]);
                 fb.pixels[index] = result;
                 on_sample(source, index, result);
@@ -878,21 +1373,131 @@ mod tests {
     fn floor_picking_inverts_the_transition_at_all_supported_sizes() {
         for (w, h) in [(120., 80.), (160., 100.), (200., 120.)] {
             for blend in [0., 0.25, 0.75, 1.] {
-                let view = View {
-                    x: 240.,
-                    y: 165.,
-                    w,
-                    h,
-                    blend,
-                    samples: 1.,
-                };
-                for point in [(199., 180.), (260., 105.), (241., 214.)] {
-                    let (x, y, _) = view.project(point.0, point.1);
-                    let picked = view.ground(x, y).unwrap();
-                    assert!((picked.0 - point.0).hypot(picked.1 - point.1) < 0.001);
+                for yaw in [0., -0.7, 1.2, -2.1, std::f32::consts::PI] {
+                    let view = View {
+                        x: 240.,
+                        y: 165.,
+                        w,
+                        h,
+                        blend,
+                        yaw,
+                        samples: 1.,
+                    };
+                    for point in [(199., 180.), (260., 105.), (241., 214.)] {
+                        let (x, y, _) = view.project(point.0, point.1);
+                        let picked = view.ground(x, y).unwrap();
+                        assert!(
+                            (picked.0 - point.0).hypot(picked.1 - point.1) < 0.005,
+                            "mismatch at ({w},{h}) blend={blend} yaw={yaw} point={point:?}"
+                        );
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn player_oriented_camera_turns_with_player_and_steers_forward() {
+        let bank = SpriteBank::build();
+        let mut scene = ForestScene::new(Some(ClassKind::Knight), ForestPartId::CastleKeep, 0);
+        scene.player.x = 240.;
+        scene.player.y = 200.;
+        scene.update_arena(1. / 60., (240., 150.));
+        let start_yaw = scene.cam_yaw;
+
+        // Hold A (turn left) in keyboard-only mode.
+        let mut left = InputState::new();
+        left.press_key_for_test(VirtualKey::A);
+        for _ in 0..30 {
+            scene.update(1. / 60., &left, &bank);
+        }
+        assert!(
+            wrap_angle(scene.cam_yaw - start_yaw) < -0.25,
+            "camera must turn left when player turns left"
+        );
+
+        // Hold D (turn right) past the original angle.
+        let left_yaw = scene.cam_yaw;
+        let mut right = InputState::new();
+        right.press_key_for_test(VirtualKey::D);
+        for _ in 0..60 {
+            scene.update(1. / 60., &right, &bank);
+        }
+        assert!(
+            wrap_angle(scene.cam_yaw - left_yaw) > 0.35,
+            "camera must turn right when player turns right"
+        );
+
+        // Moving forward (W) moves along the player's facing vector.
+        let px0 = scene.player.x;
+        let py0 = scene.player.y;
+        let dir = (scene.player.facing_angle.cos(), scene.player.facing_angle.sin());
+        let mut fwd = InputState::new();
+        fwd.press_key_for_test(VirtualKey::W);
+        for _ in 0..15 {
+            scene.update(1. / 60., &fwd, &bank);
+        }
+        let move_dot = (scene.player.x - px0) * dir.0 + (scene.player.y - py0) * dir.1;
+        assert!(move_dot > 1.0, "W must advance in the camera/player facing direction");
+    }
+
+    #[test]
+    fn aoe_stomp_and_hand_sweep_hit_in_zone_and_respect_safe_range() {
+        let center = (240., 150.);
+
+        // 1. HandSweep hits a player standing inside the arc, misses someone safely behind.
+        let mut sweep_hit = ForestScene::new(Some(ClassKind::Knight), ForestPartId::CastleKeep, 0);
+        sweep_hit.boss.phase = Phase::Fighting;
+        sweep_hit.boss.attack = 2;
+        sweep_hit.player.x = 272.;
+        sweep_hit.player.y = 152.;
+        for _ in 0..160 {
+            sweep_hit.update_arena(1. / 60., center);
+        }
+        assert!(sweep_hit.player.hp < sweep_hit.player.max_hp, "sweep must strike inside arc");
+        assert_eq!(
+            sweep_hit.player.max_hp - sweep_hit.player.hp,
+            sweep_hit.combat_data.greatwood.impact_damage,
+            "sweep must deal damage only once per swing"
+        );
+
+        let mut sweep_safe = ForestScene::new(Some(ClassKind::Knight), ForestPartId::CastleKeep, 0);
+        sweep_safe.boss.phase = Phase::Fighting;
+        sweep_safe.boss.attack = 2;
+        sweep_safe.player.x = 272.;
+        sweep_safe.player.y = 152.;
+        for _ in 0..84 {
+            sweep_safe.update_arena(1. / 60., center);
+        }
+        // Run behind the boss before the hand sweeps through.
+        sweep_safe.player.x = 200.;
+        sweep_safe.player.y = 150.;
+        for _ in 0..90 {
+            sweep_safe.update_arena(1. / 60., center);
+        }
+        assert_eq!(sweep_safe.player.hp, sweep_safe.player.max_hp);
+
+        // 2. AoEStomp damages close players, misses players outside STOMP_RADIUS.
+        let mut stomp_hit = ForestScene::new(Some(ClassKind::Knight), ForestPartId::CastleKeep, 0);
+        stomp_hit.boss.phase = Phase::Fighting;
+        stomp_hit.boss.attack = 3;
+        stomp_hit.player.x = 240.;
+        stomp_hit.player.y = 178.;
+        for _ in 0..145 {
+            stomp_hit.update_arena(1. / 60., center);
+        }
+        assert!(stomp_hit.player.hp < stomp_hit.player.max_hp, "stomp must hit inside radius");
+        assert!(stomp_hit.boss.stomp_ring_timer > 0., "stomp must spawn shockwave ring");
+
+        let mut stomp_safe = ForestScene::new(Some(ClassKind::Knight), ForestPartId::CastleKeep, 0);
+        stomp_safe.boss.phase = Phase::Fighting;
+        stomp_safe.boss.attack = 3;
+        stomp_safe.player.x = 240.;
+        stomp_safe.player.y = 208.;
+        for _ in 0..145 {
+            stomp_safe.update_arena(1. / 60., center);
+        }
+        assert_eq!(stomp_safe.player.hp, stomp_safe.player.max_hp, "stomp must miss outside radius");
     }
 
     #[test]

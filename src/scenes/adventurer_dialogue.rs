@@ -1,11 +1,11 @@
+use super::dialogue_ui::{DialogueBoxSpec, draw_dialogue_box, visible_char_count};
 use super::{Scene, SceneTransition};
 use crate::assets::palette::Palette;
 use crate::assets::sprites::SpriteBank;
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
-use crate::ui::canvas::PanelStyle;
-use crate::ui::layout::{word_wrap, Rect};
+use crate::ui::canvas::BorderKind;
 use crate::ui::UiCanvas;
 
 pub struct AdventurerDialogueScene {
@@ -26,11 +26,12 @@ impl AdventurerDialogueScene {
     pub fn new() -> Self {
         Self {
             lines: vec![
-                "Heh... another hollow washed up on these blood-soaked sands.",
-                "Tell me, wanderer, do you hear the bells tolling? Three times for kings who never returned.",
-                "The coiled blade in the center... it doesn't give life. It merely delays the ash.",
-                "Seek the Gate of Trials if you must. But know that no blade leaves these ruins unstained.",
-                "Take my advice: sharpen your steel, watch the shadows, and trust neither witch nor firekeeper.",
+                "*He drags a flat whetstone along the notch of his blade.*\n“Heh… another hollow dragged in by the moon. Still wearing that look — the one that thinks stone stays quiet.”",
+                "“Do you hear the bells? Three cracked tolls for three kings who marched past the {Gate of Trials}. Not one brought back his shadow.”",
+                "“That ~coiled sword~ in the sand doesn’t mend you. It just keeps the ash from scattering long enough to hurt all over again.”",
+                "“If you’re stubborn enough for the {Dread Keep}, mind the rotted tree perched on the dais — the {Blighted Greatwood}.”",
+                "“Three swollen ~rot-sacs~ hold its crust shut. Break them first… and when the floor shudders beneath it, get clear before the roots split stone. Its sweeping bough takes half the ring in one swing.”",
+                "*He checks the keen edge with a thumb, then looks away.*\n“Keep your roll sharp, stranger. Don’t trust the witch’s smiles, nor the firekeeper’s silence.”",
             ],
             current_line: 0,
             char_timer: 0.0,
@@ -49,10 +50,10 @@ impl Scene for AdventurerDialogueScene {
     ) -> SceneTransition {
         self.time += dt;
 
-        let full_text = self.lines[self.current_line];
-        if self.chars_revealed < full_text.len() {
-            self.char_timer += dt * 36.0;
-            self.chars_revealed = (self.char_timer as usize).min(full_text.len());
+        let total_chars = visible_char_count(self.lines[self.current_line]);
+        if self.chars_revealed < total_chars {
+            self.char_timer += dt * 40.0;
+            self.chars_revealed = (self.char_timer as usize).min(total_chars);
         }
 
         let wants_advance = input.just_pressed(VirtualKey::Space)
@@ -60,15 +61,13 @@ impl Scene for AdventurerDialogueScene {
             || input.just_pressed(VirtualKey::E)
             || input.mouse_left_just_pressed;
 
-        let wants_exit = input.just_pressed(VirtualKey::Escape);
-
-        if wants_exit {
+        if input.just_pressed(VirtualKey::Escape) {
             return SceneTransition::Pop;
         }
 
         if wants_advance {
-            if self.chars_revealed < full_text.len() {
-                self.chars_revealed = full_text.len();
+            if self.chars_revealed < total_chars {
+                self.chars_revealed = total_chars;
             } else if self.current_line + 1 < self.lines.len() {
                 self.current_line += 1;
                 self.chars_revealed = 0;
@@ -81,40 +80,35 @@ impl Scene for AdventurerDialogueScene {
         SceneTransition::None
     }
 
-    fn render(&self, _fb: &mut Framebuffer, ui: &mut UiCanvas, _bank: &SpriteBank) {
-        let panel_h = 9;
-        let panel_y = ui.rows.saturating_sub(panel_h + 2);
-        let panel_w = (ui.cols.saturating_sub(8)).min(100);
-        let panel_x = (ui.cols.saturating_sub(panel_w)) / 2;
+    fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, _bank: &SpriteBank) {
+        // Subtle cool moonlit shade behind the dialogue box.
+        let shade = Color::rgba(6, 10, 18, 88);
+        fb.draw_rect(0, fb.height as i32 - 26, fb.width as i32, 26, shade, true);
 
-        let panel_rect = Rect::new(panel_x as i32, panel_y as i32, panel_w as i32, panel_h as i32);
-        let style = PanelStyle {
-            border: crate::ui::canvas::BorderKind::Rounded,
-            border_color: Palette::MAGE_CYAN,
-            title_color: Palette::MAGE_CYAN,
-            bg_color: Some(Color::rgb(14, 16, 22)),
-        };
-        ui.draw_panel(panel_rect, "UNKNOWN ADVENTURER", style);
-
-        let full_text = self.lines[self.current_line];
-        let visible_text = &full_text[..self.chars_revealed];
-
-        let text_max_w = panel_w.saturating_sub(6);
-        let wrapped_lines = word_wrap(visible_text, text_max_w);
-
-        let bg_color = Some(Color::rgb(14, 16, 22));
-        for (idx, line) in wrapped_lines.iter().enumerate() {
-            if idx < (panel_h - 4) {
-                ui.print(panel_x + 3, panel_y + 2 + idx, line, Palette::TEXT_BRIGHT, bg_color);
-            }
-        }
-
-        let prompt = if self.current_line + 1 == self.lines.len() && self.chars_revealed == full_text.len() {
-            "[SPACE / CLICK] FAREWELL  |  [ESC] LEAVE"
+        let raw_line = self.lines[self.current_line];
+        let total_chars = visible_char_count(raw_line);
+        let prompt = if self.current_line + 1 == self.lines.len() && self.chars_revealed >= total_chars {
+            "[Space / Click] Part Ways  ·  [Esc] Leave"
         } else {
-            "[SPACE / CLICK] CONTINUE  |  [ESC] LEAVE"
+            "[Space / Click] Continue  ·  [Esc] Leave"
         };
-        let prompt_col = (panel_x + panel_w).saturating_sub(prompt.len() + 3);
-        ui.print(prompt_col, panel_y + panel_h - 2, prompt, Palette::MAGE_CYAN, bg_color);
+
+        draw_dialogue_box(
+            ui,
+            &DialogueBoxSpec {
+                speaker: "UNKNOWN ADVENTURER",
+                epithet: "Twice-Fallen Wanderer",
+                emblem: "⚔",
+                accent: Palette::MAGE_CYAN,
+                raw_line,
+                chars_revealed: self.chars_revealed,
+                total_chars,
+                page_index: self.current_line,
+                page_count: self.lines.len(),
+                prompt,
+                time: self.time,
+                border: BorderKind::Rounded,
+            },
+        );
     }
 }

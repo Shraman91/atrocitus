@@ -69,16 +69,16 @@ impl Palette {
     pub const TORCH_WOOD: Color = Color::rgb(50, 36, 24);
 
     // Iron, Armor & Knight
-    pub const IRON_DARK: Color = Color::rgb(28, 30, 36);
-    pub const IRON_MID: Color = Color::rgb(55, 60, 72);
-    pub const IRON_LIGHT: Color = Color::rgb(110, 120, 140);
-    pub const ARMOR_SHADOW: Color = Color::rgb(20, 22, 28);
-    pub const ARMOR_MID: Color = Color::rgb(50, 56, 68);
-    pub const ARMOR_HIGHLIGHT: Color = Color::rgb(105, 115, 135);
-    pub const STEEL_GLINT: Color = Color::rgb(195, 205, 225);
-    pub const CAPE_CRIMSON: Color = Color::rgb(70, 22, 22);
-    pub const CAPE_DARK: Color = Color::rgb(40, 12, 12);
-    pub const GOLD_TRIM: Color = Color::rgb(140, 110, 45);
+    pub const IRON_DARK: Color = Color::rgb(42, 46, 56);
+    pub const IRON_MID: Color = Color::rgb(82, 92, 112);
+    pub const IRON_LIGHT: Color = Color::rgb(148, 162, 188);
+    pub const ARMOR_SHADOW: Color = Color::rgb(34, 38, 48);
+    pub const ARMOR_MID: Color = Color::rgb(78, 88, 108);
+    pub const ARMOR_HIGHLIGHT: Color = Color::rgb(142, 156, 182);
+    pub const STEEL_GLINT: Color = Color::rgb(224, 234, 248);
+    pub const CAPE_CRIMSON: Color = Color::rgb(138, 36, 40);
+    pub const CAPE_DARK: Color = Color::rgb(78, 20, 24);
+    pub const GOLD_TRIM: Color = Color::rgb(198, 158, 68);
 
     // Bonfire & Embers
     pub const BONFIRE_CORE: Color = Color::rgb(255, 245, 180);
@@ -97,19 +97,19 @@ impl Palette {
     pub const HUNTER_BRASS: Color = Color::rgb(196, 139, 82);
     pub const ALCHEMIST_TEAL: Color = Color::rgb(46, 196, 182);
 
-    // Character Shading Ramps & Outlines (Hue-shifted: cool shadows, warm highlights)
-    pub const OUTLINE_DARK: Color = Color::rgb(8, 10, 14);
-    pub const RIM_LIGHT_COOL: Color = Color::rgb(125, 150, 185);
-    pub const SKIN_SHADOW: Color = Color::rgb(130, 95, 80);
-    pub const SKIN_MID: Color = Color::rgb(190, 145, 120);
-    pub const SKIN_LIGHT: Color = Color::rgb(225, 185, 155);
-    pub const SKIN_WARM_HIGHLIGHT: Color = Color::rgb(250, 220, 190);
-    pub const CLOTH_DARK: Color = Color::rgb(26, 30, 38);
-    pub const CLOTH_MID: Color = Color::rgb(45, 52, 65);
-    pub const CLOTH_LIGHT: Color = Color::rgb(70, 80, 98);
-    pub const LEATHER_DARK: Color = Color::rgb(42, 28, 20);
-    pub const LEATHER_MID: Color = Color::rgb(75, 50, 32);
-    pub const LEATHER_LIGHT: Color = Color::rgb(115, 80, 52);
+    // Character Shading Ramps & Outlines (Hue-shifted: crisp dark outline, clear figure-ground separation)
+    pub const OUTLINE_DARK: Color = Color::rgb(6, 7, 11);
+    pub const RIM_LIGHT_COOL: Color = Color::rgb(172, 202, 238);
+    pub const SKIN_SHADOW: Color = Color::rgb(150, 108, 90);
+    pub const SKIN_MID: Color = Color::rgb(212, 166, 138);
+    pub const SKIN_LIGHT: Color = Color::rgb(238, 198, 168);
+    pub const SKIN_WARM_HIGHLIGHT: Color = Color::rgb(255, 228, 198);
+    pub const CLOTH_DARK: Color = Color::rgb(46, 54, 70);
+    pub const CLOTH_MID: Color = Color::rgb(78, 92, 116);
+    pub const CLOTH_LIGHT: Color = Color::rgb(118, 136, 166);
+    pub const LEATHER_DARK: Color = Color::rgb(66, 44, 30);
+    pub const LEATHER_MID: Color = Color::rgb(112, 74, 48);
+    pub const LEATHER_LIGHT: Color = Color::rgb(158, 112, 72);
 
     // Enemy Palette 1: Acid Sludge (Acid Ooze)
     pub const SLUDGE_MOSS_DARK: Color = Color::rgb(24, 38, 20);

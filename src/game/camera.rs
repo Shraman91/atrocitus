@@ -37,8 +37,8 @@ impl Camera {
     }
 
     pub fn update(&mut self, dt: f32) {
-        // Smooth exponential moving average
-        let factor = (self.smoothness * dt).clamp(0.0, 1.0);
+        // Frame-rate independent exponential smoothing for jitter-free motion
+        let factor = 1.0 - (-self.smoothness * dt.max(0.0)).exp();
         self.x += (self.target_x - self.x) * factor;
         self.y += (self.target_y - self.y) * factor;
 

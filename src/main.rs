@@ -152,10 +152,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(Box::new(e));
         }
 
-        // Frame rate limiter (~60 FPS)
+        // Frame rate limiter (~60 FPS) with coarse sleep + short spin for smooth pacing
         let elapsed = frame_start.elapsed();
         if elapsed < engine::timing::FIXED_DT {
-            std::thread::sleep(engine::timing::FIXED_DT - elapsed);
+            let remaining = engine::timing::FIXED_DT - elapsed;
+            let spin_guard = Duration::from_millis(2);
+            if remaining > spin_guard {
+                std::thread::sleep(remaining - spin_guard);
+            }
+            while frame_start.elapsed() < engine::timing::FIXED_DT {
+                std::hint::spin_loop();
+            }
         }
     }
 

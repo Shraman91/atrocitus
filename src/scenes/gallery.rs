@@ -54,10 +54,11 @@ impl Scene for GalleryScene {
     ) -> SceneTransition {
         if !self.paused {
             let speed = match self.state_idx {
-                0 => 3.0, // gentle idle
-                1 => 8.0, // walk
-                2 => 10.0, // roll
-                3 | 4 => 7.0, // attacks
+                0 => 3.0,  // gentle idle
+                1 => 8.0,  // walk
+                2 => 13.0, // run
+                3 => 11.0, // roll
+                4 | 5 => 7.5, // attacks
                 _ => 4.0,
             };
             self.anim_timer += dt * speed;
@@ -105,7 +106,7 @@ impl Scene for GalleryScene {
             }
         }
 
-        // Direct animation state selection (1..=7)
+        // Direct animation state selection (1..=8)
         if input.just_pressed(VirtualKey::Char('1')) { self.state_idx = 0; }
         if input.just_pressed(VirtualKey::Char('2')) { self.state_idx = 1; }
         if input.just_pressed(VirtualKey::Char('3')) { self.state_idx = 2; }
@@ -113,10 +114,11 @@ impl Scene for GalleryScene {
         if input.just_pressed(VirtualKey::Char('5')) { self.state_idx = 4; }
         if input.just_pressed(VirtualKey::Char('6')) { self.state_idx = 5; }
         if input.just_pressed(VirtualKey::Char('7')) { self.state_idx = 6; }
+        if input.just_pressed(VirtualKey::Char('8')) { self.state_idx = 7; }
 
         // Tab cycles state forward
         if input.just_pressed(VirtualKey::Tab) {
-            self.state_idx = (self.state_idx + 1) % 7;
+            self.state_idx = (self.state_idx + 1) % 8;
         }
 
         SceneTransition::None
@@ -152,12 +154,13 @@ impl Scene for GalleryScene {
 
         let state_names = [
             "1: Idle (Breathing)",
-            "2: Walk (Movement)",
-            "3: Roll / Dodge / Scurry",
-            "4: LMB (Primary Attack)",
-            "5: RMB (Secondary Skill)",
-            "6: Hit (Damage Flinch)",
-            "7: Death (Defeat / Collapse)",
+            "2: Walk (Measured Pace)",
+            "3: Run (Dynamic Stride)",
+            "4: Roll / Dodge / Scurry",
+            "5: LMB (Primary Attack)",
+            "6: RMB (Secondary Skill)",
+            "7: Hit (Damage Flinch)",
+            "8: Death (Defeat / Collapse)",
         ];
 
         let cur_char = characters[self.character_idx];
@@ -182,7 +185,7 @@ impl Scene for GalleryScene {
         };
 
         let pause_tag = if self.paused { " [PAUSED]" } else { "" };
-        let state_header = format!("[1-7/Tab] {}   |   [W/S] Dir: {}{}", state_names[self.state_idx], dir_str, pause_tag);
+        let state_header = format!("[1-8/Tab] {}   |   [W/S] Dir: {}{}", state_names[self.state_idx], dir_str, pause_tag);
         let state_hx = px + (pw.saturating_sub(state_header.len())) / 2;
         ui.print(state_hx, py + 2, &state_header, Palette::TEXT_GOLD, bg);
 
@@ -222,8 +225,9 @@ impl Scene for GalleryScene {
         fb.draw_rect(center_x - 16, pedestal_pixel_y - 1, 32, 1, Palette::STONE_WARM_MID, true);
         fb.draw_ellipse(center_x, pedestal_pixel_y - 1, 12, 3, Color::rgba(4, 5, 10, 150));
 
-        // Soft atmospheric ambient glow behind the character
-        fb.draw_circle(center_x, pedestal_pixel_y - 16, 24, Color::rgba(255, 210, 140, 22), false);
+        // Soft atmospheric spotlight glow behind the character for clear silhouette readability
+        fb.draw_circle(center_x, pedestal_pixel_y - 16, 26, Color::rgba(255, 210, 140, 28), false);
+        fb.draw_circle(center_x, pedestal_pixel_y - 16, 18, Color::rgba(130, 155, 200, 32), true);
 
         // Standardized anchor calculations for humanoid (18x30)
         let render_x = center_x - 9;
@@ -237,10 +241,11 @@ impl Scene for GalleryScene {
                 let sp = match self.state_idx {
                     0 => &bank.body_idle[self.dir_idx][(t as usize) % 4],
                     1 => &bank.body_walk[self.dir_idx][(t as usize) % 6],
-                    2 => &bank.body_roll[self.dir_idx][(t as usize) % 7],
-                    3 => &bank.body_lmb[self.dir_idx][(t as usize) % 4],
-                    4 => &bank.body_rmb[self.dir_idx][(t as usize) % 4],
-                    5 => &bank.body_hit[self.dir_idx],
+                    2 => &bank.body_run[self.dir_idx][(t as usize) % 6],
+                    3 => &bank.body_roll[self.dir_idx][(t as usize) % 7],
+                    4 => &bank.body_lmb[self.dir_idx][(t as usize) % 4],
+                    5 => &bank.body_rmb[self.dir_idx][(t as usize) % 4],
+                    6 => &bank.body_hit[self.dir_idx],
                     _ => &bank.body_death,
                 };
                 sp.draw(fb, render_x, render_y, false);
@@ -257,8 +262,12 @@ impl Scene for GalleryScene {
 
                 if let Some(gear_set) = bank.get_class_gear(class_kind) {
                     match self.state_idx {
-                        0 => {
-                            let body = &bank.body_idle[self.dir_idx][(t as usize) % 4];
+                        0..=2 => {
+                            let body = match self.state_idx {
+                                0 => &bank.body_idle[self.dir_idx][(t as usize) % 4],
+                                1 => &bank.body_walk[self.dir_idx][(t as usize) % 6],
+                                _ => &bank.body_run[self.dir_idx][(t as usize) % 6],
+                            };
                             let gear_sprites = [
                                 Some(&gear_set.head[self.dir_idx]),
                                 Some(&gear_set.torso[self.dir_idx]),
@@ -269,31 +278,19 @@ impl Scene for GalleryScene {
                             ];
                             dummy_gear.draw_composite(fb, body, &gear_sprites, render_x, render_y, dir, false);
                         }
-                        1 => {
-                            let body = &bank.body_walk[self.dir_idx][(t as usize) % 6];
-                            let gear_sprites = [
-                                Some(&gear_set.head[self.dir_idx]),
-                                Some(&gear_set.torso[self.dir_idx]),
-                                gear_set.cape[self.dir_idx].as_ref(),
-                                gear_set.main_hand[self.dir_idx].as_ref(),
-                                gear_set.off_hand[self.dir_idx].as_ref(),
-                                gear_set.accessory[self.dir_idx].as_ref(),
-                            ];
-                            dummy_gear.draw_composite(fb, body, &gear_sprites, render_x, render_y, dir, false);
-                        }
-                        2 => {
+                        3 => {
                             let sp = &bank.body_roll[self.dir_idx][(t as usize) % 7];
                             sp.draw(fb, render_x, render_y, false);
                         }
-                        3 => {
+                        4 => {
                             let sp = &gear_set.lmb_frames[self.dir_idx][(t as usize) % 4];
                             sp.draw(fb, render_x, render_y, false);
                         }
-                        4 => {
+                        5 => {
                             let sp = &gear_set.rmb_frames[self.dir_idx][(t as usize) % 4];
                             sp.draw(fb, render_x, render_y, false);
                         }
-                        5 => {
+                        6 => {
                             let sp = &gear_set.hit_frame[self.dir_idx];
                             sp.draw(fb, render_x, render_y, false);
                         }
@@ -332,11 +329,11 @@ impl Scene for GalleryScene {
                 let s_y = pedestal_pixel_y - 20;
                 let sp = match self.state_idx {
                     0 => &bank.sludge_idle[(t as usize) % 4],
-                    1 => &bank.sludge_walk[(t as usize) % 4],
-                    2 => &bank.sludge_walk[1],
-                    3 => &bank.sludge_vomit_spit,
-                    4 => &bank.sludge_vomit_windup,
-                    5 => &bank.sludge_hit,
+                    1 | 2 => &bank.sludge_walk[(t as usize) % 4],
+                    3 => &bank.sludge_walk[1],
+                    4 => &bank.sludge_vomit_spit,
+                    5 => &bank.sludge_vomit_windup,
+                    6 => &bank.sludge_hit,
                     _ => &bank.sludge_death[(t as usize) % 3],
                 };
                 sp.draw(fb, s_x, s_y, false);
@@ -347,11 +344,11 @@ impl Scene for GalleryScene {
                 let s_y = pedestal_pixel_y - 25;
                 let sp = match self.state_idx {
                     0 => &bank.skeleton_idle[self.dir_idx][(t as usize) % 4],
-                    1 => &bank.skeleton_walk[self.dir_idx][(t as usize) % 4],
-                    2 => &bank.skeleton_walk[self.dir_idx][1],
-                    3 => &bank.skeleton_draw[self.dir_idx][2], // bow drawn with poison arrow
-                    4 => &bank.skeleton_release[self.dir_idx],
-                    5 => &bank.skeleton_hit[self.dir_idx],
+                    1 | 2 => &bank.skeleton_walk[self.dir_idx][(t as usize) % 4],
+                    3 => &bank.skeleton_walk[self.dir_idx][1],
+                    4 => &bank.skeleton_draw[self.dir_idx][2], // bow drawn with poison arrow
+                    5 => &bank.skeleton_release[self.dir_idx],
+                    6 => &bank.skeleton_hit[self.dir_idx],
                     _ => &bank.skeleton_death,
                 };
                 sp.draw(fb, s_x, s_y, false);
@@ -361,9 +358,9 @@ impl Scene for GalleryScene {
                 let f_x = center_x - 6;
                 let f_y = pedestal_pixel_y - 18;
                 let sp = match self.state_idx {
-                    3..=4 => &bank.fly_attack[(t as usize) % 2],
-                    5 => &bank.fly_hit,
-                    6 => &bank.fly_death,
+                    4..=5 => &bank.fly_attack[(t as usize) % 2],
+                    6 => &bank.fly_hit,
+                    7 => &bank.fly_death,
                     _ => &bank.fly_anim[(t as usize) % 2],
                 };
                 bank.fly_shadow.draw(fb, f_x, pedestal_pixel_y - 4, false);
@@ -374,9 +371,9 @@ impl Scene for GalleryScene {
                 let w_x = center_x - 6;
                 let w_y = pedestal_pixel_y - 8;
                 let sp = match self.state_idx {
-                    2..=4 => &bank.worm_lunge[(t as usize) % 2],
-                    5 => &bank.worm_hit,
-                    6 => &bank.worm_death,
+                    3..=5 => &bank.worm_lunge[(t as usize) % 2],
+                    6 => &bank.worm_hit,
+                    7 => &bank.worm_death,
                     _ => &bank.worm_anim[(t as usize) % 4],
                 };
                 sp.draw(fb, w_x, w_y, false);
@@ -386,13 +383,13 @@ impl Scene for GalleryScene {
         // Footer instructions - anchored at bottom of panel
         ui.print_centered(
             py + ph - 2,
-            "[A/D] Character (14)  [W/S] Direction  [1-7/Tab] Animation  [Space] Pause  [F4/ESC] Close",
+            "[A/D] Character (14)  ·  [W/S] Direction  ·  [1-8/Tab] Animation  ·  [Space] Pause  ·  [F4/Esc] Close",
             Palette::TEXT_GOLD,
             bg,
         );
         ui.print_centered(
             py + ph - 1,
-            "Pixel Standards: 1px Dark Outline | Cool Rim Illumination | 3-4 Tone Ramps",
+            "Clarity Standard: Crisp 1px Ink Outline  ·  Cool Rim Light  ·  High-Contrast Value Ramps",
             Palette::TEXT_MUTED,
             bg,
         );

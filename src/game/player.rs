@@ -13,12 +13,28 @@ use crate::engine::lighting::ShadowCaster;
 use std::f32::consts::PI;
 
 pub const PLAYER_WALK_SPEED: f32 = 56.0;
-pub const PLAYER_RUN_SPEED: f32 = 86.0;
+pub const PLAYER_RUN_SPEED: f32 = 90.0;
 pub const ROLL_DURATION: f32 = 0.38;
 pub const ROLL_COOLDOWN: f32 = 0.48;
 pub const ROLL_DISTANCE: f32 = 68.0;
 const BLOCK_FEEDBACK_DURATION: f32 = 0.8;
 const BLOCK_IMPACT_INTERVAL: f32 = 0.22;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MoveMode {
+    #[default]
+    Walk,
+    Run,
+}
+
+impl MoveMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Walk => "WALK",
+            Self::Run => "RUN",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerAttackKind {
@@ -36,6 +52,7 @@ pub struct Player {
     pub facing_angle: f32, // Continuous angle for 8-direction hysteresis
     pub is_moving: bool,
     pub is_running: bool,
+    pub move_mode: MoveMode,
     pub anim_timer: f32,
     pub anim_frame: usize,
     pub dust_timer: f32,
@@ -107,6 +124,7 @@ impl Player {
             facing_angle: std::f32::consts::FRAC_PI_2, // facing South initially
             is_moving: false,
             is_running: false,
+            move_mode: MoveMode::Walk,
             anim_timer: 0.0,
             anim_frame: 0,
             dust_timer: 0.0,
@@ -163,6 +181,14 @@ impl Player {
 
     pub fn set_class(&mut self, class: Option<ClassKind>) {
         self.equipped_class = class;
+    }
+
+    pub fn toggle_move_mode(&mut self) -> MoveMode {
+        self.move_mode = match self.move_mode {
+            MoveMode::Walk => MoveMode::Run,
+            MoveMode::Run => MoveMode::Walk,
+        };
+        self.move_mode
     }
 
     pub fn recovering_attack(&self) -> bool {
@@ -364,12 +390,45 @@ impl Player {
         combat_data: &CombatData,
         gear: &mut super::inventory::ForgeState,
     ) {
-        let (hits, shots) = (hitboxes.len(), projectiles.len());
-        self.armor_guard = if gear.wear < 100 { gear.guard } else { 0 };
-        self.update(
+        self.update_with_gear_in_view(
             dt,
             input,
             mouse_world,
+            None,
+            world,
+            projectiles,
+            puddles,
+            hitboxes,
+            floating_texts,
+            particles,
+            combat_data,
+            gear,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with_gear_in_view(
+        &mut self,
+        dt: f32,
+        input: &InputState,
+        mouse_world: (f32, f32),
+        view_control: Option<(f32, bool)>,
+        world: &World,
+        projectiles: &mut Vec<Projectile>,
+        puddles: &mut Vec<HazardPuddle>,
+        hitboxes: &mut Vec<Hitbox>,
+        floating_texts: &mut Vec<FloatingText>,
+        particles: &mut ParticleSystem,
+        combat_data: &CombatData,
+        gear: &mut super::inventory::ForgeState,
+    ) {
+        let (hits, shots) = (hitboxes.len(), projectiles.len());
+        self.armor_guard = if gear.wear < 100 { gear.guard } else { 0 };
+        self.update_internal(
+            dt,
+            input,
+            mouse_world,
+            view_control,
             world,
             projectiles,
             puddles,
@@ -400,6 +459,36 @@ impl Player {
         dt: f32,
         input: &InputState,
         mouse_world: (f32, f32),
+        world: &World,
+        projectiles: &mut Vec<Projectile>,
+        puddles: &mut Vec<HazardPuddle>,
+        hitboxes: &mut Vec<Hitbox>,
+        floating_texts: &mut Vec<FloatingText>,
+        particles: &mut ParticleSystem,
+        combat_data: &CombatData,
+    ) {
+        self.update_internal(
+            dt,
+            input,
+            mouse_world,
+            None,
+            world,
+            projectiles,
+            puddles,
+            hitboxes,
+            floating_texts,
+            particles,
+            combat_data,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_internal(
+        &mut self,
+        dt: f32,
+        input: &InputState,
+        mouse_world: (f32, f32),
+        view_control: Option<(f32, bool)>,
         world: &World,
         projectiles: &mut Vec<Projectile>,
         puddles: &mut Vec<HazardPuddle>,
@@ -514,18 +603,30 @@ impl Player {
             }
         }
 
-        // Mouse facing hysteresis
-        if !self.is_rolling && !self.is_attacking && input.mouse_ever_detected {
-            let aim_dx = mouse_world.0 - self.x;
-            let aim_dy = mouse_world.1 - self.y;
-            if aim_dx * aim_dx + aim_dy * aim_dy >= 144.0 {
-                let (new_dir, new_flip) = update_direction_hysteresis(
-                    aim_dx,
-                    aim_dy,
-                    &mut self.facing_angle,
-                );
-                self.dir4 = new_dir;
-                self.flip_x = new_flip;
+        // Player facing: mouse aim when actively aiming, or smooth keyboard turning in 3D view.
+        let use_mouse_aim = view_control.map_or(input.mouse_ever_detected, |(_, active)| active);
+        if !self.is_rolling && !self.is_attacking {
+            if use_mouse_aim && input.mouse_ever_detected {
+                let aim_dx = mouse_world.0 - self.x;
+                let aim_dy = mouse_world.1 - self.y;
+                if aim_dx * aim_dx + aim_dy * aim_dy >= 144.0 {
+                    let (new_dir, new_flip) = update_direction_hysteresis(
+                        aim_dx,
+                        aim_dy,
+                        &mut self.facing_angle,
+                    );
+                    self.dir4 = new_dir;
+                    self.flip_x = new_flip;
+                }
+            } else if view_control.is_some() {
+                let (raw_x, _) = input.movement_vector();
+                if raw_x.abs() > 0.01 {
+                    let turn_rate = 2.55;
+                    self.facing_angle = wrap_angle(self.facing_angle + raw_x * turn_rate * dt);
+                    let (new_dir, new_flip) = direction_from_angle(self.facing_angle);
+                    self.dir4 = new_dir;
+                    self.flip_x = new_flip;
+                }
             }
         }
 
@@ -535,7 +636,7 @@ impl Player {
         let aim_dx = mouse_world.0 - self.x;
         let aim_dy = mouse_world.1 - self.y;
         let aim_dist_sq = aim_dx * aim_dx + aim_dy * aim_dy;
-        let (aim_norm, aim_angle) = if input.mouse_ever_detected && aim_dist_sq >= 36.0 {
+        let (aim_norm, aim_angle) = if use_mouse_aim && input.mouse_ever_detected && aim_dist_sq >= 36.0 {
             let d = aim_dist_sq.sqrt();
             ((aim_dx / d, aim_dy / d), aim_dy.atan2(aim_dx))
         } else {
@@ -946,14 +1047,23 @@ impl Player {
             self.roll_timer = ROLL_DURATION;
             self.roll_cooldown = ROLL_COOLDOWN;
 
-            let (key_dx, key_dy) = input.movement_vector();
+            let (raw_dx, raw_dy) = input.movement_vector();
+            let (move_dx, move_dy) = match view_control {
+                Some((yaw, false)) if raw_dx.abs() > 0.01 && raw_dy.abs() < 0.01 => {
+                    // Keyboard-only turn in 3D view: steer along facing/turn arc.
+                    let right = (yaw.cos(), yaw.sin());
+                    (right.0 * raw_dx, right.1 * raw_dx)
+                }
+                Some((yaw, _)) => camera_relative_move(raw_dx, raw_dy, yaw),
+                None => (raw_dx, raw_dy),
+            };
             let aim_len_sq = aim_dx * aim_dx + aim_dy * aim_dy;
 
-            if input.mouse_ever_detected && aim_len_sq >= 144.0 {
+            if use_mouse_aim && input.mouse_ever_detected && aim_len_sq >= 144.0 {
                 let aim_len = aim_len_sq.sqrt();
                 self.roll_dir = (aim_dx / aim_len, aim_dy / aim_len);
-            } else if key_dx != 0.0 || key_dy != 0.0 {
-                self.roll_dir = (key_dx, key_dy);
+            } else if move_dx != 0.0 || move_dy != 0.0 {
+                self.roll_dir = (move_dx, move_dy);
             } else {
                 self.roll_dir = (self.facing_angle.cos(), self.facing_angle.sin());
             }
@@ -1005,9 +1115,41 @@ impl Player {
             }
         }
 
-        // Movement with smooth acceleration & deceleration
-        let (key_dx, key_dy) = input.movement_vector();
-        self.is_running = input.is_held(VirtualKey::Shift);
+        // Movement with smooth acceleration & deceleration (camera-relative in 3D view)
+        let (raw_dx, raw_dy) = input.movement_vector();
+        let (key_dx, key_dy) = match view_control {
+            Some((yaw, false)) => {
+                // When keyboard-turning in 3D, W/S move forward/back along player's facing direction
+                // while A/D gently turn and arc slightly so turning feels natural.
+                let forward = (self.facing_angle.cos(), self.facing_angle.sin());
+                let right = (yaw.cos(), yaw.sin());
+                let strafe = raw_dx * 0.35;
+                let fwd = -raw_dy;
+                let vx = forward.0 * fwd + right.0 * strafe;
+                let vy = forward.1 * fwd + right.1 * strafe;
+                let len = vx.hypot(vy);
+                if len > 1.0 { (vx / len, vy / len) } else { (vx, vy) }
+            }
+            Some((yaw, true)) => camera_relative_move(raw_dx, raw_dy, yaw),
+            None => (raw_dx, raw_dy),
+        };
+        // Toggle Walk / Run pace mode cleanly with [R]
+        if input.just_pressed(VirtualKey::R) {
+            let mode = self.toggle_move_mode();
+            floating_texts.push(FloatingText::new(
+                self.x,
+                self.y - 30.0,
+                if mode == MoveMode::Run { "PACE: RUN" } else { "PACE: WALK" },
+                if mode == MoveMode::Run { Palette::TEXT_GOLD } else { Palette::TEXT_MUTED },
+                0.85,
+            ));
+        }
+
+        let shift_held = input.is_held(VirtualKey::Shift);
+        self.is_running = match self.move_mode {
+            MoveMode::Walk => shift_held,
+            MoveMode::Run => !shift_held,
+        };
 
         let mut max_speed = if self.is_running {
             PLAYER_RUN_SPEED
@@ -1024,8 +1166,8 @@ impl Player {
         let target_vx = key_dx * max_speed;
         let target_vy = key_dy * max_speed;
 
-        let accel_rate = max_speed / 0.07;
-        let decel_rate = max_speed / 0.04;
+        let accel_rate = max_speed / 0.08;
+        let decel_rate = max_speed / 0.05;
 
         let rate_x = if target_vx.abs() > self.vx.abs() { accel_rate } else { decel_rate };
         let rate_y = if target_vy.abs() > self.vy.abs() { accel_rate } else { decel_rate };
@@ -1054,12 +1196,14 @@ impl Player {
                 self.vy = 0.0;
             }
 
-            let anim_speed_factor = (current_speed / PLAYER_WALK_SPEED).clamp(0.5, 2.0);
-            self.anim_timer += dt * 9.0 * anim_speed_factor;
+            let base_fps = if self.is_running { 13.0 } else { 8.0 };
+            let speed_ref = if self.is_running { PLAYER_RUN_SPEED } else { PLAYER_WALK_SPEED };
+            let anim_speed_factor = (current_speed / speed_ref).clamp(0.55, 1.5);
+            self.anim_timer += dt * base_fps * anim_speed_factor;
             self.anim_frame = (self.anim_timer as usize) % 6;
 
             self.dust_timer += dt;
-            let dust_interval = if self.is_running { 0.15 } else { 0.25 };
+            let dust_interval = if self.is_running { 0.11 } else { 0.24 };
             if self.dust_timer > dust_interval {
                 self.dust_timer = 0.0;
                 particles.spawn_dust(self.x + if self.flip_x { 2.0 } else { -2.0 }, self.y);
@@ -1072,6 +1216,17 @@ impl Player {
     }
 
     pub fn draw(&self, fb: &mut Framebuffer, bank: &SpriteBank, cam_x: i32, cam_y: i32) {
+        self.draw_in_view(fb, bank, cam_x, cam_y, 0.0);
+    }
+
+    pub fn draw_in_view(
+        &self,
+        fb: &mut Framebuffer,
+        bank: &SpriteBank,
+        cam_x: i32,
+        cam_y: i32,
+        view_yaw: f32,
+    ) {
         let draw_x = (self.x - 9.0).round() as i32 - cam_x;
         let draw_y = (self.y - 28.0).round() as i32 - cam_y;
 
@@ -1080,12 +1235,18 @@ impl Player {
         let shadow_cy = draw_y + 28;
         fb.draw_ellipse(shadow_cx, shadow_cy, 7, 3, Color::rgba(5, 6, 12, 140));
 
+        let (draw_dir, draw_flip) = if view_yaw.abs() > 0.001 {
+            direction_from_angle(wrap_angle(self.facing_angle - view_yaw))
+        } else {
+            (self.dir4, self.flip_x)
+        };
+
         // Draw death collapse
         if self.is_dead {
             if let Some(gear_set) = self.equipped_class.and_then(|c| bank.get_class_gear(c)) {
-                gear_set.death_frame.draw(fb, draw_x, draw_y, self.flip_x);
+                gear_set.death_frame.draw(fb, draw_x, draw_y, draw_flip);
             } else {
-                bank.body_idle[0][0].draw(fb, draw_x, draw_y, self.flip_x);
+                bank.body_idle[0][0].draw(fb, draw_x, draw_y, draw_flip);
             }
             return;
         }
@@ -1110,7 +1271,7 @@ impl Player {
             body.draw_alpha(fb, g_sx, g_sy, gflip, alpha);
         }
 
-        let dir_idx = match self.dir4 {
+        let dir_idx = match draw_dir {
             Direction4::South => 0,
             Direction4::North => 1,
             Direction4::East => 2,
@@ -1127,36 +1288,51 @@ impl Player {
         } else if self.is_attacking {
             let f = ((1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0)) * 4.0) as usize % 4;
             &bank.body_lmb[dir_idx][f]
+        } else if self.is_moving && self.is_running {
+            &bank.body_run[dir_idx][self.anim_frame % 6]
         } else if self.is_moving {
             &bank.body_walk[dir_idx][self.anim_frame % 6]
         } else {
             &bank.body_idle[dir_idx][self.anim_frame % 4]
         };
 
-        // Cosmetic i-frame glow during roll
+        // Class-accented i-frame glow & speed smear arc during dodge roll
         if self.is_rolling {
-            let glow_alpha = ((self.roll_timer / ROLL_DURATION) * 70.0) as u8;
-            let glow_col = Color::rgba(255, 230, 180, glow_alpha);
+            let life = (self.roll_timer / ROLL_DURATION).clamp(0.0, 1.0);
+            let accent = self
+                .equipped_class
+                .as_ref()
+                .map_or(Palette::BONFIRE_YELLOW, ClassKind::accent_color);
+            let glow_col = Color::rgba(accent.r, accent.g, accent.b, (life * 92.0) as u8);
+            let core_col = Color::rgba(255, 245, 220, (life * 115.0) as u8);
             fb.draw_circle(shadow_cx, shadow_cy - 12, 12, glow_col, false);
-            body_sprite.draw(fb, draw_x, draw_y, self.flip_x);
+            let back_ang = (self.roll_dir.1.atan2(self.roll_dir.0)) - view_yaw + PI;
+            for step in -2i32..=2 {
+                let a = back_ang + step as f32 * 0.25;
+                let px = (shadow_cx as f32 + a.cos() * 11.0).round() as i32;
+                let py = ((shadow_cy - 12) as f32 + a.sin() * 9.0).round() as i32;
+                fb.set_pixel_blend(px, py, core_col);
+            }
+            body_sprite.draw(fb, draw_x, draw_y, draw_flip);
             return;
         }
 
         // Dedicated Blocking Stance & Frontal Defensive Barrier Arc
         if self.is_blocking {
             if let Some(gear_set) = self.equipped_class.and_then(|class| bank.get_class_gear(class)) {
-                gear_set.block_frame[dir_idx].draw(fb, draw_x, draw_y, self.flip_x);
+                gear_set.block_frame[dir_idx].draw(fb, draw_x, draw_y, draw_flip);
             } else {
-                bank.body_block[dir_idx].draw(fb, draw_x, draw_y, self.flip_x);
+                bank.body_block[dir_idx].draw(fb, draw_x, draw_y, draw_flip);
             }
 
-            // Draw Frontal Shield Barrier Arc in facing aim direction
+            // Draw Frontal Shield Barrier Arc in facing aim direction (rotated by view_yaw)
             let shield_cx = self.x - cam_x as f32;
             let shield_cy = (self.y - 12.0) - cam_y as f32;
             let r = 16.0;
+            let barrier_angle = self.facing_angle - view_yaw;
 
             for step in -3i32..=3i32 {
-                let ang = self.facing_angle + (step as f32 * 0.22);
+                let ang = barrier_angle + (step as f32 * 0.22);
                 let px = (shield_cx + ang.cos() * r).round() as i32;
                 let py = (shield_cy + ang.sin() * r).round() as i32;
 
@@ -1185,14 +1361,14 @@ impl Player {
         // Layered gear composite rendering
         if let Some(gear_set) = self.equipped_class.and_then(|class| bank.get_class_gear(class)) {
             if self.flinch_timer > 0.0 {
-                gear_set.hit_frame[dir_idx].draw(fb, draw_x, draw_y, self.flip_x);
+                gear_set.hit_frame[dir_idx].draw(fb, draw_x, draw_y, draw_flip);
                 return;
             }
             if self.is_attacking {
                 let f = ((1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0)) * 4.0) as usize % 4;
-                gear_set.lmb_frames[dir_idx][f].draw(fb, draw_x, draw_y, self.flip_x);
+                gear_set.lmb_frames[dir_idx][f].draw(fb, draw_x, draw_y, draw_flip);
 
-                self.draw_attack_trail(fb, cam_x, cam_y);
+                self.draw_attack_trail(fb, cam_x, cam_y, view_yaw);
                 return;
             }
 
@@ -1210,8 +1386,8 @@ impl Player {
                 &gear_sprites,
                 draw_x,
                 draw_y,
-                self.dir4,
-                self.flip_x,
+                draw_dir,
+                draw_flip,
             );
             return;
         }
@@ -1224,37 +1400,91 @@ impl Player {
             &empty_gear,
             draw_x,
             draw_y,
-            self.dir4,
-            self.flip_x,
+            draw_dir,
+            draw_flip,
         );
 
         if self.is_attacking {
-            self.draw_attack_trail(fb, cam_x, cam_y);
+            self.draw_attack_trail(fb, cam_x, cam_y, view_yaw);
         }
     }
 
-    fn draw_attack_trail(&self, fb: &mut Framebuffer, cam_x: i32, cam_y: i32) {
+    fn draw_attack_trail(&self, fb: &mut Framebuffer, cam_x: i32, cam_y: i32, view_yaw: f32) {
         let Some((reach, spread)) = self.melee_arc else { return };
         let progress = 1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0);
-        if !(0.30..=0.68).contains(&progress) { return; }
+        if !(0.24..=0.76).contains(&progress) { return; }
 
         let (x, y) = (self.x - cam_x as f32, self.y - 12.0 - cam_y as f32);
-        let (rim, core) = if self.equipped_class == Some(ClassKind::Knight) {
-            (Color::rgba(255, 215, 80, 200), Color::rgba(250, 252, 255, 240))
-        } else {
-            (Color::rgba(160, 190, 230, 160), Color::rgba(245, 248, 255, 220))
+        let (rim, core, glow) = match self.equipped_class {
+            Some(ClassKind::Knight) => (
+                Color::rgba(255, 215, 80, 215),
+                Color::rgba(255, 252, 235, 250),
+                Color::rgba(255, 160, 45, 145),
+            ),
+            Some(ClassKind::Assassin) => (
+                Color::rgba(240, 72, 76, 210),
+                Color::rgba(255, 240, 240, 245),
+                Color::rgba(179, 45, 46, 130),
+            ),
+            Some(ClassKind::Hunter) => (
+                Color::rgba(218, 178, 112, 205),
+                Color::rgba(252, 250, 240, 245),
+                Color::rgba(145, 120, 82, 125),
+            ),
+            _ => (
+                Color::rgba(145, 195, 245, 185),
+                Color::rgba(245, 250, 255, 235),
+                Color::rgba(88, 166, 255, 120),
+            ),
         };
-        let sweep = (progress - 0.30) / 0.38;
-        for step in -4i32..=4 {
-            let fraction = (step as f32 / 10. + sweep * 1.3 - 0.65).clamp(-1., 1.);
-            let angle = self.attack_angle + fraction * spread;
-            let outer = reach - step.abs() as f32 * 0.55;
-            for (radius, color) in [(outer, core), (outer - 1.4, rim)] {
+        let sweep = (progress - 0.24) / 0.52;
+        let base_angle = self.attack_angle - view_yaw;
+        for step in -6i32..=6 {
+            let fraction = (step as f32 / 12. + sweep * 1.45 - 0.72).clamp(-1., 1.);
+            let angle = base_angle + fraction * spread;
+            let taper = 1. - (step.abs() as f32 / 7.5);
+            let outer = reach - step.abs() as f32 * 0.45;
+            for (radius, color) in [(outer, core), (outer - 1.3 * taper, rim), (outer - 2.6 * taper, glow)] {
                 let sx = (x + angle.cos() * radius).round() as i32;
                 let sy = (y + angle.sin() * radius).round() as i32;
                 fb.set_pixel_blend(sx, sy, color);
             }
         }
+    }
+}
+
+pub(crate) fn wrap_angle(mut angle: f32) -> f32 {
+    while angle < -PI {
+        angle += std::f32::consts::TAU;
+    }
+    while angle > PI {
+        angle -= std::f32::consts::TAU;
+    }
+    angle
+}
+
+pub(crate) fn camera_relative_move(raw_dx: f32, raw_dy: f32, yaw: f32) -> (f32, f32) {
+    let forward = (yaw.sin(), -yaw.cos());
+    let right = (yaw.cos(), yaw.sin());
+    let fwd = -raw_dy;
+    let mx = forward.0 * fwd + right.0 * raw_dx;
+    let my = forward.1 * fwd + right.1 * raw_dx;
+    let len = mx.hypot(my);
+    if len > 1.0 { (mx / len, my / len) } else { (mx, my) }
+}
+
+fn direction_from_angle(angle: f32) -> (Direction4, bool) {
+    let mut deg = angle.to_degrees();
+    if deg < 0.0 {
+        deg += 360.0;
+    }
+    match deg {
+        d if (22.5..67.5).contains(&d) => (Direction4::SouthEast, false),
+        d if (67.5..112.5).contains(&d) => (Direction4::South, false),
+        d if (112.5..157.5).contains(&d) => (Direction4::SouthEast, true),
+        d if (157.5..247.5).contains(&d) => (Direction4::East, true),
+        d if (247.5..292.5).contains(&d) => (Direction4::North, false),
+        _ => (Direction4::East, false),
     }
 }
 
@@ -1460,12 +1690,60 @@ mod tests {
         player.attack_timer = player.attack_duration * 0.5; // mid-swing
         player.draw(&mut fb, &bank, 0, 0);
 
-        // 3. Test walk cycle stride rendering across 6 frames
+        // 3. Test walk, run, and roll cycle rendering
         player.is_attacking = false;
         player.is_moving = true;
+        player.is_running = false;
         for f in 0..6 {
             player.anim_frame = f;
             player.draw(&mut fb, &bank, 0, 0);
         }
+        player.is_running = true;
+        for f in 0..6 {
+            player.anim_frame = f;
+            player.draw(&mut fb, &bank, 0, 0);
+        }
+        player.is_rolling = true;
+        for f in 0..7 {
+            player.anim_frame = f;
+            player.draw(&mut fb, &bank, 0, 0);
+        }
+    }
+
+    #[test]
+    fn walk_and_run_toggle_changes_pace_and_shift_swaps_temporarily() {
+        let area = crate::game::world::ForestAreaConfig::fallback_default();
+        let world = World::build_forest_part(&area.parts[0]);
+        let data = CombatData::default();
+        let mut walk_p = Player::with_stats(220., 240., &data);
+        let mut run_p = Player::with_stats(220., 240., &data);
+        let mut shots = Vec::new();
+        let mut puddles = Vec::new();
+        let mut hits = Vec::new();
+        let mut text = Vec::new();
+        let mut particles = ParticleSystem::new(16);
+
+        let mut toggle = InputState::new();
+        toggle.press_key_for_test(VirtualKey::R);
+        run_p.update(1. / 60., &toggle, (220., 240.), &world, &mut shots, &mut puddles, &mut hits, &mut text, &mut particles, &data);
+        assert_eq!(run_p.move_mode, MoveMode::Run);
+        assert_eq!(walk_p.move_mode, MoveMode::Walk);
+
+        let mut hold_d = InputState::new();
+        hold_d.press_key_for_test(VirtualKey::D);
+        for _ in 0..20 {
+            walk_p.update(1. / 60., &hold_d, (220., 240.), &world, &mut shots, &mut puddles, &mut hits, &mut text, &mut particles, &data);
+            run_p.update(1. / 60., &hold_d, (220., 240.), &world, &mut shots, &mut puddles, &mut hits, &mut text, &mut particles, &data);
+        }
+        assert!(run_p.is_running);
+        assert!(!walk_p.is_running);
+        assert!(run_p.x > walk_p.x + 6.0, "run mode must move faster than walk mode");
+
+        // Holding Shift in Run mode temporarily drops to Walk pace.
+        let mut hold_d_shift = InputState::new();
+        hold_d_shift.press_key_for_test(VirtualKey::D);
+        hold_d_shift.press_key_for_test(VirtualKey::Shift);
+        run_p.update(1. / 60., &hold_d_shift, (220., 240.), &world, &mut shots, &mut puddles, &mut hits, &mut text, &mut particles, &data);
+        assert!(!run_p.is_running);
     }
 }
