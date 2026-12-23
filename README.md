@@ -33,7 +33,7 @@ Use **B** to open the backpack and **Enter** to use the selected consumable. Wit
 
 ## Key Systems
 - **Fluid WASD Movement & Mouse Aiming**: WASD provides smooth acceleration ($\sim 0.12\text{s}$) and deceleration ($\sim 0.08\text{s}$) with separate X/Y wall collision sliding. The mouse continuously aims player facing with 8-direction hysteresis buffer.
-- **Eased Dodge Roll**: Right-Click or Space triggers an ease-out roll toward the mouse cursor covering $\sim 65\text{px}$ over $0.45\text{s}$, with invulnerability glow, motion blur ghost trails, $0.8\text{s}$ cooldown, and input buffering during the final $100\text{ms}$.
+- **Eased Dodge Roll**: Space triggers an ease-out roll along the held WASD direction (or facing direction when idle) covering $\sim 65\text{px}$ over $0.45\text{s}$, with invulnerability glow, motion blur ghost trails, $0.8\text{s}$ cooldown, and input buffering during the final $100\text{ms}$.
 - **The Ashen Colosseum Hub & 4 Interactive NPCs**:
   - **The Veiled Firekeeper**: Choose your class / mantle (Knight, Mage, Assassin, Hunter, Alchemist) with warm amber aura.
   - **Blacksmith Valen**: Forging & upgrade station with hammer animation and glowing forge coals.
@@ -56,7 +56,7 @@ Use **B** to open the backpack and **Enter** to use the selected consumable. Wit
 | **Mouse Cursor** | Aim Character Facing (Continuous 8-directional hysteresis) |
 | **LMB** | Primary Attack / UI Selection |
 | **RMB** | Class Secondary Ability (Block, Nova, Shadowstep, Flintlock, Eye) |
-| **Space** | Eased Dodge Roll toward Cursor (i-frame glow + ghost trails) |
+| **Space** | Eased Dodge Roll in WASD Direction (i-frame glow + ghost trails) |
 | **E** / **Left-Click** | Interact with NPCs, Bonfire, Gate / Consume Corpse (Mage) |
 | **M** | Toggle Colosseum Map (Fog-of-war & entity radar) |
 | **B** | Toggle Backpack / Inventory (5×4 grid & gear inspection) |

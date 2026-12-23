@@ -674,7 +674,7 @@ ForestAreaConfig(
                 prompt: "Traverse Fog Wall to The Gloomwood Deep",
             )),
             stage_center: Some((240.0, 150.0)),
-            stage_radius: Some(68.0),
+            stage_radius: Some(92.0),
             trails: [
                 [(240.0, 325.0), (240.0, 278.0), (240.0, 222.0)],
                 [(240.0, 273.0), (173.0, 266.0), (102.0, 243.0), (75.0, 165.0), (62.0, 163.0), (68.0, 139.0), (108.0, 103.0), (155.0, 57.0), (240.0, 48.0), (240.0, 24.0)],
@@ -690,25 +690,25 @@ ForestAreaConfig(
             ],
             torches: [
                 // Roaring castle wall braziers casting violet/amber illumination
-                (x: 160.0, y: 100.0, radius: 56.0, intensity: 0.95, color: (255, 140, 40), flicker: 0.09),
-                (x: 320.0, y: 100.0, radius: 56.0, intensity: 0.95, color: (255, 140, 40), flicker: 0.09),
-                (x: 160.0, y: 200.0, radius: 56.0, intensity: 0.95, color: (255, 140, 40), flicker: 0.09),
-                (x: 320.0, y: 200.0, radius: 56.0, intensity: 0.95, color: (255, 140, 40), flicker: 0.09),
+                (x: 137.0, y: 96.0, radius: 68.0, intensity: 0.95, color: (255, 140, 40), flicker: 0.09),
+                (x: 343.0, y: 96.0, radius: 68.0, intensity: 0.95, color: (255, 140, 40), flicker: 0.09),
+                (x: 137.0, y: 208.0, radius: 68.0, intensity: 0.95, color: (255, 140, 40), flicker: 0.09),
+                (x: 343.0, y: 208.0, radius: 68.0, intensity: 0.95, color: (255, 140, 40), flicker: 0.09),
                 (x: 90.0, y: 180.0, radius: 48.0, intensity: 0.85, color: (230, 120, 50), flicker: 0.08),
                 (x: 390.0, y: 180.0, radius: 48.0, intensity: 0.85, color: (230, 120, 50), flicker: 0.08),
                 // Center stage spotlight
-                (x: 240.0, y: 150.0, radius: 54.0, intensity: 0.75, color: (180, 195, 245), flicker: 0.04),
+                (x: 240.0, y: 150.0, radius: 72.0, intensity: 0.75, color: (180, 195, 245), flicker: 0.04),
                 (x: 535.0, y: 278.0, radius: 42.0, intensity: 0.82, color: (255, 148, 73), flicker: 0.045),
                 (x: 580.0, y: 112.0, radius: 42.0, intensity: 0.82, color: (148, 165, 213), flicker: 0.045),
             ],
             props: [
-                // Grand Gothic Castle Columns flanking stage
-                (x: 170, y: 95, prop_type: CastlePillar),
-                (x: 310, y: 95, prop_type: CastlePillar),
-                (x: 170, y: 205, prop_type: CastlePillar),
-                (x: 310, y: 205, prop_type: CastlePillar),
-                (x: 135, y: 150, prop_type: CastlePillar),
-                (x: 345, y: 150, prop_type: CastlePillar),
+                // Grand Gothic Castle Columns flanking expanded stage
+                (x: 140, y: 48, prop_type: CastlePillar),
+                (x: 320, y: 48, prop_type: CastlePillar),
+                (x: 140, y: 182, prop_type: CastlePillar),
+                (x: 320, y: 182, prop_type: CastlePillar),
+                (x: 112, y: 112, prop_type: CastlePillar),
+                (x: 348, y: 112, prop_type: CastlePillar),
 
                 // Rampart Columns in Armory & Bastion
                 (x: 80, y: 120, prop_type: CastlePillar),
@@ -717,22 +717,22 @@ ForestAreaConfig(
                 (x: 400, y: 240, prop_type: CastlePillar),
 
                 // Gothic Gargoyles perched on plinths
-                (x: 185, y: 85, prop_type: GargoyleStatue),
-                (x: 295, y: 85, prop_type: GargoyleStatue),
-                (x: 185, y: 215, prop_type: GargoyleStatue),
-                (x: 295, y: 215, prop_type: GargoyleStatue),
+                (x: 164, y: 44, prop_type: GargoyleStatue),
+                (x: 296, y: 44, prop_type: GargoyleStatue),
+                (x: 164, y: 208, prop_type: GargoyleStatue),
+                (x: 296, y: 208, prop_type: GargoyleStatue),
 
                 // Roaring Castle Standing Braziers
-                (x: 160, y: 100, prop_type: CastleBrazier),
-                (x: 320, y: 100, prop_type: CastleBrazier),
-                (x: 160, y: 200, prop_type: CastleBrazier),
-                (x: 320, y: 200, prop_type: CastleBrazier),
+                (x: 129, y: 72, prop_type: CastleBrazier),
+                (x: 335, y: 72, prop_type: CastleBrazier),
+                (x: 129, y: 184, prop_type: CastleBrazier),
+                (x: 335, y: 184, prop_type: CastleBrazier),
 
                 // Royal Crimson Crest Banners
-                (x: 110, y: 80, prop_type: CastleBanner),
-                (x: 370, y: 80, prop_type: CastleBanner),
-                (x: 110, y: 220, prop_type: CastleBanner),
-                (x: 370, y: 220, prop_type: CastleBanner),
+                (x: 98, y: 68, prop_type: CastleBanner),
+                (x: 382, y: 68, prop_type: CastleBanner),
+                (x: 98, y: 222, prop_type: CastleBanner),
+                (x: 382, y: 222, prop_type: CastleBanner),
                 (x: 35, y: 134, prop_type: WeaponRack),
                 (x: 68, y: 132, prop_type: CastleBanner),
                 (x: 407, y: 129, prop_type: GargoyleStatue),

@@ -19,6 +19,10 @@ const SWEEP_INNER_RADIUS: f32 = 12.0;
 const SWEEP_OUTER_RADIUS: f32 = 54.0;
 const SWEEP_OUTER_EXPOSED: f32 = 58.0;
 const SWEEP_HALF_ANGLE: f32 = 1.13; // ~65 deg each side (~130 deg total arc)
+const CAM_DEADZONE: f32 = 0.16;
+const CAM_FOLLOW_RATE: f32 = 1.65;
+const CAM_MAX_YAW_SPEED: f32 = 1.25;
+const DEFAULT_STAGE_RADIUS: f32 = 92.0;
 
 #[derive(Default, PartialEq, Eq)]
 pub(super) enum Phase {
@@ -430,12 +434,16 @@ impl View {
 
         let mut best_t = f32::INFINITY;
         let mut best_u = 0.;
+        let min_t = (eye_dist - 24.).max(2.);
 
-        // North & South walls
+        // North & South walls (skip backfaces so looking inward past a near wall stays clear)
         if dir.1.abs() > 1e-5 {
-            for wy in [min_y, max_y] {
+            for (wy, outward_sign) in [(min_y, -1.0_f32), (max_y, 1.0_f32)] {
+                if dir.1 * outward_sign <= 0. {
+                    continue;
+                }
                 let t = (wy - eye.1) / dir.1;
-                if t > 2. && t < best_t {
+                if t > min_t && t < best_t {
                     let wx = eye.0 + t * dir.0;
                     if (min_x..=max_x).contains(&wx) {
                         best_t = t;
@@ -446,9 +454,12 @@ impl View {
         }
         // West & East walls
         if dir.0.abs() > 1e-5 {
-            for wx in [min_x, max_x] {
+            for (wx, outward_sign) in [(min_x, -1.0_f32), (max_x, 1.0_f32)] {
+                if dir.0 * outward_sign <= 0. {
+                    continue;
+                }
                 let t = (wx - eye.0) / dir.0;
-                if t > 2. && t < best_t {
+                if t > min_t && t < best_t {
                     let wy = eye.1 + t * dir.1;
                     if (min_y..=max_y).contains(&wy) {
                         best_t = t;
@@ -550,11 +561,19 @@ impl ForestScene {
             return;
         }
 
-        // Smoothly rotate camera yaw toward player facing direction.
-        let desired_yaw = wrap_angle(self.player.facing_angle + FRAC_PI_2);
-        let yaw_diff = wrap_angle(desired_yaw - self.cam_yaw);
-        let yaw_follow = 1. - (-5.2 * dt.max(0.)).exp();
-        self.cam_yaw = wrap_angle(self.cam_yaw + yaw_diff * yaw_follow);
+        // Calmly rotate camera yaw toward player facing direction with a deadzone
+        // and angular speed cap, holding steady during dodge rolls so WASD rolls stay readable.
+        if !self.player.is_rolling {
+            let desired_yaw = wrap_angle(self.player.facing_angle + FRAC_PI_2);
+            let yaw_diff = wrap_angle(desired_yaw - self.cam_yaw);
+            if yaw_diff.abs() > CAM_DEADZONE {
+                let excess = yaw_diff - yaw_diff.signum() * CAM_DEADZONE;
+                let yaw_follow = 1. - (-CAM_FOLLOW_RATE * dt.max(0.)).exp();
+                let max_step = CAM_MAX_YAW_SPEED * dt.max(0.);
+                let step = (excess * yaw_follow).clamp(-max_step, max_step);
+                self.cam_yaw = wrap_angle(self.cam_yaw + step);
+            }
+        }
 
         if distance < 9. {
             let normal = if distance > 0.01 {
@@ -569,7 +588,7 @@ impl ForestScene {
             .area_config
             .get_part(self.current_part_id)
             .and_then(|p| p.stage_radius)
-            .unwrap_or(68.)
+            .unwrap_or(DEFAULT_STAGE_RADIUS)
             + 4.;
         if distance > boundary {
             self.player.x = center.0 + dx * boundary / distance;
@@ -1408,11 +1427,16 @@ mod tests {
         // Hold A (turn left) in keyboard-only mode.
         let mut left = InputState::new();
         left.press_key_for_test(VirtualKey::A);
-        for _ in 0..30 {
+        let mut prev_yaw = scene.cam_yaw;
+        let max_step = CAM_MAX_YAW_SPEED * (1. / 60.) + 1e-4;
+        for _ in 0..45 {
             scene.update(1. / 60., &left, &bank);
+            let step = wrap_angle(scene.cam_yaw - prev_yaw).abs();
+            assert!(step <= max_step, "camera yaw step {step} exceeded max {max_step}");
+            prev_yaw = scene.cam_yaw;
         }
         assert!(
-            wrap_angle(scene.cam_yaw - start_yaw) < -0.25,
+            wrap_angle(scene.cam_yaw - start_yaw) < -0.20,
             "camera must turn left when player turns left"
         );
 
@@ -1420,8 +1444,11 @@ mod tests {
         let left_yaw = scene.cam_yaw;
         let mut right = InputState::new();
         right.press_key_for_test(VirtualKey::D);
-        for _ in 0..60 {
+        for _ in 0..90 {
             scene.update(1. / 60., &right, &bank);
+            let step = wrap_angle(scene.cam_yaw - prev_yaw).abs();
+            assert!(step <= max_step, "camera yaw step {step} exceeded max {max_step}");
+            prev_yaw = scene.cam_yaw;
         }
         assert!(
             wrap_angle(scene.cam_yaw - left_yaw) > 0.35,

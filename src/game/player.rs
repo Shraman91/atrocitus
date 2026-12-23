@@ -621,7 +621,7 @@ impl Player {
             } else if view_control.is_some() {
                 let (raw_x, _) = input.movement_vector();
                 if raw_x.abs() > 0.01 {
-                    let turn_rate = 2.55;
+                    let turn_rate = 1.35;
                     self.facing_angle = wrap_angle(self.facing_angle + raw_x * turn_rate * dt);
                     let (new_dir, new_flip) = direction_from_angle(self.facing_angle);
                     self.dir4 = new_dir;
@@ -1049,21 +1049,13 @@ impl Player {
 
             let (raw_dx, raw_dy) = input.movement_vector();
             let (move_dx, move_dy) = match view_control {
-                Some((yaw, false)) if raw_dx.abs() > 0.01 && raw_dy.abs() < 0.01 => {
-                    // Keyboard-only turn in 3D view: steer along facing/turn arc.
-                    let right = (yaw.cos(), yaw.sin());
-                    (right.0 * raw_dx, right.1 * raw_dx)
-                }
                 Some((yaw, _)) => camera_relative_move(raw_dx, raw_dy, yaw),
                 None => (raw_dx, raw_dy),
             };
-            let aim_len_sq = aim_dx * aim_dx + aim_dy * aim_dy;
+            let move_len = move_dx.hypot(move_dy);
 
-            if use_mouse_aim && input.mouse_ever_detected && aim_len_sq >= 144.0 {
-                let aim_len = aim_len_sq.sqrt();
-                self.roll_dir = (aim_dx / aim_len, aim_dy / aim_len);
-            } else if move_dx != 0.0 || move_dy != 0.0 {
-                self.roll_dir = (move_dx, move_dy);
+            if move_len > 0.001 {
+                self.roll_dir = (move_dx / move_len, move_dy / move_len);
             } else {
                 self.roll_dir = (self.facing_angle.cos(), self.facing_angle.sin());
             }
@@ -1745,5 +1737,70 @@ mod tests {
         hold_d_shift.press_key_for_test(VirtualKey::Shift);
         run_p.update(1. / 60., &hold_d_shift, (220., 240.), &world, &mut shots, &mut puddles, &mut hits, &mut text, &mut particles, &data);
         assert!(!run_p.is_running);
+    }
+
+    #[test]
+    fn dodge_roll_uses_wasd_instead_of_mouse_cursor() {
+        let area = crate::game::world::ForestAreaConfig::fallback_default();
+        let world = World::build_forest_part(&area.parts[0]);
+        let data = CombatData::default();
+        let mut shots = Vec::new();
+        let mut puddles = Vec::new();
+        let mut hits = Vec::new();
+        let mut text = Vec::new();
+        let mut particles = ParticleSystem::new(16);
+
+        // 2D mode: cursor sits far to the right, but player holds A + Space.
+        let mut player = Player::with_stats(220., 240., &data);
+        let mut input = InputState::new();
+        input.mouse_ever_detected = true;
+        input.press_key_for_test(VirtualKey::A);
+        input.press_key_for_test(VirtualKey::Space);
+        player.update(
+            1. / 60.,
+            &input,
+            (400., 240.),
+            &world,
+            &mut shots,
+            &mut puddles,
+            &mut hits,
+            &mut text,
+            &mut particles,
+            &data,
+        );
+        assert!(player.is_rolling);
+        assert!(
+            player.roll_dir.0 < -0.95 && player.roll_dir.1.abs() < 0.05,
+            "roll must follow held A instead of mouse cursor, got {:?}",
+            player.roll_dir
+        );
+
+        // 3D view mode facing East (yaw = +PI/2): holding W + Space rolls East, ignoring mouse south.
+        let mut view_player = Player::with_stats(220., 240., &data);
+        let mut view_input = InputState::new();
+        view_input.mouse_ever_detected = true;
+        view_input.press_key_for_test(VirtualKey::W);
+        view_input.press_key_for_test(VirtualKey::Space);
+        let mut forge = crate::game::inventory::ForgeState::default();
+        view_player.update_with_gear_in_view(
+            1. / 60.,
+            &view_input,
+            (220., 400.),
+            Some((std::f32::consts::FRAC_PI_2, true)),
+            &world,
+            &mut shots,
+            &mut puddles,
+            &mut hits,
+            &mut text,
+            &mut particles,
+            &data,
+            &mut forge,
+        );
+        assert!(view_player.is_rolling);
+        assert!(
+            view_player.roll_dir.0 > 0.95 && view_player.roll_dir.1.abs() < 0.05,
+            "3D roll must follow camera-relative W instead of mouse cursor, got {:?}",
+            view_player.roll_dir
+        );
     }
 }
