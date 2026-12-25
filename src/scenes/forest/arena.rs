@@ -1239,6 +1239,7 @@ impl ForestScene {
         for (index, color) in glows {
             fb.pixels[index] = color;
         }
+        PostProcessor::apply_emissive_bloom(fb, 185, 0.46, 3);
         self.particles.draw_projected(fb, |x, y| {
             let (sx, sy, _) = view.project(x, y);
             (sx, sy)
@@ -1623,7 +1624,7 @@ mod tests {
         assert!(scene.boss.phase == Phase::Dormant);
         fb.clear(Color::BLACK);
         scene.render(&mut fb, &mut UiCanvas::new(120, 40), &bank);
-        assert!(fb.detail().is_none());
+        assert!(fb.detail().is_some(), "exploration scenes now use 2x2 quadrant detail");
         assert_eq!(scene.player.hp, scene.player.max_hp);
         assert!(scene.enemies.is_empty());
         assert_eq!(scene.bloodstain.as_ref().unwrap().souls, 60);

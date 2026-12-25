@@ -35,6 +35,16 @@ use crate::ui::layout::Rect;
 use crate::ui::UiCanvas;
 use rand::RngExt;
 
+const FOG_GATE_HALF_W: i32 = 19; // bank.fog_wall_gate width is 38
+const FOG_GATE_BASE_Y: i32 = 35; // bottom row of pillar bases (height 36)
+const FOG_GATE_INNER_LEFT: i32 = 5;
+const FOG_GATE_INNER_RIGHT: i32 = 32;
+
+fn fog_gate_inner_top(lx: i32) -> i32 {
+    // Matches generate_fog_wall_gate() lintel underside pixel-for-pixel.
+    ((lx - FOG_GATE_HALF_W).abs() * 8) / 15 + 6
+}
+
 pub struct ForestScene {
     area_config: ForestAreaConfig,
     current_part_id: ForestPartId,
@@ -1159,6 +1169,7 @@ impl Scene for ForestScene {
         if let Some(center) = part_cfg.stage_center.filter(|_| self.boss.perspective()) {
             let detail = fb.begin_detail();
             self.render_arena(detail, bank, center);
+            PostProcessor::apply_film_grain(detail, 0);
             PostProcessor::apply_vignette(detail, 0.26);
             fb.resolve_detail();
             self.draw_arena_text(fb);
@@ -1166,126 +1177,8 @@ impl Scene for ForestScene {
             self.render_ui(ui, &part_cfg);
             return;
         }
-        // 1. Draw Sky / Background & Ground
-        self.world.draw_parallax_sky(fb, self.camera.x, self.camera.y);
-        self.world.draw_ground(fb, cam_x, cam_y);
-
-        // 2. Draw Bloodstain
-        if let Some(stain) = self
-            .bloodstain
-            .as_ref()
-            .filter(|_| self.stain_part == Some(self.current_part_id))
-        {
-            stain.draw(fb, cam_x, cam_y, self.time);
-        }
-
-        // 3. Draw Bonfire
-        if let Some(bonfire) = &self.bonfire {
-            bonfire.draw(fb, bank, cam_x, cam_y);
-            bonfire.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y);
-        }
-
-        // 4. Draw Hazard Puddles
-        for puddle in &self.puddles {
-            puddle.draw(fb, cam_x, cam_y, self.time);
-        }
-
-        // 4b. Draw Ground Item Pickups (glowing soul orbs)
-        for item in &self.ground_items {
-            if item.collected {
-                continue;
-            }
-            let sx = (item.x - self.camera.x).round() as i32;
-            let sy = (item.y - self.camera.y).round() as i32;
-
-            if sx < -10 || sx > fb.width as i32 + 10 || sy < -10 || sy > fb.height as i32 + 10 {
-                continue;
-            }
-
-            // Contact shadow
-            fb.draw_ellipse(sx, sy + 2, 4, 2, Color::rgba(0, 0, 0, 120));
-
-            // Pulsing ethereal halo
-            let pulse = (item.pulse_timer * 3.5).sin() * 0.3 + 0.7;
-            let col = item.item.rarity.color();
-            let alpha = (36.0 * pulse) as u8;
-            fb.draw_circle(sx, sy, 6, Color::rgba(col.r, col.g, col.b, alpha), false);
-
-            // Shimmering star core (emissive so it shines brightly through darkness)
-            fb.set_pixel(sx, sy, Color::WHITE);
-            fb.set_pixel(sx - 1, sy, col);
-            fb.set_pixel(sx + 1, sy, col);
-            fb.set_pixel(sx, sy - 1, col);
-            fb.set_pixel(sx, sy + 1, col);
-        }
-
-        // 5. Y-Sorted Render Entities (Corpses, Props, Enemies, Player)
-        enum RenderItem<'a> {
-            Prop(&'a crate::game::world::PropInstance),
-            Enemy(&'a Enemy),
-            Player,
-            Boss,
-        }
-
-        let mut render_queue = Vec::with_capacity(self.world.props.len() + self.enemies.len() + 1);
-        for p in &self.world.props {
-            render_queue.push((p.base_y, RenderItem::Prop(p)));
-        }
-        for e in &self.enemies {
-            render_queue.push((e.y.round() as i32, RenderItem::Enemy(e)));
-        }
-        render_queue.push((self.player.y.round() as i32, RenderItem::Player));
-        if let Some(center) = part_cfg.stage_center {
-            render_queue.push((center.1 as i32, RenderItem::Boss));
-        }
-        render_queue.sort_by_key(|k| k.0);
-
-        let mut glows = Vec::new();
-        let banner_frame = (self.time * 2.0) as usize;
-        for (_, item) in render_queue {
-            match item {
-                RenderItem::Prop(p) => {
-                    let sprite = self.world.get_prop_sprite(bank, p.sprite_index, banner_frame);
-                    let sx = p.x - cam_x;
-                    let sy = p.y - cam_y;
-                    sprite.draw(fb, sx, sy, false);
-                }
-                RenderItem::Enemy(e) => {
-                    e.draw_with_glows(fb, bank, cam_x, cam_y, &mut glows);
-                }
-                RenderItem::Boss => {
-                    let (x, y) = part_cfg.stage_center.unwrap();
-                    self.draw_tree(fb, x - cam_x as f32, y - cam_y as f32, 1., &mut glows);
-                }
-                RenderItem::Player => {
-                    self.player.draw(fb, bank, cam_x, cam_y);
-                }
-            }
-        }
-
-        // 6. Draw Projectiles
-        for proj in &self.projectiles {
-            proj.draw(fb, cam_x, cam_y);
-        }
-
-        if let Some((x, y)) = part_cfg.colosseum_gate.filter(|_| {
-            part_cfg.stage_center.is_none() || self.boss.phase == Phase::Fallen
-        })
-        {
-            self.draw_shimmering_fog_wall(fb, x, y, 29., cam_x, cam_y);
-        }
-        // 7. Draw Shimmering Fog Walls
-        if let Some(fog) = &part_cfg.fog_wall {
-            self.draw_shimmering_fog_wall(fb, fog.x, fog.y, fog.width, cam_x, cam_y);
-        }
-        if let Some(ret_fog) = &part_cfg.return_fog_wall {
-            self.draw_shimmering_fog_wall(fb, ret_fog.x, ret_fog.y, ret_fog.width, cam_x, cam_y);
-        }
-
-        // 8. Draw Ambient Particles
-        self.particles.draw(fb, cam_x, cam_y);
-
-        // 9. Dynamic Lighting Pass
+        // Build lights early so entities receive a 1 px Fresnel-style rim highlight
+        // facing the nearest torch, bonfire, or soul orb.
         let mut all_lights = Vec::with_capacity(4 + self.world.torch_lights.len());
         if let Some(bonfire) = &self.bonfire {
             all_lights.push(bonfire.get_light());
@@ -1322,6 +1215,212 @@ impl Scene for ForestScene {
             }
         }
 
+        // 1. Draw Next-Area Horizon Silhouette & Ground
+        crate::game::world::terrain::draw_next_area_horizon(
+            fb,
+            self.current_part_id,
+            cam_x,
+            cam_y,
+            self.world.width,
+            self.world.height,
+        );
+        self.world.draw_ground(fb, cam_x, cam_y);
+
+        // 2. Draw Bloodstain
+        if let Some(stain) = self
+            .bloodstain
+            .as_ref()
+            .filter(|_| self.stain_part == Some(self.current_part_id))
+        {
+            stain.draw(fb, cam_x, cam_y, self.time);
+        }
+
+        // 3. Draw Bonfire (UI prompt drawn after detail resolve so text stays crisp)
+        if let Some(bonfire) = &self.bonfire {
+            bonfire.draw(fb, bank, cam_x, cam_y);
+        }
+
+        // 4. Draw Hazard Puddles
+        for puddle in &self.puddles {
+            puddle.draw(fb, cam_x, cam_y, self.time);
+        }
+
+        // 4b. Draw Ground Item Pickups (emissive glowing soul orbs)
+        let mut glows = Vec::new();
+        for item in &self.ground_items {
+            if item.collected {
+                continue;
+            }
+            let sx = (item.x - self.camera.x).round() as i32;
+            let sy = (item.y - self.camera.y).round() as i32;
+
+            if sx < -10 || sx > fb.width as i32 + 10 || sy < -10 || sy > fb.height as i32 + 10 {
+                continue;
+            }
+
+            // Contact shadow
+            fb.draw_ellipse(sx, sy + 2, 4, 2, Color::rgba(0, 0, 0, 120));
+
+            // Pulsing ethereal halo
+            let pulse = (item.pulse_timer * 3.5).sin() * 0.3 + 0.7;
+            let col = item.item.rarity.color();
+            let alpha = (36.0 * pulse) as u8;
+            fb.draw_circle(sx, sy, 6, Color::rgba(col.r, col.g, col.b, alpha), false);
+
+            // Shimmering star core (emissive so it shines & blooms brightly through darkness)
+            for (ox, oy, c) in [
+                (0, 0, Color::WHITE),
+                (-1, 0, col),
+                (1, 0, col),
+                (0, -1, col),
+                (0, 1, col),
+            ] {
+                let (px, py) = (sx + ox, sy + oy);
+                if fb.in_bounds(px, py) {
+                    fb.set_pixel(px, py, c);
+                    glows.push((py as usize * fb.width + px as usize, c));
+                }
+            }
+        }
+
+        // 5. Y-Sorted Render Entities (Corpses, Props, Fog Gates, Enemies, Player)
+        enum RenderItem<'a> {
+            Prop(&'a crate::game::world::PropInstance),
+            FogGate(f32, f32),
+            Enemy(&'a Enemy),
+            Player,
+            Boss,
+        }
+
+        let mut render_queue = Vec::with_capacity(self.world.props.len() + self.enemies.len() + 4);
+        for p in &self.world.props {
+            render_queue.push((p.base_y, RenderItem::Prop(p)));
+        }
+        if let Some((x, y)) = part_cfg.colosseum_gate.filter(|_| {
+            part_cfg.stage_center.is_none() || self.boss.phase == Phase::Fallen
+        }) {
+            render_queue.push((y.round() as i32, RenderItem::FogGate(x, y)));
+        }
+        if let Some(fog) = &part_cfg.fog_wall {
+            render_queue.push((fog.y.round() as i32, RenderItem::FogGate(fog.x, fog.y)));
+        }
+        if let Some(ret_fog) = &part_cfg.return_fog_wall {
+            render_queue.push((ret_fog.y.round() as i32, RenderItem::FogGate(ret_fog.x, ret_fog.y)));
+        }
+        for e in &self.enemies {
+            render_queue.push((e.y.round() as i32, RenderItem::Enemy(e)));
+        }
+        render_queue.push((self.player.y.round() as i32, RenderItem::Player));
+        if let Some(center) = part_cfg.stage_center {
+            render_queue.push((center.1 as i32, RenderItem::Boss));
+        }
+        render_queue.sort_by_key(|k| k.0);
+
+        let mut rim_buf = Vec::new();
+        let banner_frame = (self.time * 2.0) as usize;
+        for (_, item) in render_queue {
+            match item {
+                RenderItem::Prop(p) => {
+                    let sprite = self.world.get_prop_sprite(bank, p.sprite_index, banner_frame);
+                    let sx = p.x - cam_x;
+                    let sy = p.y - cam_y;
+                    sprite.draw_soft_edge(fb, sx, sy, false);
+                }
+                RenderItem::FogGate(gx, gy) => {
+                    let gate_left = gx.round() as i32 - cam_x - FOG_GATE_HALF_W;
+                    let gate_top = gy.round() as i32 - cam_y - FOG_GATE_BASE_Y;
+                    self.draw_shimmering_fog_wall(fb, gx, gy, cam_x, cam_y);
+                    bank.fog_wall_gate.draw_soft_edge(fb, gate_left, gate_top, false);
+                }
+                RenderItem::Enemy(e) => {
+                    let rim = if e.state != EnemyState::Dead {
+                        crate::engine::lighting::nearest_light_rim(&all_lights, e.x, e.y - 8.0)
+                    } else {
+                        None
+                    };
+                    if let Some(rim_info) = rim {
+                        let bounds = (
+                            e.x.round() as i32 - cam_x - 20,
+                            e.y.round() as i32 - cam_y - 30,
+                            40,
+                            36,
+                        );
+                        crate::assets::sprites::snapshot_fb_region(
+                            fb, bounds.0, bounds.1, bounds.2, bounds.3, &mut rim_buf,
+                        );
+                        e.draw_with_glows(fb, bank, cam_x, cam_y, &mut glows);
+                        crate::assets::sprites::apply_entity_rim(fb, &rim_buf, bounds, rim_info);
+                    } else {
+                        e.draw_with_glows(fb, bank, cam_x, cam_y, &mut glows);
+                    }
+                }
+                RenderItem::Boss => {
+                    let (x, y) = part_cfg.stage_center.unwrap();
+                    self.draw_tree(fb, x - cam_x as f32, y - cam_y as f32, 1., &mut glows);
+                }
+                RenderItem::Player => {
+                    // Use non-self torch/bonfire lights for the player's directional rim highlight.
+                    let rim = crate::engine::lighting::nearest_light_rim(
+                        &all_lights,
+                        self.player.x,
+                        self.player.y - 10.0,
+                    );
+                    if let Some(rim_info) = rim {
+                        let bounds = (
+                            self.player.x.round() as i32 - cam_x - 22,
+                            self.player.y.round() as i32 - cam_y - 34,
+                            44,
+                            40,
+                        );
+                        crate::assets::sprites::snapshot_fb_region(
+                            fb, bounds.0, bounds.1, bounds.2, bounds.3, &mut rim_buf,
+                        );
+                        self.player.draw(fb, bank, cam_x, cam_y);
+                        crate::assets::sprites::apply_entity_rim(fb, &rim_buf, bounds, rim_info);
+                    } else {
+                        self.player.draw(fb, bank, cam_x, cam_y);
+                    }
+                }
+            }
+        }
+
+        // 6. Draw Projectiles
+        for proj in &self.projectiles {
+            proj.draw(fb, cam_x, cam_y);
+        }
+
+        // 7. Draw Ambient Particles
+        self.particles.draw(fb, cam_x, cam_y);
+
+        // Keep unobstructed next-area horizon silhouette pixels clearly legible past map edges.
+        let ww = self.world.width as i32;
+        let wh = self.world.height as i32;
+        for sy in 0..fb.height {
+            let wy = cam_y + sy as i32;
+            let row = sy * fb.width;
+            let y_outside = wy < 14 || wy >= wh - 14;
+            for sx in 0..fb.width {
+                let wx = cam_x + sx as i32;
+                if y_outside || wx < 14 || wx >= ww - 14 {
+                    let idx = row + sx;
+                    let expected = if wx >= 0 && wx < ww && wy >= 0 && wy < wh {
+                        self.world.ground_pixels[wy as usize * self.world.width + wx as usize]
+                    } else {
+                        crate::game::world::terrain::next_area_horizon_pixel(
+                            self.current_part_id,
+                            wx,
+                            wy,
+                            ww,
+                            wh,
+                        )
+                    };
+                    if fb.pixels[idx] == expected {
+                        glows.push((idx, expected));
+                    }
+                }
+            }
+        }
+
         let mut shadow_casters = self.world.get_shadow_casters();
         shadow_casters.push(self.player.get_shadow_caster());
         for enemy in &self.enemies {
@@ -1330,27 +1429,70 @@ impl Scene for ForestScene {
             }
         }
 
+        // 8. Promote crisp unlit scene into 2x2 quadrant detail buffer, then run soft shadows,
+        // ACES filmic lighting, emissive bloom, static Bayer dither, and vignette at 2x scale.
+        glows.retain(|(index, col)| fb.pixels[*index] == *col);
+        let bonfire_light = self.bonfire.as_ref().map(|b| b.get_light());
+        let lighting = LightingEngine { ambient: self.lighting.ambient };
+        let traversal_timer = self.traversal_timer;
+        let time = self.time;
+        {
+            let (detail, mut detail_glows) = fb.upscale_edge_directed_to_detail(&glows);
+            let lights_2x: Vec<_> = all_lights
+                .iter()
+                .map(|l| crate::engine::lighting::PointLight {
+                    x: l.x * 2.0,
+                    y: l.y * 2.0,
+                    radius: l.radius * 2.0,
+                    ..*l
+                })
+                .collect();
+            let casters_2x: Vec<_> = shadow_casters
+                .iter()
+                .map(|c| crate::engine::lighting::ShadowCaster {
+                    x: c.x * 2.0,
+                    y: c.y * 2.0,
+                    width: c.width * 2.0,
+                    height: c.height * 2.0,
+                })
+                .collect();
+            if let Some(mut b_light) = bonfire_light {
+                b_light.x *= 2.0;
+                b_light.y *= 2.0;
+                b_light.radius *= 2.0;
+                lighting.render_shadows(detail, &b_light, &casters_2x, cam_x * 2, cam_y * 2);
+            }
+            detail_glows.retain(|(index, col)| detail.pixels[*index] == *col);
+            lighting.apply_lighting(detail, &lights_2x, cam_x * 2, cam_y * 2, time);
+            for (index, col) in detail_glows {
+                detail.pixels[index] = col;
+            }
+            PostProcessor::apply_emissive_bloom(detail, 185, 0.44, 3);
+            if traversal_timer > 0.0 {
+                let progress = 1.0 - (traversal_timer / 0.6);
+                let alpha = if progress < 0.5 {
+                    (progress * 2.0 * 220.0) as u8
+                } else {
+                    ((1.0 - progress) * 2.0 * 220.0) as u8
+                };
+                detail.draw_rect(
+                    0,
+                    0,
+                    detail.width as i32,
+                    detail.height as i32,
+                    Color::rgba(215, 230, 255, alpha),
+                    true,
+                );
+            }
+            PostProcessor::apply_film_grain(detail, 0);
+            PostProcessor::apply_vignette(detail, 0.38);
+        }
+        fb.resolve_detail();
+
+        // 9. Crisp Logical Overlays (Bonfire Prompt, Floating Texts, Debug Hitboxes)
         if let Some(bonfire) = &self.bonfire {
-            self.lighting.render_shadows(fb, &bonfire.get_light(), &shadow_casters, cam_x, cam_y);
+            bonfire.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y);
         }
-        self.light_arena(fb, &all_lights, cam_x, cam_y, &mut glows);
-
-        // 10. Fog Wall Traversal Whiteout Overlay
-        if self.traversal_timer > 0.0 {
-            let progress = 1.0 - (self.traversal_timer / 0.6);
-            let alpha = if progress < 0.5 {
-                (progress * 2.0 * 220.0) as u8
-            } else {
-                ((1.0 - progress) * 2.0 * 220.0) as u8
-            };
-            fb.draw_rect(0, 0, fb.width as i32, fb.height as i32, Color::rgba(215, 230, 255, alpha), true);
-        }
-
-        // 11. Atmospheric Post-Processing
-        PostProcessor::apply_film_grain(fb, (self.time * 60.0) as u64);
-        PostProcessor::apply_vignette(fb, 0.40);
-
-        // 12. Floating Texts
         for ft in &self.floating_texts {
             ft.draw(fb, cam_x, cam_y);
         }
@@ -1360,7 +1502,7 @@ impl Scene for ForestScene {
                 fb.draw_circle(hb.center.0 as i32-cam_x,hb.center.1 as i32-cam_y,hb.radius as i32,Color::rgb(120,250,90),false);
             }
         }
-        // 13. UI Canvas Layer (Real Monospace Characters)
+        // 10. UI Canvas Layer (Real Monospace Characters)
         self.draw_victory_banner(fb);
         self.render_ui(ui, &part_cfg);
     }
@@ -1381,7 +1523,6 @@ impl ForestScene {
         fb: &mut Framebuffer,
         fx: f32,
         fy: f32,
-        width: f32,
         cam_x: i32,
         cam_y: i32,
     ) {
@@ -1391,44 +1532,49 @@ impl ForestScene {
             return;
         }
         let time = self.time;
-        let scr_x = (fx - cam_x as f32).round() as i32;
-        let scr_y = (fy - cam_y as f32).round() as i32;
-        let half_w = (width * 0.5).round().max(1.) as i32;
+        let gate_left = fx.round() as i32 - cam_x - FOG_GATE_HALF_W;
+        let gate_top = fy.round() as i32 - cam_y - FOG_GATE_BASE_Y;
+        let half_inner = (FOG_GATE_INNER_RIGHT - FOG_GATE_INNER_LEFT) as f32 * 0.5;
+        let inner_mid = (FOG_GATE_INNER_LEFT + FOG_GATE_INNER_RIGHT) as f32 * 0.5;
 
-        let left_x = scr_x - half_w;
-        let right_x = scr_x + half_w;
-        let top_y = scr_y - 20;
-        let bot_y = scr_y + 4;
-
-        for y in top_y..=bot_y {
-            if y < 0 || y >= fb.height as i32 {
+        for lx in FOG_GATE_INNER_LEFT..=FOG_GATE_INNER_RIGHT {
+            let x = gate_left + lx;
+            if x < 0 || x >= fb.width as i32 {
                 continue;
             }
-            let dy_norm = (y - top_y) as f32 / (bot_y - top_y) as f32;
-            for x in left_x..=right_x {
-                if x < 0 || x >= fb.width as i32 {
+            let top_ly = fog_gate_inner_top(lx);
+            let span = (FOG_GATE_BASE_Y - top_ly).max(1) as f32;
+            let dx_norm = ((lx as f32 - inner_mid) / half_inner).abs();
+            let edge_alpha = (1.0 - dx_norm * dx_norm * 0.55).max(0.0);
+
+            for ly in top_ly..=FOG_GATE_BASE_Y {
+                let y = gate_top + ly;
+                if y < 0 || y >= fb.height as i32 {
                     continue;
                 }
-                let dx_norm = ((x - scr_x) as f32 / half_w as f32).abs();
-                let edge_alpha = (1.0 - dx_norm * dx_norm).max(0.0);
+                let dy_norm = (ly - top_ly) as f32 / span;
+                // Subtle slate backing inside the arch opening keeps the mist readable over any ground.
+                let backing_a = (visibility * 96.0 * edge_alpha) as u8;
+                fb.set_pixel_blend(x, y, Color::rgba(24, 34, 50, backing_a));
 
-                // Fluid undulating wave pattern
-                let wave1 = ((y as f32 * 0.35 + time * 4.0).sin() * 2.0) as i32;
-                let wave2 = ((x as f32 * 0.25 - time * 3.0).cos() * 1.5) as i32;
-                let is_mist = (x + wave1 + wave2) % 4 <= 2;
+                // Smooth continuous multi-octave sine mist (no hard modulo stripes).
+                let fx_f = x as f32;
+                let fy_f = y as f32;
+                let w1 = (fy_f * 0.22 + time * 2.6 + (fx_f * 0.14).sin() * 1.4).sin() * 0.5 + 0.5;
+                let w2 = (fx_f * 0.28 - time * 1.9 + (fy_f * 0.17).cos() * 1.2).cos() * 0.5 + 0.5;
+                let w3 = ((fx_f * 0.11 + fy_f * 0.19) + time * 1.3).sin() * 0.5 + 0.5;
+                let density = (w1 * 0.44 + w2 * 0.34 + w3 * 0.22).powf(1.2);
+                let shimmer = 0.78 + 0.22 * (time * 2.4 + fy_f * 0.16).sin();
+                let a = (visibility
+                    * edge_alpha
+                    * shimmer
+                    * (0.48 + dy_norm * 0.34)
+                    * (95.0 + density * 125.0))
+                    .clamp(0.0, 225.0) as u8;
 
-                if is_mist {
-                    let pulse = ((time * 3.0 + y as f32 * 0.2).sin() * 0.2 + 0.8).clamp(0.0, 1.0);
-                    let a = (visibility * 180.0 * edge_alpha * pulse * (0.6 + dy_norm * 0.4)) as u8;
-
-                    let mist_col = if (x + y) % 3 == 0 {
-                        Color::rgba(225, 240, 255, a)
-                    } else if (x + y) % 2 == 0 {
-                        Color::rgba(140, 185, 225, a)
-                    } else {
-                        Color::rgba(70, 105, 145, a)
-                    };
-                    fb.set_pixel_blend(x, y, mist_col);
+                if a > 0 {
+                    let base_mist = Color::rgb(92, 128, 168).lerp(Color::rgb(228, 242, 255), density);
+                    fb.set_pixel_blend(x, y, Color::rgba(base_mist.r, base_mist.g, base_mist.b, a));
                 }
             }
         }
@@ -1678,5 +1824,101 @@ mod exploration_tests {
             scene.update(1. / 60., &InputState::new(), &bank);
         }
         assert_eq!(scene.current_part_id, fog.target_part);
+    }
+
+    #[test]
+    fn fog_wall_mist_fits_flush_inside_gate_arch() {
+        let bank = SpriteBank::build();
+        let gate = &bank.fog_wall_gate;
+        assert_eq!((gate.width, gate.height), (38, 36));
+        for lx in FOG_GATE_INNER_LEFT..=FOG_GATE_INNER_RIGHT {
+            let top_ly = fog_gate_inner_top(lx);
+            // The pixel directly above the opening must be opaque lintel stone.
+            assert!(
+                gate.pixels[(top_ly - 1) as usize * gate.width + lx as usize].a > 0,
+                "missing lintel stone directly above mist at lx={lx}, ly={}",
+                top_ly - 1
+            );
+            // Every pixel inside the opening must be transparent doorway space.
+            for ly in top_ly..=FOG_GATE_BASE_Y {
+                assert_eq!(
+                    gate.pixels[ly as usize * gate.width + lx as usize].a,
+                    0,
+                    "fog mist overlaps gate stonework at lx={lx}, ly={ly}"
+                );
+            }
+        }
+        // Left & right pillar inner faces must immediately bound the mist.
+        assert!(gate.pixels[20 * gate.width + (FOG_GATE_INNER_LEFT - 1) as usize].a > 0);
+        assert!(gate.pixels[20 * gate.width + (FOG_GATE_INNER_RIGHT + 1) as usize].a > 0);
+
+        // Rendering a fog wall at a gate paints mist strictly inside the opening.
+        let mut scene = ForestScene::new(Some(ClassKind::Knight), ForestPartId::Chapel, 0);
+        scene.player.x = 60.0;
+        scene.player.y = 50.0;
+        let mut fb = Framebuffer::new(120, 80);
+        fb.clear(Color::BLACK);
+        scene.draw_shimmering_fog_wall(&mut fb, 60.0, 50.0, 0, 0);
+        let gate_left = 60 - FOG_GATE_HALF_W;
+        let gate_top = 50 - FOG_GATE_BASE_Y;
+        let mut painted = 0;
+        for y in 0..fb.height as i32 {
+            for x in 0..fb.width as i32 {
+                if fb.pixels[y as usize * fb.width + x as usize] != Color::BLACK {
+                    let lx = x - gate_left;
+                    let ly = y - gate_top;
+                    assert!(
+                        (FOG_GATE_INNER_LEFT..=FOG_GATE_INNER_RIGHT).contains(&lx),
+                        "mist spilled horizontally outside gate at lx={lx}"
+                    );
+                    assert!(
+                        ly >= fog_gate_inner_top(lx) && ly <= FOG_GATE_BASE_Y,
+                        "mist spilled vertically outside arch at lx={lx}, ly={ly}"
+                    );
+                    painted += 1;
+                }
+            }
+        }
+        assert!(painted > 200, "expected substantial mist fill inside gate opening");
+    }
+
+    #[test]
+    fn map_edges_show_next_area_silhouettes_instead_of_void_black() {
+        let config = ForestAreaConfig::load();
+        let mut avg_colors = Vec::new();
+        for part in &config.parts {
+            let world = World::build_forest_part(part);
+            let mut black_border = 0usize;
+            let mut border_count = 0usize;
+            let (mut sum_r, mut sum_g, mut sum_b) = (0u64, 0u64, 0u64);
+            for y in 0..world.height {
+                for x in 0..world.width {
+                    if x < 14 || x >= world.width - 14 || y < 14 || y >= world.height - 14 {
+                        let c = world.ground_pixels[y * world.width + x];
+                        if c == Palette::VOID_BLACK {
+                            black_border += 1;
+                        }
+                        sum_r += u64::from(c.r);
+                        sum_g += u64::from(c.g);
+                        sum_b += u64::from(c.b);
+                        border_count += 1;
+                    }
+                }
+            }
+            assert_eq!(black_border, 0, "{} border still has VOID_BLACK pixels", part.name);
+            avg_colors.push((
+                part.id,
+                sum_r / border_count as u64,
+                sum_g / border_count as u64,
+                sum_b / border_count as u64,
+            ));
+        }
+        // Adjacent areas must have distinct next-area silhouette palettes.
+        for pair in avg_colors.windows(2) {
+            let diff = pair[0].1.abs_diff(pair[1].1)
+                + pair[0].2.abs_diff(pair[1].2)
+                + pair[0].3.abs_diff(pair[1].3);
+            assert!(diff > 20, "expected distinct silhouette tones between {:?} and {:?}", pair[0].0, pair[1].0);
+        }
     }
 }

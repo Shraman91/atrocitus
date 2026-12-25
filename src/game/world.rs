@@ -1,4 +1,4 @@
-mod terrain;
+pub(crate) mod terrain;
 
 use crate::assets::palette::Palette;
 use crate::assets::sprites::{Sprite, SpriteBank};
@@ -540,6 +540,14 @@ impl World {
             });
         }
 
+        terrain::bake_contact_ao(
+            eff_w,
+            eff_h,
+            &mut ground_pixels,
+            &props,
+            Some((cx, cy, arena_rx, arena_ry)),
+        );
+
         Self {
             width: eff_w,
             height: eff_h,
@@ -788,6 +796,10 @@ impl World {
         for c in &colliders {
             nav_grid.set_blocked_rect(c.x, c.y, c.x + c.w, c.y + c.h);
         }
+
+        // Bake static contact AO around walls, pillars, trees, and prop feet before border paint.
+        terrain::bake_contact_ao(eff_w, eff_h, &mut ground_pixels, &props, None);
+        terrain::paint_next_area_border(part_cfg, &mut ground_pixels);
 
         // Convert Torches to PointLights
         let mut torch_lights = Vec::with_capacity(part_cfg.torches.len() + 2);

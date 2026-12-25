@@ -809,40 +809,7 @@ impl Scene for LobbyScene {
 
         render_queue.sort_by_key(|&(y, _)| y);
 
-        // Render Depth-Sorted Entities
-        let mut glows = Vec::new();
-        for (_, item) in render_queue {
-            match item {
-                RenderableItem::Prop(p) => {
-                    let sprite = self.world.get_prop_sprite(bank, p.sprite_index, banner_frame);
-                    let sx = p.x - cam_x;
-                    let sy = p.y - cam_y;
-                    sprite.draw(fb, sx, sy, false);
-                }
-                RenderableItem::Player => {
-                    self.player.draw(fb, bank, cam_x, cam_y);
-                }
-                RenderableItem::Bonfire => {
-                    self.bonfire.draw(fb, bank, cam_x, cam_y);
-                }
-                RenderableItem::Npc(npc) => {
-                    npc.draw(fb, bank, cam_x, cam_y);
-                }
-                RenderableItem::Enemy(enemy) => {
-                    enemy.draw_with_glows(fb, bank, cam_x, cam_y, &mut glows);
-                }
-            }
-        }
-
-        // 5. In-flight Projectiles
-        for proj in &self.projectiles {
-            proj.draw(fb, cam_x, cam_y);
-        }
-
-        // 6. Particles (Embers, Ash, Sparks, Dust)
-        self.particles.draw(fb, cam_x, cam_y);
-
-        // 7. Dynamic Lighting Pass
+        // Precompute lights so sprites gain 1 px Fresnel-style rim highlights facing flames/torches.
         let bonfire_light = self.bonfire.get_light();
         let firekeeper_light = self.firekeeper.get_light(self.time);
         let blacksmith_light = self.blacksmith.get_light(self.time);
@@ -856,7 +823,111 @@ impl Scene for LobbyScene {
             color: Color::rgb(205, 222, 245),
             flicker_amount: 0.02,
         };
+        let mut all_lights = Vec::with_capacity(6 + self.world.torch_lights.len());
+        all_lights.push(bonfire_light);
+        all_lights.push(firekeeper_light);
+        all_lights.push(blacksmith_light);
+        all_lights.push(adventurer_light);
+        all_lights.push(witch_light);
+        all_lights.push(player_aura);
+        all_lights.extend_from_slice(&self.world.torch_lights);
 
+        // Render Depth-Sorted Entities
+        let mut glows = Vec::new();
+        let mut rim_buf = Vec::new();
+        for (_, item) in render_queue {
+            match item {
+                RenderableItem::Prop(p) => {
+                    let sprite = self.world.get_prop_sprite(bank, p.sprite_index, banner_frame);
+                    let sx = p.x - cam_x;
+                    let sy = p.y - cam_y;
+                    sprite.draw_soft_edge(fb, sx, sy, false);
+                }
+                RenderableItem::Player => {
+                    let rim = crate::engine::lighting::nearest_light_rim(
+                        &all_lights,
+                        self.player.x,
+                        self.player.y - 10.0,
+                    );
+                    if let Some(rim_info) = rim {
+                        let bounds = (
+                            self.player.x.round() as i32 - cam_x - 22,
+                            self.player.y.round() as i32 - cam_y - 34,
+                            44,
+                            40,
+                        );
+                        crate::assets::sprites::snapshot_fb_region(
+                            fb, bounds.0, bounds.1, bounds.2, bounds.3, &mut rim_buf,
+                        );
+                        self.player.draw(fb, bank, cam_x, cam_y);
+                        crate::assets::sprites::apply_entity_rim(fb, &rim_buf, bounds, rim_info);
+                    } else {
+                        self.player.draw(fb, bank, cam_x, cam_y);
+                    }
+                }
+                RenderableItem::Bonfire => {
+                    self.bonfire.draw(fb, bank, cam_x, cam_y);
+                }
+                RenderableItem::Npc(npc) => {
+                    let rim = crate::engine::lighting::nearest_light_rim(
+                        &all_lights,
+                        npc.x,
+                        npc.y - 10.0,
+                    );
+                    if let Some(rim_info) = rim {
+                        let bounds = (
+                            npc.x.round() as i32 - cam_x - 18,
+                            npc.y.round() as i32 - cam_y - 32,
+                            36,
+                            36,
+                        );
+                        crate::assets::sprites::snapshot_fb_region(
+                            fb, bounds.0, bounds.1, bounds.2, bounds.3, &mut rim_buf,
+                        );
+                        npc.draw(fb, bank, cam_x, cam_y);
+                        crate::assets::sprites::apply_entity_rim(fb, &rim_buf, bounds, rim_info);
+                    } else {
+                        npc.draw(fb, bank, cam_x, cam_y);
+                    }
+                }
+                RenderableItem::Enemy(enemy) => {
+                    let rim = if enemy.state != EnemyState::Dead {
+                        crate::engine::lighting::nearest_light_rim(&all_lights, enemy.x, enemy.y - 8.0)
+                    } else {
+                        None
+                    };
+                    if let Some(rim_info) = rim {
+                        let bounds = (
+                            enemy.x.round() as i32 - cam_x - 20,
+                            enemy.y.round() as i32 - cam_y - 30,
+                            40,
+                            36,
+                        );
+                        crate::assets::sprites::snapshot_fb_region(
+                            fb, bounds.0, bounds.1, bounds.2, bounds.3, &mut rim_buf,
+                        );
+                        enemy.draw_with_glows(fb, bank, cam_x, cam_y, &mut glows);
+                        crate::assets::sprites::apply_entity_rim(fb, &rim_buf, bounds, rim_info);
+                    } else {
+                        enemy.draw_with_glows(fb, bank, cam_x, cam_y, &mut glows);
+                    }
+                }
+            }
+        }
+
+        // 5. In-flight Projectiles
+        for proj in &self.projectiles {
+            proj.draw(fb, cam_x, cam_y);
+        }
+
+        // 6. Particles (Embers, Ash, Sparks, Dust)
+        self.particles.draw(fb, cam_x, cam_y);
+
+        // Volumetric Light Shafts (composed before 2x lighting so ACES rolls highlights smoothly)
+        self.world.draw_light_shafts(fb, cam_x, cam_y, self.time);
+
+        // 7. Promote crisp unlit scene to 2x2 quadrant detail buffer and apply shadows, ACES
+        // lighting, emissive bloom, drifting fog, static Bayer dither, and vignette.
         let mut shadow_casters = self.world.get_shadow_casters();
         shadow_casters.push(self.player.get_shadow_caster());
         shadow_casters.push(self.firekeeper.get_shadow_caster());
@@ -869,29 +940,48 @@ impl Scene for LobbyScene {
             }
         }
 
-        let mut all_lights = Vec::with_capacity(6 + self.world.torch_lights.len());
-        all_lights.push(bonfire_light);
-        all_lights.push(firekeeper_light);
-        all_lights.push(blacksmith_light);
-        all_lights.push(adventurer_light);
-        all_lights.push(witch_light);
-        all_lights.push(player_aura);
-        all_lights.extend_from_slice(&self.world.torch_lights);
-
         glows.retain(|(index, col)| fb.pixels[*index] == *col);
-        self.lighting.render_shadows(fb, &bonfire_light, &shadow_casters, cam_x, cam_y);
-        self.lighting.apply_lighting(fb, &all_lights, cam_x, cam_y, self.time);
-        for (index, col) in glows {
-            fb.pixels[index] = col;
+        let lighting = crate::engine::lighting::LightingEngine {
+            ambient: self.lighting.ambient,
+        };
+        let time = self.time;
+        {
+            let (detail, mut detail_glows) = fb.upscale_edge_directed_to_detail(&glows);
+            let mut bonfire_2x = bonfire_light;
+            bonfire_2x.x *= 2.0;
+            bonfire_2x.y *= 2.0;
+            bonfire_2x.radius *= 2.0;
+            let lights_2x: Vec<_> = all_lights
+                .iter()
+                .map(|l| crate::engine::lighting::PointLight {
+                    x: l.x * 2.0,
+                    y: l.y * 2.0,
+                    radius: l.radius * 2.0,
+                    ..*l
+                })
+                .collect();
+            let casters_2x: Vec<_> = shadow_casters
+                .iter()
+                .map(|c| crate::engine::lighting::ShadowCaster {
+                    x: c.x * 2.0,
+                    y: c.y * 2.0,
+                    width: c.width * 2.0,
+                    height: c.height * 2.0,
+                })
+                .collect();
+
+            lighting.render_shadows(detail, &bonfire_2x, &casters_2x, cam_x * 2, cam_y * 2);
+            detail_glows.retain(|(index, col)| detail.pixels[*index] == *col);
+            lighting.apply_lighting(detail, &lights_2x, cam_x * 2, cam_y * 2, time);
+            for (index, col) in detail_glows {
+                detail.pixels[index] = col;
+            }
+            PostProcessor::apply_emissive_bloom(detail, 185, 0.44, 3);
+            PostProcessor::apply_drifting_fog(detail, time);
+            PostProcessor::apply_film_grain(detail, 0);
+            PostProcessor::apply_vignette(detail, 0.40);
         }
-
-        // Volumetric Light Shafts
-        self.world.draw_light_shafts(fb, cam_x, cam_y, self.time);
-
-        // 8. Atmospheric Post-Processing
-        PostProcessor::apply_drifting_fog(fb, self.time);
-        PostProcessor::apply_film_grain(fb, (self.time * 60.0) as u64);
-        PostProcessor::apply_vignette(fb, 0.42);
+        fb.resolve_detail();
 
         // 9. Floating Combat Text
         for ft in &self.floating_texts {

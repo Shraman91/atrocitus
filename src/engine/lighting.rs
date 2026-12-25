@@ -29,6 +29,38 @@ impl Default for LightingEngine {
     }
 }
 
+/// Narkowicz 2015 rational ACES filmic tone-mapping curve.
+/// Keeps dark and mid tones vivid while rolling bright overlapping torch cores
+/// smoothly into warm highlights instead of clipping flat.
+#[inline]
+pub fn tone_map_channel(hdr: f32) -> u8 {
+    let x = (hdr * (1.08 / 255.0)).max(0.0);
+    let num = x * (2.51 * x + 0.03);
+    let den = x * (2.43 * x + 0.59) + 0.14;
+    ((num / den).clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Finds the strongest nearby light for a 1 px silhouette rim highlight facing that source.
+/// Returns `(color, strength, normalized_dir_to_light)`.
+pub fn nearest_light_rim(lights: &[PointLight], x: f32, y: f32) -> Option<(Color, f32, (f32, f32))> {
+    let mut best: Option<(Color, f32, (f32, f32))> = None;
+    for light in lights {
+        let dx = light.x - x;
+        let dy = light.y - y;
+        let dist = dx.hypot(dy);
+        if dist < 2.0 || dist >= light.radius * 1.15 {
+            continue;
+        }
+        let t = (1.0 - dist / (light.radius * 1.15)).clamp(0.0, 1.0);
+        let weight = t * t * light.intensity;
+        let strength = (weight * 0.55).clamp(0.0, 0.52);
+        if strength > best.map_or(0.04, |(_, s, _)| s) {
+            best = Some((light.color, strength, (dx / dist, dy / dist)));
+        }
+    }
+    best
+}
+
 impl LightingEngine {
     pub fn new() -> Self {
         Self {
@@ -36,7 +68,7 @@ impl LightingEngine {
         }
     }
 
-    /// Renders soft ground shadows cast away from the primary light source.
+    /// Renders soft directional shadows with smooth radial falloff and subtle moon skew.
     pub fn render_shadows(
         &self,
         fb: &mut Framebuffer,
@@ -45,45 +77,63 @@ impl LightingEngine {
         cam_x: i32,
         cam_y: i32,
     ) {
-        let shadow_darkness = Color::rgba(5, 6, 10, 140);
+        // Subtle moon/sky vector blends with the primary fire light so shadows feel grounded.
+        let (moon_dx, moon_dy) = (-0.30f32, 0.22f32);
 
         for caster in casters {
-            let scr_cx = caster.x as i32 - cam_x;
-            let scr_cy = caster.y as i32 - cam_y;
-            let scr_lx = light.x as i32 - cam_x;
-            let scr_ly = light.y as i32 - cam_y;
+            let scr_cx = caster.x - cam_x as f32;
+            let scr_cy = caster.y - cam_y as f32;
+            let scr_lx = light.x - cam_x as f32;
+            let scr_ly = light.y - cam_y as f32;
 
-            let dx = (scr_cx - scr_lx) as f32;
-            let dy = (scr_cy - scr_ly) as f32;
-            let dist = (dx * dx + dy * dy).sqrt().max(1.0);
+            let dx = scr_cx - scr_lx;
+            let dy = scr_cy - scr_ly;
+            let dist = dx.hypot(dy).max(1.0);
+            let light_weight = (1.0 - dist / (light.radius * 1.8).max(1.0)).clamp(0.2, 1.0);
 
-            let norm_dx = dx / dist;
-            let norm_dy = dy / dist;
+            let dir_x = (dx / dist) * light_weight + moon_dx * (1.0 - light_weight * 0.5);
+            let dir_y = (dy / dist) * light_weight + moon_dy * (1.0 - light_weight * 0.5);
+            let dir_len = dir_x.hypot(dir_y).max(0.001);
+            let norm_dx = dir_x / dir_len;
+            let norm_dy = dir_y / dir_len;
 
-            // Shadow ellipse offset away from light
-            let shadow_len = (dist * 0.15).clamp(3.0, 14.0);
-            let shadow_x = scr_cx + (norm_dx * shadow_len) as i32;
-            let shadow_y = scr_cy + (norm_dy * shadow_len * 0.5) as i32;
+            // Shadow ellipse offset away from light with smooth directional skew
+            let shadow_len = (dist * 0.14).clamp(2.5, 13.0);
+            let shadow_x = scr_cx + norm_dx * shadow_len;
+            let shadow_y = scr_cy + norm_dy * shadow_len * 0.45;
 
-            let radius_x = (caster.width * 0.5).max(3.0) as i32;
-            let radius_y = (caster.height * 0.25).max(2.0) as i32;
+            let radius_x = (caster.width * 0.58).max(3.5);
+            let radius_y = (caster.height * 0.28).max(2.5);
+            let skew_per_row = norm_dx * 0.26;
+            let core_alpha = 148.0 * (0.72 + light_weight * 0.28);
 
-            // Draw soft ground shadow ellipse
-            for y_off in -radius_y..=radius_y {
-                let sy = shadow_y + y_off;
-                if sy < 0 || sy >= fb.height as i32 {
+            let y_min = ((shadow_y - radius_y).floor() as i32).max(0);
+            let y_max = ((shadow_y + radius_y).ceil() as i32).min(fb.height as i32 - 1);
+            let skew_pad = (skew_per_row.abs() * radius_y).ceil();
+            let x_min_all = ((shadow_x - radius_x - skew_pad).floor() as i32).max(0);
+            let x_max_all = ((shadow_x + radius_x + skew_pad).ceil() as i32).min(fb.width as i32 - 1);
+
+            for sy in y_min..=y_max {
+                let dy_f = sy as f32 - shadow_y;
+                let ny = dy_f / radius_y;
+                let ny2 = ny * ny;
+                if ny2 >= 1.0 {
                     continue;
                 }
-                let norm_y = y_off as f32 / radius_y as f32;
-                let max_x =
-                    ((1.0 - norm_y * norm_y).max(0.0).sqrt() * radius_x as f32).round() as i32;
-
+                let row_skew = skew_per_row * (-dy_f);
                 let row_start = sy as usize * fb.width;
-                for x_off in -max_x..=max_x {
-                    let sx = shadow_x + x_off;
-                    if sx >= 0 && sx < fb.width as i32 {
+
+                for sx in x_min_all..=x_max_all {
+                    let nx = (sx as f32 - shadow_x - row_skew) / radius_x;
+                    let r2 = nx * nx + ny2;
+                    if r2 >= 1.0 {
+                        continue;
+                    }
+                    let falloff = (1.0 - r2).powf(1.45);
+                    let a = (core_alpha * falloff).round() as u8;
+                    if a > 0 {
                         let idx = row_start + sx as usize;
-                        fb.pixels[idx] = shadow_darkness.blend_over(fb.pixels[idx]);
+                        fb.pixels[idx] = Color::rgba(5, 6, 11, a).blend_over(fb.pixels[idx]);
                     }
                 }
             }
@@ -168,12 +218,57 @@ impl LightingEngine {
                 }
 
                 fb.pixels[idx] = Color {
-                    r: (pr * gain_r).min(255.0) as u8,
-                    g: (pg * gain_g).min(255.0) as u8,
-                    b: (pb * gain_b).min(255.0) as u8,
+                    r: tone_map_channel(pr * gain_r),
+                    g: tone_map_channel(pg * gain_g),
+                    b: tone_map_channel(pb * gain_b),
                     a: pixel.a,
                 };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aces_tone_mapping_rolls_off_highlights_without_clipping() {
+        let dark = tone_map_channel(24.0);
+        let mid = tone_map_channel(128.0);
+        let hot = tone_map_channel(255.0);
+        let over = tone_map_channel(600.0);
+        assert!(dark > 10 && mid > dark && hot > mid && over >= hot);
+        // Overlapping bright orange light preserves warmth instead of flat white clipping.
+        let r = tone_map_channel(255.0 * 2.0);
+        let g = tone_map_channel(140.0 * 2.0);
+        let b = tone_map_channel(40.0 * 2.0);
+        assert!(r > g && g > b && r < 252);
+    }
+
+    #[test]
+    fn soft_shadow_fades_smoothly_from_core_to_edge() {
+        let mut fb = Framebuffer::new(60, 40);
+        fb.clear(Color::rgb(120, 120, 120));
+        let engine = LightingEngine::new();
+        let light = PointLight {
+            x: 10.0,
+            y: 20.0,
+            radius: 80.0,
+            intensity: 1.0,
+            color: Color::WHITE,
+            flicker_amount: 0.0,
+        };
+        let caster = ShadowCaster {
+            x: 30.0,
+            y: 20.0,
+            width: 14.0,
+            height: 16.0,
+        };
+        engine.render_shadows(&mut fb, &light, &[caster], 0, 0);
+        let center_luma = fb.get_pixel(33, 20).unwrap().r;
+        let edge_luma = fb.get_pixel(40, 20).unwrap().r;
+        assert!(center_luma < 90, "expected dark shadow core, got {center_luma}");
+        assert!(edge_luma > center_luma, "expected feathered edge brighter than core");
     }
 }

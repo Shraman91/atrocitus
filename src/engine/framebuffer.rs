@@ -51,6 +51,84 @@ impl Framebuffer {
         detail
     }
 
+    /// Upscales the logical framebuffer into the 2x2 quadrant detail buffer using
+    /// edge-directed Scale2x/EPX bevels on silhouettes while keeping sprite interiors,
+    /// eyes, and flat regions crisp. Also remaps emissive `glows` indices into detail space.
+    pub fn upscale_edge_directed_to_detail(
+        &mut self,
+        glows: &[(usize, Color)],
+    ) -> (&mut Self, Vec<(usize, Color)>) {
+        let w = self.width;
+        let h = self.height;
+        let dw = w * 2;
+        let mut detail_glows = Vec::with_capacity(glows.len() * 4);
+        let mut is_glow = vec![false; w * h];
+        for &(idx, col) in glows {
+            if idx < self.pixels.len() && self.pixels[idx] == col {
+                is_glow[idx] = true;
+            }
+        }
+
+        let near = |a: Color, b: Color| {
+            a.r.abs_diff(b.r) as u16 + a.g.abs_diff(b.g) as u16 + a.b.abs_diff(b.b) as u16 <= 22
+        };
+
+        let src = self.pixels.clone();
+        self.detail_ready = false;
+        let detail = self
+            .detail
+            .get_or_insert_with(|| Box::new(Self::new(dw, h * 2)));
+        if (detail.width, detail.height) != (dw, h * 2) {
+            detail.resize(dw, h * 2);
+        }
+
+        for y in 0..h {
+            let y_up = y.saturating_sub(1);
+            let y_dn = (y + 1).min(h - 1);
+            for x in 0..w {
+                let x_lt = x.saturating_sub(1);
+                let x_rt = (x + 1).min(w - 1);
+                let idx = y * w + x;
+                let p = src[idx];
+                let u = src[y_up * w + x];
+                let d = src[y_dn * w + x];
+                let l = src[y * w + x_lt];
+                let r = src[y * w + x_rt];
+
+                let (mut e0, mut e1, mut e2, mut e3) = (p, p, p, p);
+                if !is_glow[idx] && !near(u, d) && !near(l, r) {
+                    if near(l, u) && !near(l, p) {
+                        e0 = l.lerp(u, 0.5);
+                    }
+                    if near(u, r) && !near(r, p) {
+                        e1 = u.lerp(r, 0.5);
+                    }
+                    if near(l, d) && !near(l, p) {
+                        e2 = l.lerp(d, 0.5);
+                    }
+                    if near(d, r) && !near(r, p) {
+                        e3 = d.lerp(r, 0.5);
+                    }
+                }
+
+                let top = (y * 2) * dw + x * 2;
+                let bot = top + dw;
+                detail.pixels[top] = e0;
+                detail.pixels[top + 1] = e1;
+                detail.pixels[bot] = e2;
+                detail.pixels[bot + 1] = e3;
+
+                if is_glow[idx] {
+                    detail_glows.push((top, p));
+                    detail_glows.push((top + 1, p));
+                    detail_glows.push((bot, p));
+                    detail_glows.push((bot + 1, p));
+                }
+            }
+        }
+        (detail, detail_glows)
+    }
+
     pub fn resolve_detail(&mut self) {
         let Some(detail) = self.detail.as_deref() else {
             return;

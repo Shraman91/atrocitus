@@ -129,6 +129,48 @@ impl Sprite {
         }
     }
 
+    /// Draws a world prop with softened outer silhouette corners (lower-alpha outline
+    /// bevels bordering transparent diagonal steps) while keeping interiors crisp.
+    pub fn draw_soft_edge(&self, fb: &mut Framebuffer, x: i32, y: i32, flip_x: bool) {
+        let w = self.width as i32;
+        let h = self.height as i32;
+        let start_y = y.max(0);
+        let end_y = (y + h).min(fb.height as i32);
+        let start_x = x.max(0);
+        let end_x = (x + w).min(fb.width as i32);
+
+        for cy in start_y..end_y {
+            let sy = (cy - y) as usize;
+            let fb_row = cy as usize * fb.width;
+            for cx in start_x..end_x {
+                let sx = if flip_x {
+                    self.width - 1 - (cx - x) as usize
+                } else {
+                    (cx - x) as usize
+                };
+                let mut col = self.pixels[sy * self.width + sx];
+                if col.a == 0 {
+                    continue;
+                }
+                let luma = u16::from(col.r) + u16::from(col.g) + u16::from(col.b);
+                if col.a == 255 && luma < 120 {
+                    let up = sy == 0 || self.pixels[(sy - 1) * self.width + sx].a == 0;
+                    let dn = sy + 1 == self.height || self.pixels[(sy + 1) * self.width + sx].a == 0;
+                    let lt = sx == 0 || self.pixels[sy * self.width + (sx - 1)].a == 0;
+                    let rt = sx + 1 == self.width || self.pixels[sy * self.width + (sx + 1)].a == 0;
+                    // Soften exposed dark outer staircase corners; interior details stay opaque.
+                    if (up || dn) && (lt || rt) {
+                        col.a = 172;
+                    } else if up || dn || lt || rt {
+                        col.a = 224;
+                    }
+                }
+                let fb_idx = fb_row + cx as usize;
+                fb.pixels[fb_idx] = col.blend_over(fb.pixels[fb_idx]);
+            }
+        }
+    }
+
     pub fn draw(&self, fb: &mut Framebuffer, x: i32, y: i32, flip_x: bool) {
         let w = self.width as i32;
         let h = self.height as i32;
@@ -246,6 +288,108 @@ pub struct ClassGearSet {
     pub block_frame: [Sprite; 4],
     pub hit_frame: [Sprite; 4],
     pub death_frame: Sprite,
+}
+
+/// Applies a 1 px Fresnel-style rim highlight to newly drawn silhouette pixels facing `light_dir`.
+/// Compares against `before` (the snapshot of the tiny `bounds` region prior to drawing),
+/// so multi-layered characters, enemies, NPCs, and props all gain crisp readability without
+/// blurring interior pixels, eyes, or highlights.
+pub fn apply_entity_rim(
+    fb: &mut Framebuffer,
+    before: &[Color],
+    bounds: (i32, i32, usize, usize),
+    rim: (Color, f32, (f32, f32)),
+) {
+    let (bx, by, bw, bh) = bounds;
+    let (rim_col, strength, light_dir) = rim;
+    let step_x = if light_dir.0 > 0.35 {
+        1
+    } else if light_dir.0 < -0.35 {
+        -1
+    } else {
+        0
+    };
+    let step_y = if light_dir.1 > 0.35 {
+        1
+    } else if light_dir.1 < -0.35 {
+        -1
+    } else {
+        0
+    };
+    if step_x == 0 && step_y == 0 || strength <= 0.01 {
+        return;
+    }
+
+    let fw = fb.width as i32;
+    let fh = fb.height as i32;
+    let mut drawn = vec![false; bw * bh];
+    for ly in 0..bh as i32 {
+        let fy = by + ly;
+        if fy < 0 || fy >= fh {
+            continue;
+        }
+        let row = ly as usize * bw;
+        let fb_row = fy as usize * fb.width;
+        for lx in 0..bw as i32 {
+            let fx = bx + lx;
+            if fx >= 0 && fx < fw {
+                drawn[row + lx as usize] =
+                    fb.pixels[fb_row + fx as usize] != before[row + lx as usize];
+            }
+        }
+    }
+    let is_drawn = |lx: i32, ly: i32| -> bool {
+        lx >= 0
+            && ly >= 0
+            && lx < bw as i32
+            && ly < bh as i32
+            && drawn[ly as usize * bw + lx as usize]
+    };
+
+    for ly in 0..bh as i32 {
+        let fy = by + ly;
+        if fy < 0 || fy >= fh {
+            continue;
+        }
+        for lx in 0..bw as i32 {
+            let fx = bx + lx;
+            if fx < 0 || fx >= fw {
+                continue;
+            }
+            if !is_drawn(lx, ly) || is_drawn(lx + step_x, ly + step_y) {
+                continue;
+            }
+            let idx = fy as usize * fb.width + fx as usize;
+            let p = fb.pixels[idx];
+            // Keep bright eyes, gold trims, and emissive highlights crisp.
+            if p.r.max(p.g).max(p.b) > 220 {
+                continue;
+            }
+            fb.pixels[idx] = p.lerp(rim_col, strength);
+        }
+    }
+}
+
+/// Captures a small framebuffer region into `buf` for `apply_entity_rim`.
+pub fn snapshot_fb_region(fb: &Framebuffer, bx: i32, by: i32, bw: usize, bh: usize, buf: &mut Vec<Color>) {
+    buf.clear();
+    buf.resize(bw * bh, Color::TRANSPARENT);
+    let fw = fb.width as i32;
+    let fh = fb.height as i32;
+    for ly in 0..bh as i32 {
+        let fy = by + ly;
+        if fy < 0 || fy >= fh {
+            continue;
+        }
+        let dst_row = ly as usize * bw;
+        let src_row = fy as usize * fb.width;
+        for lx in 0..bw as i32 {
+            let fx = bx + lx;
+            if fx >= 0 && fx < fw {
+                buf[dst_row + lx as usize] = fb.pixels[src_row + fx as usize];
+            }
+        }
+    }
 }
 
 pub struct SpriteBank {
