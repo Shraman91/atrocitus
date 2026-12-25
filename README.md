@@ -4,7 +4,7 @@
 
 ---
 
-## ⚔️ Overview
+## Overview
 
 **Atrocitus** delivers a rich, atmospheric dark-fantasy experience rendered entirely in the terminal using ANSI 24-bit TrueColor. It features a unique **dual-layer rendering architecture**:
 1. **Half-Block Pixel Layer (`▀`)**: Operates at double vertical resolution ($W \times 2H$) for rich 2.5D graphics, dynamic lighting, contact shadow ellipses, layered sprites, and atmospheric post-processing.
@@ -48,7 +48,26 @@ Use **B** to open the backpack and **Enter** to use the selected consumable. Wit
 
 ---
 
-## 🕹️ Controls
+## Screenshots
+
+### The Ashen Colosseum (Hub)
+![The Ashen Colosseum hub with bonfire lighting, NPCs, rim highlights, and soft shadows](docs/screenshots/colosseum.png)
+
+### The Desecrated Chapel & Aligned Fog Gate
+![The Desecrated Chapel showing the fog wall aligned inside its gothic gate and the Autumnal Woods silhouette beyond the border](docs/screenshots/chapel.png)
+
+### The Gloomwood Deep
+![The Gloomwood Deep featuring bioluminescent mushrooms, emissive bloom, and the fog gate to The Dread Keep](docs/screenshots/gloomwood.png)
+
+### The Dread Keep — Blighted Greatwood (3D Perspective Boss Fight)
+![Blighted Greatwood boss fight in The Dread Keep 3D perspective arena with glowing weak-point sacs and raised ramparts](docs/screenshots/greatwood_boss.png)
+
+### Mantle / Class Selection
+![Class selection screen showcasing all five mantles in responsive terminal cards](docs/screenshots/class_select.png)
+
+---
+
+## Controls
 
 | Input | Action |
 |---|---|
@@ -73,7 +92,7 @@ Use **B** to open the backpack and **Enter** to use the selected consumable. Wit
 
 ---
 
-## ⚙️ Terminal Requirements
+## Terminal Requirements
 
 - **Color Support**: 24-bit TrueColor terminal (`COLORTERM=truecolor` or modern emulator).
   - Recommended terminals: **Windows Terminal**, **WezTerm**, **Alacritty**, **Ghostty**, **iTerm2**, or **VSCode Terminal**.
@@ -83,7 +102,7 @@ Use **B** to open the backpack and **Enter** to use the selected consumable. Wit
 
 ---
 
-## 🚀 Building & Running
+## Building & Running
 
 ### Prerequisites
 - Rust stable (2024 edition or newer)
@@ -103,7 +122,7 @@ cargo clippy --all-targets -- -D warnings
 
 ---
 
-## 🏛️ Architecture
+## Architecture
 
 ```
 src/
