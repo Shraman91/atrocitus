@@ -1,5 +1,12 @@
 # Atrocitus Architecture & Technical Design
 
+> **Phase 1 Audit Note (2026-12-27):** This document reflects the initial Colosseum baseline. For the up-to-date live rendering pipeline, Phase 1 audit findings, target hybrid-backend design, roadmap, and measured performance baseline, see:
+> - [docs/ENGINE_AUDIT.md](docs/ENGINE_AUDIT.md)
+> - [docs/ENGINE_DESIGN.md](docs/ENGINE_DESIGN.md)
+> - [docs/RENDERING_PIPELINE.md](docs/RENDERING_PIPELINE.md)
+> - [docs/PERFORMANCE_BASELINE.md](docs/PERFORMANCE_BASELINE.md)
+> - [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
+
 ## 1. High-Level Overview
 
 **Atrocitus** is a terminal-based, dark-fantasy, souls-like 2.5D action RPG built in Rust. It runs in truecolor terminals (24-bit ANSI color) at a minimum resolution of 120 columns × 40 rows.

@@ -504,8 +504,7 @@ impl Scene for ForestScene {
                     self.player.x + self.player.facing_angle.cos() * 32.0,
                     self.player.y + self.player.facing_angle.sin() * 32.0,
                 ));
-            let yaw = crate::game::player::wrap_angle(self.cam_yaw)
-                * self.boss.blend_factor();
+            let yaw = self.arena_yaw();
             (mw, Some((yaw, aim_active)))
         } else {
             self.arena_aim_world = None;
@@ -874,6 +873,9 @@ impl Scene for ForestScene {
 
         // 7. Souls Death & Bloodstain Loop
         if fighting && self.boss.phase == Phase::Fallen {
+            if self.boss.blend_factor() == 1.0 {
+                self.cam_yaw = crate::game::player::wrap_angle(self.cam_yaw);
+            }
             let reward = self.combat_data.greatwood.soul_reward;
             self.player.souls = self.player.souls.saturating_add(reward);
             self.victory_banner_timer = TextRenderer::ANNOUNCEMENT_DURATION;
@@ -1157,26 +1159,45 @@ impl Scene for ForestScene {
     }
 
     fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, bank: &SpriteBank) {
-        let cam_x = self.camera.x.round() as i32;
-        let cam_y = self.camera.y.round() as i32;
-
         let part_cfg = self
             .area_config
             .get_part(self.current_part_id)
-            .cloned()
-            .unwrap_or_else(|| self.area_config.parts[0].clone());
+            .unwrap_or(&self.area_config.parts[0]);
 
         if let Some(center) = part_cfg.stage_center.filter(|_| self.boss.perspective()) {
-            let detail = fb.begin_detail();
-            self.render_arena(detail, bank, center);
-            PostProcessor::apply_film_grain(detail, 0);
-            PostProcessor::apply_vignette(detail, 0.26);
-            fb.resolve_detail();
-            self.draw_arena_text(fb);
-            self.draw_victory_banner(fb);
-            self.render_ui(ui, &part_cfg);
-            return;
+            // Both projections nearly agree at the low end of the tilt. Blend their lighting
+            // and scenery there so switching paths does not flash a different scene.
+            let t = (self.boss.blend_factor() / 0.16).clamp(0.0, 1.0);
+            if t < 1.0 {
+                self.render_exploration(fb, bank, part_cfg);
+                let mut arena = Framebuffer::new(fb.width, fb.height);
+                self.render_perspective(&mut arena, bank, center);
+                fb.blend_detail(&arena, t * t * (3.0 - 2.0 * t));
+            } else {
+                self.render_perspective(fb, bank, center);
+                self.draw_arena_text(fb);
+            }
+        } else {
+            self.render_exploration(fb, bank, part_cfg);
         }
+        self.draw_victory_banner(fb);
+        self.render_ui(ui, part_cfg);
+    }
+}
+
+impl ForestScene {
+    fn render_perspective(&self, fb: &mut Framebuffer, bank: &SpriteBank, center: (f32, f32)) {
+        let detail = fb.begin_detail();
+        self.render_arena(detail, bank, center);
+        PostProcessor::apply_film_grain(detail, 0);
+        PostProcessor::apply_vignette(detail, 0.26);
+        fb.resolve_detail();
+    }
+
+    fn render_exploration(&self, fb: &mut Framebuffer, bank: &SpriteBank, part_cfg: &ForestPartConfig) {
+        let cam_x = self.camera.x.round() as i32;
+        let cam_y = self.camera.y.round() as i32;
+
         // Build lights early so entities receive a 1 px Fresnel-style rim highlight
         // facing the nearest torch, bonfire, or soul orb.
         let mut all_lights = Vec::with_capacity(4 + self.world.torch_lights.len());
@@ -1215,16 +1236,42 @@ impl Scene for ForestScene {
             }
         }
 
-        // 1. Draw Next-Area Horizon Silhouette & Ground
-        crate::game::world::terrain::draw_next_area_horizon(
-            fb,
-            self.current_part_id,
-            cam_x,
-            cam_y,
-            self.world.width,
-            self.world.height,
-        );
+        // Distant scenery scrolls at subpixel precision while nearby ground remains
+        // aligned with the top-down sprites and their shadows.
+        use crate::game::world::terrain::{HORIZON_BORDER, next_area_horizon_pixel};
         self.world.draw_ground(fb, cam_x, cam_y);
+        let ww = self.world.width as i32;
+        let wh = self.world.height as i32;
+        let base_x = self.camera.x.floor() as i32;
+        let base_y = self.camera.y.floor() as i32;
+        let frac_x = self.camera.x - base_x as f32;
+        let frac_y = self.camera.y - base_y as f32;
+        let sample = |wx: i32, wy: i32| {
+            if (0..ww).contains(&wx) && (0..wh).contains(&wy) {
+                self.world.ground_pixels[wy as usize * self.world.width + wx as usize]
+            } else {
+                next_area_horizon_pixel(self.current_part_id, wx, wy, ww, wh)
+            }
+        };
+        let mut glows = Vec::new();
+        for (sy, row) in fb.pixels.chunks_exact_mut(fb.width).enumerate() {
+            let wy = cam_y + sy as i32;
+            let y_border = !(HORIZON_BORDER..wh - HORIZON_BORDER).contains(&wy);
+            if !y_border && cam_x >= HORIZON_BORDER && cam_x + row.len() as i32 <= ww - HORIZON_BORDER {
+                continue;
+            }
+            for (sx, pixel) in row.iter_mut().enumerate() {
+                let wx = cam_x + sx as i32;
+                if y_border || !(HORIZON_BORDER..ww - HORIZON_BORDER).contains(&wx) {
+                    let x = base_x + sx as i32;
+                    let y = base_y + sy as i32;
+                    let top = sample(x, y).lerp(sample(x + 1, y), frac_x);
+                    let bottom = sample(x, y + 1).lerp(sample(x + 1, y + 1), frac_x);
+                    *pixel = top.lerp(bottom, frac_y);
+                    glows.push((sy * fb.width + sx, *pixel));
+                }
+            }
+        }
 
         // 2. Draw Bloodstain
         if let Some(stain) = self
@@ -1246,7 +1293,6 @@ impl Scene for ForestScene {
         }
 
         // 4b. Draw Ground Item Pickups (emissive glowing soul orbs)
-        let mut glows = Vec::new();
         for item in &self.ground_items {
             if item.collected {
                 continue;
@@ -1392,35 +1438,6 @@ impl Scene for ForestScene {
         // 7. Draw Ambient Particles
         self.particles.draw(fb, cam_x, cam_y);
 
-        // Keep unobstructed next-area horizon silhouette pixels clearly legible past map edges.
-        let ww = self.world.width as i32;
-        let wh = self.world.height as i32;
-        for sy in 0..fb.height {
-            let wy = cam_y + sy as i32;
-            let row = sy * fb.width;
-            let y_outside = wy < 14 || wy >= wh - 14;
-            for sx in 0..fb.width {
-                let wx = cam_x + sx as i32;
-                if y_outside || wx < 14 || wx >= ww - 14 {
-                    let idx = row + sx;
-                    let expected = if wx >= 0 && wx < ww && wy >= 0 && wy < wh {
-                        self.world.ground_pixels[wy as usize * self.world.width + wx as usize]
-                    } else {
-                        crate::game::world::terrain::next_area_horizon_pixel(
-                            self.current_part_id,
-                            wx,
-                            wy,
-                            ww,
-                            wh,
-                        )
-                    };
-                    if fb.pixels[idx] == expected {
-                        glows.push((idx, expected));
-                    }
-                }
-            }
-        }
-
         let mut shadow_casters = self.world.get_shadow_casters();
         shadow_casters.push(self.player.get_shadow_caster());
         for enemy in &self.enemies {
@@ -1502,13 +1519,8 @@ impl Scene for ForestScene {
                 fb.draw_circle(hb.center.0 as i32-cam_x,hb.center.1 as i32-cam_y,hb.radius as i32,Color::rgb(120,250,90),false);
             }
         }
-        // 10. UI Canvas Layer (Real Monospace Characters)
-        self.draw_victory_banner(fb);
-        self.render_ui(ui, &part_cfg);
     }
-}
 
-impl ForestScene {
     fn draw_victory_banner(&self, fb: &mut Framebuffer) {
         TextRenderer::draw_announcement(
             fb,
@@ -1590,100 +1602,15 @@ impl ForestScene {
         }
         // Area Title Banner (Centred at Top)
         if self.area_banner_timer > 0.0 {
-            let title = format!("- {} -", part_cfg.name.to_uppercase());
+            let title = part_cfg.name.to_uppercase();
             let sub = &part_cfg.subtitle;
-            let title_w = title.len();
-            let sub_w = sub.len();
-
-            let tx = (cols.saturating_sub(title_w)) / 2;
-            let sx = (cols.saturating_sub(sub_w)) / 2;
-
-            let alpha_col = if self.area_banner_timer > 4.0 {
-                Palette::TEXT_GOLD
-            } else if self.area_banner_timer > 1.0 {
-                Palette::TEXT_BRIGHT
-            } else {
-                Palette::TEXT_MUTED
-            };
-
-            ui.print(tx, 2, &title, alpha_col, hud_bg);
-            ui.print(sx, 3, sub, Palette::TEXT_MUTED, hud_bg);
+            let fade = self.area_banner_timer.min(1.0);
+            let ink = Palette::TEXT_MUTED.lerp(Palette::TEXT_BRIGHT, fade);
+            ui.print_centered(2, &title, ink, hud_bg);
+            ui.print_centered(3, sub, Palette::TEXT_MUTED, hud_bg);
         }
 
-        // Souls Counter & Class Mantle (Top-Left)
-        let class_name = if let Some(class) = self.player.equipped_class {
-            class.display_name()
-        } else {
-            "UNBOUND WANDERER"
-        };
-        let class_col = if let Some(class) = self.player.equipped_class {
-            class.accent_color()
-        } else {
-            Palette::TEXT_MUTED
-        };
-
-        let pace = self.player.move_mode.label();
-        let top_line = format!("╺[MANTLE: {}]╸   ✦ {} SOULS   [R] {}", class_name, self.player.souls, pace);
-        ui.print(2, 1, &top_line, class_col, hud_bg);
-
-        // Hearts Display (5 Hearts, 10 HP total, half-heart granularity)
-        let mut hearts_str = String::with_capacity(32);
-        for i in 0..5 {
-            let heart_hp = (self.player.hp - i * 2).clamp(0, 2);
-            if heart_hp == 2 {
-                hearts_str.push_str("♥ ");
-            } else if heart_hp == 1 {
-                hearts_str.push_str("♡ ");
-            } else {
-                hearts_str.push_str("· ");
-            }
-        }
-        let hearts_col = if self.player.i_frames_timer > 0.4 {
-            Color::WHITE
-        } else if self.player.hp <= 3 {
-            Color::rgb(255, 60, 60)
-        } else {
-            Color::rgb(235, 75, 75)
-        };
-        let hp_line = format!("{} ({}/10 HP)", hearts_str, self.player.hp);
-        ui.print(2, 2, &hp_line, hearts_col, hud_bg);
-
-        // Mage-only Mana Bar
-        let mut row_offset = 3;
-        if self.player.equipped_class == Some(ClassKind::Mage) {
-            let mana_int = self.player.mana.round() as i32;
-            let bar_len = 10;
-            let fill = ((self.player.mana / self.player.max_mana) * bar_len as f32).round() as usize;
-            let mut bar = String::with_capacity(16);
-            for b in 0..bar_len {
-                if b < fill {
-                    bar.push('█');
-                } else {
-                    bar.push('░');
-                }
-            }
-            let mana_str = format!("MANA [{}] {}/100", bar, mana_int);
-            ui.print(2, row_offset, &mana_str, Palette::MAGE_CYAN, hud_bg);
-            row_offset += 1;
-        }
-
-        // Status Effects Badges
-        let mut status_str = String::new();
-        if self.player.poison_timer > 0.0 {
-            status_str.push_str(&format!("[☣ POISON {:.1}s] ", self.player.poison_timer));
-        }
-        if self.player.acid_timer > 0.0 {
-            status_str.push_str(&format!("[⚡ ACID {:.1}s] ", self.player.acid_timer));
-        }
-        if !status_str.is_empty() {
-            ui.print(2, row_offset, &status_str, Color::rgb(140, 240, 80), hud_bg);
-            row_offset += 1;
-        }
-        if self.player.block_feedback_timer > 0.0 && !self.player.is_dead {
-            ui.print(2, row_offset, "[BLOCKED]", Palette::TEXT_GOLD, hud_bg);
-        } else if self.player.recovering_attack() && !self.player.is_dead {
-            ui.print(2, row_offset, "Recovering", Palette::TEXT_MUTED, hud_bg);
-        }
+        super::combat_hud::draw_player(ui, &self.player);
 
         // Retrieved Souls Banner
         if self.retrieved_souls_banner_timer > 0.0 {
@@ -1692,12 +1619,8 @@ impl ForestScene {
             ui.print(mx, 5, &msg, Palette::TEXT_GOLD, Some(Color::rgb(20, 18, 12)));
         }
 
-        // "YOU DIED" Banner
         if self.player.is_dead {
-            let death_str = "✦ YOU DIED ✦";
-            let dx = (cols.saturating_sub(death_str.len())) / 2;
-            let dy = rows / 2;
-            ui.print(dx, dy, death_str, Color::rgb(255, 45, 45), Some(Color::rgb(20, 8, 8)));
+            super::combat_hud::draw_death_notice(ui, self.player.death_timer);
         }
 
         // Traversal / Interaction Prompt
@@ -1738,7 +1661,9 @@ impl ForestScene {
                 "[WASD] Move  [R] Walk/Run  [Shift] Swap Pace  [Mouse] Aim  [LMB] Attack  [RMB] Skill  [Space] Roll  [E] Interact  [M] Map  [B] Pack  [Esc] Pause"
             };
             let cy = rows.saturating_sub(2);
-            ui.print(2, cy, hint, Palette::TEXT_MUTED, None);
+            for (offset, line) in crate::ui::word_wrap(hint, cols.saturating_sub(4)).iter().enumerate() {
+                ui.print(2, cy + offset, line, Palette::TEXT_MUTED, None);
+            }
         }
 
         // Pause Menu Panel
@@ -1784,22 +1709,14 @@ impl ForestScene {
         let left = ui.cols.saturating_sub(width) / 2;
         let row = ui.rows.saturating_sub(4);
         let (health, trail) = self.boss.health();
-        let track = Color::rgb(32, 20, 32);
         let fill = if self.boss.exposed() { Color::rgb(229, 118, 75) } else { Color::rgb(190, 62, 80) };
         let title = if let Some(cue) = self.boss.telegraph_callout() {
             format!("◈ BLIGHTED GREATWOOD  —  {} ◈", cue)
         } else {
             "◈ BLIGHTED GREATWOOD ◈".to_string()
         };
-        ui.print_centered(row.saturating_sub(1), &title, Palette::TEXT_GOLD, Some(track));
-        for col in 0..width {
-            let live = (health * width as f32 - col as f32).clamp(0., 1.);
-            let recent = (trail * width as f32 - col as f32).clamp(0., 1.);
-            let fading = track.lerp(Color::rgb(148, 98, 66), recent);
-            let glyph = BLOCKS[(live * 8.).round() as usize];
-            let shade = fill.lerp(Color::rgb(252, 154, 104), 0.22 * (1. - col as f32 / width as f32));
-            ui.print(left + col, row, glyph.encode_utf8(&mut [0; 4]), shade, Some(fading));
-        }
+        ui.print_centered(row.saturating_sub(1), &title, Palette::TEXT_GOLD, super::combat_hud::PLATE);
+        super::combat_hud::draw_meter(ui, left, row, width, health, trail, fill);
     }
 }
 

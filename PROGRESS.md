@@ -5,8 +5,10 @@ Tracking document for all phases of development. Updated after every phase to pr
 ---
 
 ## Overall Status
-- **Current phase.** The first area is playable through the Blighted Greatwood encounter and return to the hub.
-- **Engine Baseline**: Verified at 120x40, 160x50, 200x60; 60 FPS fixed timestep; dual-layer renderer; panic-safe terminal guard. All 25 unit/integration tests passing. Zero clippy warnings. Release binary compiled.
+- **Current phase.** Next-Gen Hybrid Engine **Phase 1 (Repository Audit & Technical Foundation)** completed; awaiting approval for Phase 2.
+- **Playable build.** Area 1 (`Chapel` → `AutumnWoods` → `DeepForest` → `CastleKeep` / Blighted Greatwood) with `2×2` quadrant rendering across exploration and boss scenes, ACES filmic lighting, emissive bloom, soft directional shadows, rim lighting, static contact AO, aligned fog gates, and next-area horizon silhouettes.
+- **Baseline docs.** [docs/ENGINE_AUDIT.md](docs/ENGINE_AUDIT.md), [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md), [docs/ENGINE_DESIGN.md](docs/ENGINE_DESIGN.md), [docs/RENDERING_PIPELINE.md](docs/RENDERING_PIPELINE.md), [docs/PERFORMANCE_BASELINE.md](docs/PERFORMANCE_BASELINE.md).
+- **CI & Save hygiene.** Added `.github/workflows/ci.yml` (Windows, Ubuntu, macOS); untracked `save.ron` from Git while preserving local player data.
 
 ---
 

@@ -1,3 +1,4 @@
+mod combat_hud;
 use crate::assets::sprites::SpriteBank;
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;

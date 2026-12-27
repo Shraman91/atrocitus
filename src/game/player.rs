@@ -71,6 +71,7 @@ pub struct Player {
     pub armor_guard: u8,
     pub hp: i32,
     pub max_hp: i32,
+    health_trail: f32,
     pub souls: u32,
     pub mana: f32,
     pub max_mana: f32,
@@ -140,6 +141,7 @@ impl Player {
             armor_guard: 0,
             hp:data.player.max_health,
             max_hp:data.player.max_health,
+            health_trail: data.player.max_health as f32,
             souls:data.player.initial_souls,
             mana:data.player.max_mana,
             max_mana:data.player.max_mana,
@@ -231,6 +233,10 @@ impl Player {
             }
         }
         false
+    }
+
+    pub fn health_trail(&self) -> f32 {
+        self.health_trail.max(self.hp as f32)
     }
 
     pub fn take_damage(
@@ -358,6 +364,7 @@ impl Player {
         self.vx = 0.0;
         self.vy = 0.0;
         self.hp = self.max_hp;
+        self.health_trail = self.hp as f32;
         self.mana = self.max_mana;
         self.poison_timer = 0.0;
         self.acid_timer = 0.0;
@@ -497,6 +504,8 @@ impl Player {
         particles: &mut ParticleSystem,
         combat_data: &CombatData,
     ) {
+        self.health_trail = (self.health_trail - dt * self.max_hp as f32 * 0.55)
+            .max(self.hp as f32);
         self.block_feedback_timer = (self.block_feedback_timer - dt).max(0.0);
         // Hit-stop frames freeze player action
         if self.hit_stop > 0 {

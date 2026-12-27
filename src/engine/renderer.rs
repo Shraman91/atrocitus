@@ -112,129 +112,175 @@ impl DiffRenderer {
 
     /// Renders the logical pixel framebuffer + UI layer to the terminal screen.
     pub fn render(&mut self, fb: &Framebuffer, ui: &UiCanvas) -> io::Result<()> {
-        let cols = self.cols.min(fb.width).min(ui.cols);
-        let rows = self.rows.min(fb.height / 2).min(ui.rows);
-
-        // Convert Framebuffer (graphics) + UiCanvas (real text) into terminal cells
-        for row in 0..rows {
-            let top_y = row * 2;
-            let bot_y = top_y + 1;
-            let cell_row_offset = row * self.cols;
-            let top_fb_offset = top_y * fb.width;
-            let bot_fb_offset = bot_y * fb.width;
-
-            for col in 0..cols {
-                let cell_idx = cell_row_offset + col;
-
-                if let Some(ui_cell) = ui.get_cell(col as i32, row as i32) {
-                    let bg = match ui_cell.bg {
-                        Some(custom_bg) => custom_bg,
-                        None => {
-                            let top_px = fb.pixels[top_fb_offset + col];
-                            let bot_px = fb.pixels[bot_fb_offset + col];
-                            top_px.lerp(bot_px, 0.5)
-                        }
-                    };
-
-                    self.curr_cells[cell_idx] = Cell {
-                        ch: ui_cell.ch,
-                        fg: ui_cell.fg,
-                        bg,
-                        bold: ui_cell.bold,
-                        dim: ui_cell.dim,
-                    };
-                } else if let Some(samples) = fb.quadrants(col, row) {
-                    self.curr_cells[cell_idx] = Cell::from_quadrants(samples);
-                } else {
-                    let fg = fb.pixels[top_fb_offset + col];
-                    let bg = fb.pixels[bot_fb_offset + col];
-                    self.curr_cells[cell_idx] = Cell {
-                        ch: '▀',
-                        fg,
-                        bg,
-                        bold: false,
-                        dim: false,
-                    };
-                }
-            }
-        }
-
-        let mut last_fg = Color::TRANSPARENT;
-        let mut last_bg = Color::TRANSPARENT;
-        let mut last_bold = false;
-        let mut last_dim = false;
-        let mut cursor_row = usize::MAX;
-        let mut cursor_col = usize::MAX;
-        let mut any_changed = false;
-
-        for row in 0..rows {
-            let row_offset = row * self.cols;
-            for col in 0..cols {
-                let idx = row_offset + col;
-                let cell = self.curr_cells[idx];
-                let changed = self.force_full_redraw || cell != self.prev_cells[idx];
-
-                if changed {
-                    if !any_changed {
-                        // DEC Synchronized Output prevents mid-frame tearing/flicker.
-                        write!(self.writer, "\x1b[?2026h")?;
-                        any_changed = true;
-                    }
-                    // Update cursor if not adjacent to last printed cell
-                    if cursor_row != row || cursor_col != col {
-                        write!(self.writer, "\x1b[{};{}H", row + 1, col + 1)?;
-                        cursor_row = row;
-                        cursor_col = col;
-                    }
-
-                    if cell.bold != last_bold || cell.dim != last_dim {
-                        if !cell.bold && !cell.dim {
-                            write!(self.writer, "\x1b[22m")?;
-                        } else if cell.bold {
-                            write!(self.writer, "\x1b[1m")?;
-                        } else if cell.dim {
-                            write!(self.writer, "\x1b[2m")?;
-                        }
-                        last_bold = cell.bold;
-                        last_dim = cell.dim;
-                    }
-
-                    if cell.fg != last_fg {
-                        write!(
-                            self.writer,
-                            "\x1b[38;2;{};{};{}m",
-                            cell.fg.r, cell.fg.g, cell.fg.b
-                        )?;
-                        last_fg = cell.fg;
-                    }
-
-                    if cell.bg != last_bg {
-                        write!(
-                            self.writer,
-                            "\x1b[48;2;{};{};{}m",
-                            cell.bg.r, cell.bg.g, cell.bg.b
-                        )?;
-                        last_bg = cell.bg;
-                    }
-
-                    write!(self.writer, "{}", cell.ch)?;
-                    cursor_col += 1;
-                }
-            }
-        }
-
-        if any_changed {
-            // Reset text styling and end synchronized frame batch
-            write!(self.writer, "\x1b[0m\x1b[?2026l")?;
-            self.writer.flush()?;
-        }
-
-        // Swap buffers for next frame diff
-        std::mem::swap(&mut self.prev_cells, &mut self.curr_cells);
-        self.force_full_redraw = false;
-
-        Ok(())
+        encode_diff_frame(
+            self.cols,
+            self.rows,
+            &mut self.prev_cells,
+            &mut self.curr_cells,
+            &mut self.force_full_redraw,
+            fb,
+            ui,
+            &mut self.writer,
+        )
     }
+
+    /// Encodes differential ANSI frame updates into `out` and flushes if any cell changed.
+    /// Used by headless baseline benchmarks without writing to stdout.
+    pub fn encode_to(
+        &mut self,
+        fb: &Framebuffer,
+        ui: &UiCanvas,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        encode_diff_frame(
+            self.cols,
+            self.rows,
+            &mut self.prev_cells,
+            &mut self.curr_cells,
+            &mut self.force_full_redraw,
+            fb,
+            ui,
+            out,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_diff_frame(
+    max_cols: usize,
+    max_rows: usize,
+    prev_cells: &mut Vec<Cell>,
+    curr_cells: &mut Vec<Cell>,
+    force_full_redraw: &mut bool,
+    fb: &Framebuffer,
+    ui: &UiCanvas,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    let cols = max_cols.min(fb.width).min(ui.cols);
+    let rows = max_rows.min(fb.height / 2).min(ui.rows);
+
+    // Convert Framebuffer (graphics) + UiCanvas (real text) into terminal cells
+    for row in 0..rows {
+        let top_y = row * 2;
+        let bot_y = top_y + 1;
+        let cell_row_offset = row * max_cols;
+        let top_fb_offset = top_y * fb.width;
+        let bot_fb_offset = bot_y * fb.width;
+
+        for col in 0..cols {
+            let cell_idx = cell_row_offset + col;
+
+            if let Some(ui_cell) = ui.get_cell(col as i32, row as i32) {
+                let bg = match ui_cell.bg {
+                    Some(custom_bg) => custom_bg,
+                    None => {
+                        let top_px = fb.pixels[top_fb_offset + col];
+                        let bot_px = fb.pixels[bot_fb_offset + col];
+                        top_px.lerp(bot_px, 0.5)
+                    }
+                };
+
+                curr_cells[cell_idx] = Cell {
+                    ch: ui_cell.ch,
+                    fg: ui_cell.fg,
+                    bg,
+                    bold: ui_cell.bold,
+                    dim: ui_cell.dim,
+                };
+            } else if let Some(samples) = fb.quadrants(col, row) {
+                curr_cells[cell_idx] = Cell::from_quadrants(samples);
+            } else {
+                let fg = fb.pixels[top_fb_offset + col];
+                let bg = fb.pixels[bot_fb_offset + col];
+                curr_cells[cell_idx] = Cell {
+                    ch: '▀',
+                    fg,
+                    bg,
+                    bold: false,
+                    dim: false,
+                };
+            }
+        }
+    }
+
+    let mut last_fg = Color::TRANSPARENT;
+    let mut last_bg = Color::TRANSPARENT;
+    let mut last_bold = false;
+    let mut last_dim = false;
+    let mut cursor_row = usize::MAX;
+    let mut cursor_col = usize::MAX;
+    let mut any_changed = false;
+
+    for row in 0..rows {
+        let row_offset = row * max_cols;
+        for col in 0..cols {
+            let idx = row_offset + col;
+            let cell = curr_cells[idx];
+            let changed = *force_full_redraw || cell != prev_cells[idx];
+
+            if changed {
+                if !any_changed {
+                    // DEC Synchronized Output prevents mid-frame tearing/flicker.
+                    write!(out, "\x1b[?2026h")?;
+                    any_changed = true;
+                }
+                // Update cursor if not adjacent to last printed cell
+                if cursor_row != row || cursor_col != col {
+                    write!(out, "\x1b[{};{}H", row + 1, col + 1)?;
+                    cursor_row = row;
+                    cursor_col = col;
+                }
+
+                if cell.bold != last_bold || cell.dim != last_dim {
+                    if !cell.bold && !cell.dim {
+                        write!(out, "\x1b[22m")?;
+                    } else if cell.bold {
+                        write!(out, "\x1b[1m")?;
+                    } else if cell.dim {
+                        write!(out, "\x1b[2m")?;
+                    }
+                    last_bold = cell.bold;
+                    last_dim = cell.dim;
+                }
+
+                if cell.fg != last_fg {
+                    write!(
+                        out,
+                        "\x1b[38;2;{};{};{}m",
+                        cell.fg.r, cell.fg.g, cell.fg.b
+                    )?;
+                    last_fg = cell.fg;
+                }
+
+                if cell.bg != last_bg {
+                    write!(
+                        out,
+                        "\x1b[48;2;{};{};{}m",
+                        cell.bg.r, cell.bg.g, cell.bg.b
+                    )?;
+                    last_bg = cell.bg;
+                }
+
+                write!(out, "{}", cell.ch)?;
+                cursor_col += 1;
+            }
+        }
+    }
+
+    if any_changed {
+        // Reset text styling and end synchronized frame batch
+        write!(out, "\x1b[0m\x1b[?2026l")?;
+        out.flush()?;
+    }
+
+    // Swap buffers for next frame diff
+    std::mem::swap(prev_cells, curr_cells);
+    *force_full_redraw = false;
+
+    Ok(())
+}
+
+impl DiffRenderer {
 
     /// Helper to render the live "Please enlarge your terminal" message when window is too small.
     pub fn render_resize_warning(

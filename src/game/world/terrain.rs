@@ -131,7 +131,7 @@ pub(crate) fn bake_contact_ao(
     props: &[super::PropInstance],
     colosseum_ellipse: Option<(f32, f32, f32, f32)>,
 ) {
-    let m = BORDER_MARGIN as f32;
+    let m = HORIZON_BORDER as f32;
     // 1. Soft wall-base AO gradient along the playable perimeter.
     if let Some((cx, cy, rx, ry)) = colosseum_ellipse {
         for y in 0..height {
@@ -148,10 +148,10 @@ pub(crate) fn bake_contact_ao(
             }
         }
     } else {
-        for y in BORDER_MARGIN as usize..height.saturating_sub(BORDER_MARGIN as usize) {
+        for y in HORIZON_BORDER as usize..height.saturating_sub(HORIZON_BORDER as usize) {
             let dy = (y as f32 - m).min((height as f32 - 1.0 - m) - y as f32);
             let row = y * width;
-            for x in BORDER_MARGIN as usize..width.saturating_sub(BORDER_MARGIN as usize) {
+            for x in HORIZON_BORDER as usize..width.saturating_sub(HORIZON_BORDER as usize) {
                 let dx = (x as f32 - m).min((width as f32 - 1.0 - m) - x as f32);
                 let dist = dx.min(dy);
                 if dist < 6.0 {
@@ -205,205 +205,103 @@ pub(crate) fn bake_contact_ao(
     }
 }
 
-const BORDER_MARGIN: i32 = 14;
+pub(crate) const HORIZON_BORDER: i32 = 14;
 
-/// Paints the 14px perimeter border of a forest section with a horizon silhouette
-/// depicting the next area beyond the current room.
 pub(crate) fn paint_next_area_border(part: &ForestPartConfig, pixels: &mut [Color]) {
-    let (w, h) = (part.width, part.height);
-    let m = BORDER_MARGIN as usize;
+    let (w, h) = (part.width as i32, part.height as i32);
+    let margin = HORIZON_BORDER + 4;
     for y in 0..h {
-        let row = y * w;
-        let y_border = y < m || y >= h.saturating_sub(m);
         for x in 0..w {
-            if y_border || x < m || x >= w.saturating_sub(m) {
-                pixels[row + x] =
-                    next_area_horizon_pixel(part.id, x as i32, y as i32, w as i32, h as i32);
+            let edge = x.min(w - 1 - x).min(y).min(h - 1 - y);
+            if edge < margin {
+                let pixel = &mut pixels[(y * w + x) as usize];
+                let extent = ((margin - edge) as f32 / 5.0).min(1.0);
+                let fade = extent * extent * (3.0 - 2.0 * extent);
+                *pixel = pixel.lerp(next_area_horizon_pixel(part.id, x, y, w, h), fade);
             }
         }
     }
 }
 
-/// Fills the framebuffer with the next-area horizon silhouette for pixels around or
-/// outside a forest section's playable rectangle.
-pub(crate) fn draw_next_area_horizon(
-    fb: &mut crate::engine::framebuffer::Framebuffer,
-    part_id: ForestPartId,
-    cam_x: i32,
-    cam_y: i32,
-    world_w: usize,
-    world_h: usize,
-) {
-    let ww = world_w as i32;
-    let wh = world_h as i32;
-    for sy in 0..fb.height {
-        let wy = cam_y + sy as i32;
-        let row = sy * fb.width;
-        for sx in 0..fb.width {
-            let wx = cam_x + sx as i32;
-            fb.pixels[row + sx] = next_area_horizon_pixel(part_id, wx, wy, ww, wh);
-        }
+pub(crate) fn next_area_horizon_pixel(id: ForestPartId, x: i32, y: i32, w: i32, h: i32) -> Color {
+    let x_depth = (HORIZON_BORDER - 1 - x.min(w - 1 - x)) as f32;
+    let y_depth = (HORIZON_BORDER - 1 - y.min(h - 1 - y)) as f32;
+    let height = x_depth.max(y_depth).max(0.0);
+    let weight = ((x_depth - y_depth) / 5.0 + 0.5).clamp(0.0, 1.0);
+    if weight <= 0.0 {
+        horizon_column(id, x as f32).sample(height, 1.0)
+    } else if weight >= 1.0 {
+        horizon_column(id, y as f32).sample(height, 1.0)
+    } else {
+        horizon_column(id, x as f32)
+            .sample(height, 1.0)
+            .lerp(horizon_column(id, y as f32).sample(height, 1.0), weight)
     }
 }
 
-/// Returns the atmospheric silhouette color visible beyond the boundary of `part_id`,
-/// previewing the next area of the game (Chapel -> AutumnWoods -> DeepForest ->
-/// CastleKeep -> Ashen Colosseum).
-pub(crate) fn next_area_horizon_pixel(
-    part_id: ForestPartId,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-) -> Color {
-    let dx_out = if x < BORDER_MARGIN {
-        BORDER_MARGIN - 1 - x
-    } else if x >= w - BORDER_MARGIN {
-        x - (w - BORDER_MARGIN)
-    } else {
-        -1
-    };
-    let dy_out = if y < BORDER_MARGIN {
-        BORDER_MARGIN - 1 - y
-    } else if y >= h - BORDER_MARGIN {
-        y - (h - BORDER_MARGIN)
-    } else {
-        -1
-    };
-    let (depth_i, along_i) = if dx_out >= dy_out {
-        (dx_out.max(0), y)
-    } else {
-        (dy_out.max(0), x)
-    };
-    let depth = depth_i as f32;
-    let along = along_i as f32;
-    let fade = (depth / 14.0).clamp(0.0, 1.0);
-    let speck = grain(x.unsigned_abs() as usize, y.unsigned_abs() as usize);
+/// One column of the view beyond the current area's playable ground.
+pub(crate) struct HorizonColumn {
+    sky: Color,
+    haze: Color,
+    stone: Color,
+    far_height: f32,
+    near_height: f32,
+    arch_height: f32,
+}
 
-    match part_id {
-        // Chapel looks out onto The Autumnal Woods.
-        ForestPartId::Chapel => {
-            let sky = Color::rgb(52, 31, 27).lerp(Color::rgb(112, 62, 36), fade);
-            let crown_h = 5.2
-                + (along * 0.16).sin().abs() * 4.8
-                + (along * 0.37).cos() * 1.6;
-            let trunk_dist = (along.rem_euclid(19.0) - 9.0).abs();
-            let in_trunk = trunk_dist < 1.35 && depth < 10.5;
-            if depth < 1.8 {
-                Color::rgb(26, 17, 17)
-            } else if depth <= crown_h {
-                let rim = (crown_h - depth).clamp(0.0, 1.8);
-                if rim < 1.5 {
-                    let leaf_glow = if speck > 0.62 {
-                        Color::rgb(212, 134, 52)
-                    } else {
-                        Color::rgb(164, 86, 40)
-                    };
-                    Color::rgb(30, 17, 16).lerp(leaf_glow, 1.0 - rim / 1.5)
-                } else {
-                    Color::rgb(26, 16, 17).scale(0.88 + speck * 0.22)
-                }
-            } else if in_trunk {
-                Color::rgb(24, 15, 14)
-            } else if speck > 0.965 && depth < 12.5 {
-                Color::rgb(208, 132, 54)
-            } else {
-                sky
-            }
-        }
-        // Autumnal Woods looks out onto The Gloomwood Deep.
-        ForestPartId::AutumnWoods => {
-            let sky = Color::rgb(19, 38, 46).lerp(Color::rgb(42, 82, 88), fade);
-            let canopy_h = 5.8
-                + (along * 0.21).sin() * 2.6
-                + (along * 0.09).cos().abs() * 3.4;
-            let trunk_dist = (along.rem_euclid(17.0) - 8.0).abs();
-            let in_trunk = trunk_dist < 1.5 && depth < 11.8;
-            let mush_slot = along_i.rem_euclid(23);
-            let mushroom = (mush_slot == 11 || mush_slot == 12) && depth_i == 3;
-            let mush_stem = mush_slot == 11 && depth_i == 2;
-            if depth < 1.8 {
-                Color::rgb(14, 24, 26)
-            } else if mushroom {
-                if mush_slot == 11 {
-                    Color::rgb(72, 224, 176)
-                } else {
-                    Color::rgb(58, 180, 226)
-                }
-            } else if mush_stem {
-                Color::rgb(38, 76, 78)
-            } else if depth <= canopy_h {
-                let rim = (canopy_h - depth).clamp(0.0, 1.6);
-                if rim < 1.4 {
-                    Color::rgb(16, 28, 30).lerp(Color::rgb(50, 110, 98), 1.0 - rim / 1.4)
-                } else {
-                    Color::rgb(12, 21, 24).scale(0.88 + speck * 0.22)
-                }
-            } else if in_trunk {
-                Color::rgb(12, 20, 22)
-            } else if speck > 0.97 && depth < 12.0 {
-                Color::rgb(68, 210, 172)
-            } else {
-                sky
-            }
-        }
-        // Gloomwood Deep looks out onto The Dread Keep battlements.
-        ForestPartId::DeepForest => {
-            let sky = Color::rgb(28, 30, 50).lerp(Color::rgb(70, 68, 98), fade);
-            let slot = along_i.rem_euclid(34);
-            let in_tower = (4..=12).contains(&slot);
-            let in_spire = (6..=10).contains(&slot);
-            let merlon = along_i.rem_euclid(6) < 3;
-            let wall_h = if in_spire && slot == 8 {
-                12.5
-            } else if in_spire {
-                10.5
-            } else if in_tower {
-                8.8
-            } else if merlon {
-                6.6
-            } else {
-                4.4
-            };
-            let window = slot == 8 && (depth_i == 5 || depth_i == 6);
-            if depth < 1.8 {
-                Color::rgb(18, 20, 32)
-            } else if window {
-                Color::rgb(232, 156, 72)
-            } else if depth <= wall_h {
-                let rim = (wall_h - depth).clamp(0.0, 1.2);
-                if rim < 1.0 {
-                    Color::rgb(104, 108, 138)
-                } else {
-                    Color::rgb(20, 22, 34).scale(0.90 + speck * 0.16)
-                }
-            } else {
-                sky
-            }
-        }
-        // Dread Keep looks out onto the ruined arches of The Ashen Colosseum.
-        ForestPartId::CastleKeep => {
-            let sky = Color::rgb(58, 28, 36).lerp(Color::rgb(126, 72, 74), fade);
-            let bay = along_i.rem_euclid(18) - 9;
-            let crumble = (along * 0.13).sin() * 1.4;
-            let wall_h = 8.4 + crumble;
-            let in_arch_cutout =
-                bay.abs() <= 3 && depth >= 2.2 && depth <= (5.8 - bay.abs() as f32 * 0.55);
-            if depth < 1.8 {
-                Color::rgb(24, 16, 22)
-            } else if depth <= wall_h && !in_arch_cutout {
-                let rim = (wall_h - depth).clamp(0.0, 1.2);
-                if rim < 1.0 {
-                    Color::rgb(156, 134, 136)
-                } else {
-                    Color::rgb(26, 18, 24).scale(0.90 + speck * 0.16)
-                }
-            } else if in_arch_cutout && depth < 3.6 {
-                Color::rgb(122, 58, 52)
-            } else {
-                sky
-            }
-        }
+impl HorizonColumn {
+    pub(crate) fn sample(&self, height: f32, edge: f32) -> Color {
+        let coverage = |distance: f32| (0.5 + distance / edge).clamp(0.0, 1.0);
+        let sky = self.haze.lerp(self.sky, ((height - 4.0) / 14.0).clamp(0.0, 1.0));
+        let far = sky.lerp(self.stone.lerp(self.haze, 0.55), coverage(self.far_height - height));
+        let solid = coverage(self.near_height - height);
+        let opening = coverage(height - 0.9) * coverage(self.arch_height - height);
+        let rim = (1.0 - (self.near_height - height).abs() / 1.8).max(0.0);
+        let near = self.stone.lerp(self.haze, rim * 0.36);
+        far.lerp(near, solid * (1.0 - opening))
+    }
+}
+
+/// Coordinates repeat every 360 units so an orbit has a continuous seam.
+pub(crate) fn horizon_column(id: ForestPartId, along: f32) -> HorizonColumn {
+    let phase = along.to_radians();
+    let wave = |frequency: f32| (phase * frequency).sin();
+    let ridge = |period: f32, half_width: f32| {
+        let distance = (along.rem_euclid(period) - period * 0.5).abs();
+        (1.0 - distance / half_width).max(0.0)
+    };
+    let (sky, haze, stone, far_height, near_height, arch_height) = match id {
+        ForestPartId::Chapel => (
+            (97, 45, 28), (154, 87, 48), (44, 23, 24),
+            9.5 + 2.2 * wave(8.0) + 1.6 * wave(17.0),
+            3.1 + 5.6 * ridge(18.0, 8.9).sqrt() + wave(47.0) * 0.55, -2.0,
+        ),
+        ForestPartId::AutumnWoods => (
+            (25, 66, 77), (57, 111, 106), (10, 31, 36),
+            10.4 + 2.6 * wave(9.0) + 1.8 * wave(19.0),
+            2.6 + 7.5 * ridge(15.0, 6.0) + 0.8 * wave(31.0), -2.0,
+        ),
+        ForestPartId::DeepForest => (
+            (59, 57, 83), (105, 100, 132), (26, 29, 52),
+            8.9 + 3.8 * ridge(45.0, 12.0) + 1.0 * wave(7.0),
+            4.4 + (ridge(30.0, 5.0) * 3.4).min(1.0) * 4.0
+                + ridge(30.0, 2.3) * 4.2 + (ridge(6.0, 2.0) * 2.5).min(1.0) * 1.3, -2.0,
+        ),
+        ForestPartId::CastleKeep => (
+            (86, 46, 57), (159, 103, 95), (43, 26, 33),
+            10.8 + 1.8 * wave(7.0) + 0.8 * wave(17.0),
+            7.5 + 1.4 * wave(11.0) + 0.75 * wave(29.0),
+            5.2 * ridge(18.0, 5.6).sqrt() - 0.8,
+        ),
+    };
+    let rgb = |(r, g, b)| Color::rgb(r, g, b);
+    HorizonColumn {
+        sky: rgb(sky),
+        haze: rgb(haze),
+        stone: rgb(stone),
+        far_height,
+        near_height,
+        arch_height,
     }
 }
 

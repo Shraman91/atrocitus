@@ -146,6 +146,29 @@ impl Framebuffer {
         self.detail.as_deref().filter(|_| self.detail_ready)
     }
 
+    /// Crossfades two resolved detail buffers, keeping any logical overlays in the source.
+    pub fn blend_detail(&mut self, other: &Self, amount: f32) {
+        let (Some(detail), Some(other_detail)) = (self.detail.as_deref_mut(), other.detail()) else {
+            return;
+        };
+        debug_assert_eq!((detail.width, detail.height), (other_detail.width, other_detail.height));
+        if !self.detail_ready {
+            return;
+        }
+        for (y, row) in self.pixels.chunks_exact(self.width).enumerate() {
+            for (x, &logical) in row.iter().enumerate() {
+                let [left, right] = detail.sample_pair(x, y);
+                let override_detail = midpoint(left, right) != logical;
+                let start = y * 2 * detail.width + x * 2;
+                for index in [start, start + 1, start + detail.width, start + detail.width + 1] {
+                    let from = if override_detail { logical } else { detail.pixels[index] };
+                    detail.pixels[index] = from.lerp(other_detail.pixels[index], amount);
+                }
+            }
+        }
+        self.resolve_detail();
+    }
+
     pub fn map_colors(&mut self, map: impl Fn(Color) -> Color) {
         if let Some(detail) = self.detail.as_deref_mut().filter(|_| self.detail_ready) {
             for (y, row) in self.pixels.chunks_exact_mut(self.width).enumerate() {

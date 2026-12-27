@@ -68,6 +68,7 @@ pub(super) struct Encounter {
     health_trail: f32,
     elapsed: f32,
     settling: f32,
+    settle_blend: f32,
     cycle: f32,
     target: (f32, f32),
     attack: usize,
@@ -89,6 +90,7 @@ impl Encounter {
             health_trail: max_hp,
             elapsed: 0.,
             settling: 0.,
+            settle_blend: 1.,
             cycle: 0.,
             target: (0., 0.),
             attack: 0,
@@ -119,7 +121,7 @@ impl Encounter {
             (self.elapsed / 1.1).clamp(0., 1.)
         };
         // Smoothstep eases camera transitions cleanly at start and settle.
-        raw * raw * (3. - 2. * raw)
+        raw * raw * (3. - 2. * raw) * self.settle_blend
     }
 
     pub fn active(&self) -> bool {
@@ -213,6 +215,7 @@ impl Encounter {
             }
             self.core = (self.core - damage).max(0);
             if self.core == 0 {
+                self.settle_blend = self.blend_factor();
                 self.phase = Phase::Fallen;
                 self.settling = ASH_DURATION;
                 play(SoundCue::GreatwoodFalls);
@@ -487,9 +490,13 @@ impl View {
 }
 
 impl ForestScene {
+    pub(super) fn arena_yaw(&self) -> f32 {
+        self.cam_yaw * self.boss.blend_factor()
+    }
+
     fn view(&self) -> View {
         let blend = self.boss.blend_factor();
-        let yaw = wrap_angle(self.cam_yaw) * blend;
+        let yaw = self.arena_yaw();
         let (s, c) = yaw.sin_cos();
         let top_x = self.camera.x + self.camera.screen_w * 0.5;
         let top_y = self.camera.y + self.camera.screen_h * 0.5;
@@ -571,7 +578,7 @@ impl ForestScene {
                 let yaw_follow = 1. - (-CAM_FOLLOW_RATE * dt.max(0.)).exp();
                 let max_step = CAM_MAX_YAW_SPEED * dt.max(0.);
                 let step = (excess * yaw_follow).clamp(-max_step, max_step);
-                self.cam_yaw = wrap_angle(self.cam_yaw + step);
+                self.cam_yaw += step;
             }
         }
 
@@ -937,6 +944,15 @@ impl ForestScene {
         let baseline = view.baseline();
         let zoom = view.zoom();
         let vert_scale = 1. - 0.48 * view.blend;
+        let skyline: Vec<_> = (0..fb.width)
+            .map(|x| {
+                let slope = (x as f32 + 0.5 - half_w) * view.blend / (100.0 * zoom);
+                let angle = (view.yaw + slope.atan()).to_degrees();
+                crate::game::world::terrain::horizon_column(self.current_part_id, angle)
+            })
+            .collect();
+        let skyline_baseline = view.h * 0.40;
+        let skyline_scale = 44.0 / view.h;
 
         for y in 0..fb.height {
             let sy = y as f32 + 0.5;
@@ -958,16 +974,26 @@ impl ForestScene {
 
             let row_offset = y * fb.width;
             for (x, wall_hit) in col_walls.iter().copied().enumerate() {
+                let background = || {
+                    let height = (skyline_baseline - sy) * skyline_scale;
+                    sky.lerp(skyline[x].sample(height, skyline_scale), view.blend * 0.82)
+                };
                 let wall_pixel = wall_hit.and_then(|hit| {
-                    (sy >= hit.top_sy && sy <= hit.foot_sy).then(|| {
-                        let wall_h = (hit.foot_sy - sy) / hit.scale;
-                        rampart(hit.wall_u, wall_h, center.0).lerp(mist, 0.4)
+                    let coverage = (sy - hit.top_sy + 0.5)
+                        .min(hit.foot_sy - sy + 0.5)
+                        .clamp(0.0, 1.0);
+                    (coverage > 0.0).then(|| {
+                        let wall_h = ((hit.foot_sy - sy) / hit.scale).max(0.0);
+                        let color = rampart(hit.wall_u, wall_h, center.0).lerp(mist, 0.4);
+                        (color, coverage)
                     })
                 });
 
-                let pixel = if let Some(wp) = wall_pixel {
-                    wp
-                } else if let Some((scale, haze, wx0, wy0, dwx, dwy)) = row_info {
+                if let Some((wall, 1.0)) = wall_pixel {
+                    fb.pixels[row_offset + x] = wall;
+                    continue;
+                }
+                let pixel = if let Some((scale, haze, wx0, wy0, dwx, dwy)) = row_info {
                     let xf = x as f32;
                     let wx = wx0 + xf * dwx;
                     let wy = wy0 + xf * dwy;
@@ -1035,12 +1061,13 @@ impl ForestScene {
                         }
                         stone.lerp(mist, haze)
                     } else {
-                        sky
+                        background()
                     }
                 } else {
-                    sky
+                    background()
                 };
-                fb.pixels[row_offset + x] = pixel;
+                fb.pixels[row_offset + x] =
+                    wall_pixel.map_or(pixel, |(wall, coverage)| pixel.lerp(wall, coverage));
             }
         }
 
@@ -1382,7 +1409,8 @@ fn sample_floor(world: &World, x: f32, y: f32, scale: f32) -> Color {
         a.lerp(b, y - iy as f32)
     };
     let footprint = (0.7 / (scale * scale) - 0.2).clamp(0., 5.);
-    sample(y - footprint).lerp(sample(y + footprint), 0.5)
+    let outer = sample(y - footprint).lerp(sample(y + footprint), 0.5);
+    sample(y).lerp(outer, 0.66)
 }
 
 #[cfg(test)]
@@ -1414,6 +1442,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn camera_turns_continuously_across_the_yaw_seam_during_tilt() {
+        let mut scene = ForestScene::new(Some(ClassKind::Knight), ForestPartId::CastleKeep, 0);
+        let center = (240., 150.);
+        scene.player.x = 240.;
+        scene.player.y = 200.;
+        scene.update_arena(0.55, center);
+        scene.cam_yaw = std::f32::consts::PI - 0.005;
+        scene.player.facing_angle = -std::f32::consts::PI - FRAC_PI_2 + 0.75;
+        let before = scene.arena_yaw();
+        scene.update_arena(1. / 60., center);
+        assert!(scene.cam_yaw > std::f32::consts::PI);
+        assert!((0. ..0.11).contains(&(scene.arena_yaw() - before)));
     }
 
     #[test]

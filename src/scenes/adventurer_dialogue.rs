@@ -5,6 +5,7 @@ use crate::assets::sprites::SpriteBank;
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
+use crate::engine::postprocess::PostProcessor;
 use crate::ui::canvas::BorderKind;
 use crate::ui::UiCanvas;
 
@@ -81,13 +82,15 @@ impl Scene for AdventurerDialogueScene {
     }
 
     fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, _bank: &SpriteBank) {
-        // Subtle cool moonlit shade behind the dialogue box.
-        let shade = Color::rgba(6, 10, 18, 88);
-        fb.draw_rect(0, fb.height as i32 - 26, fb.width as i32, 26, shade, true);
+        ui.clear();
+        let fade = (self.time * 4.0).min(1.0);
+        PostProcessor::apply_fade(fb, Color::BLACK, 0.24 * fade);
 
         let raw_line = self.lines[self.current_line];
         let total_chars = visible_char_count(raw_line);
-        let prompt = if self.current_line + 1 == self.lines.len() && self.chars_revealed >= total_chars {
+        let prompt = if self.chars_revealed < total_chars {
+            "[Space / Click] Reveal  \u{00b7}  [Esc] Leave"
+        } else if self.current_line + 1 == self.lines.len() {
             "[Space / Click] Part Ways  ·  [Esc] Leave"
         } else {
             "[Space / Click] Continue  ·  [Esc] Leave"

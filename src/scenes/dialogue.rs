@@ -6,6 +6,7 @@ use crate::assets::sprites::SpriteBank;
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
+use crate::engine::postprocess::PostProcessor;
 use crate::ui::canvas::BorderKind;
 use crate::ui::UiCanvas;
 
@@ -86,11 +87,13 @@ impl Scene for DialogueScene {
     }
 
     fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, _bank: &SpriteBank) {
+        ui.clear();
         let w = fb.width as i32;
         let h = fb.height as i32;
 
         // Cinematic letterbox bars with a faint ember trim line.
         let eased = self.letterbox_anim * self.letterbox_anim * (3.0 - 2.0 * self.letterbox_anim);
+        PostProcessor::apply_fade(fb, Color::BLACK, 0.16 * eased);
         let bar_height = (h as f32 * 0.12 * eased).round() as i32;
         fb.draw_rect(0, 0, w, bar_height, Palette::VOID_BLACK, true);
         fb.draw_rect(0, h - bar_height, w, bar_height, Palette::VOID_BLACK, true);
@@ -102,7 +105,9 @@ impl Scene for DialogueScene {
 
         let raw_line = self.lines[self.current_line];
         let total_chars = visible_char_count(raw_line);
-        let prompt = if self.current_line + 1 == self.lines.len() && self.chars_revealed >= total_chars {
+        let prompt = if self.chars_revealed < total_chars {
+            "[Space / Click] Reveal  \u{00b7}  [Esc] Leave"
+        } else if self.current_line + 1 == self.lines.len() {
             "[Space / Click] Claim Mantle  ·  [Esc] Leave"
         } else {
             "[Space / Click] Continue  ·  [Esc] Leave"

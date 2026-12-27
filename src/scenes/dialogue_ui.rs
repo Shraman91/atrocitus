@@ -96,24 +96,14 @@ pub fn wrap_styled(raw: &str, max_width: usize, char_limit: usize) -> Vec<Vec<(c
         return Vec::new();
     }
 
-    // Flatten into visible character stream up to `char_limit`.
+    // Lay out the complete line first so a partially revealed word never jumps rows.
     let mut stream = Vec::new();
-    let mut remaining = char_limit;
     for (run, tone) in parse_spans(raw) {
-        for ch in run.chars() {
-            if remaining == 0 {
-                break;
-            }
-            stream.push((ch, tone));
-            remaining -= 1;
-        }
-        if remaining == 0 {
-            break;
-        }
+        stream.extend(run.chars().map(|ch| (ch, tone)));
     }
 
-    let mut lines: Vec<Vec<(char, SpanTone)>> = Vec::new();
-    let mut cur: Vec<(char, SpanTone)> = Vec::new();
+    let mut lines = Vec::new();
+    let mut cur: Vec<(usize, char, SpanTone)> = Vec::new();
     let mut cur_w = 0usize;
     let mut i = 0usize;
 
@@ -127,7 +117,7 @@ pub fn wrap_styled(raw: &str, max_width: usize, char_limit: usize) -> Vec<Vec<(c
         }
         if ch == ' ' {
             if !cur.is_empty() && cur_w < max_width {
-                cur.push((' ', SpanTone::Normal));
+                cur.push((i, ' ', SpanTone::Normal));
                 cur_w += 1;
             }
             i += 1;
@@ -143,20 +133,20 @@ pub fn wrap_styled(raw: &str, max_width: usize, char_limit: usize) -> Vec<Vec<(c
         }
 
         if cur_w > 0 && cur_w + word_w > max_width {
-            while cur.last().is_some_and(|(c, _)| *c == ' ') {
+            while cur.last().is_some_and(|(_, c, _)| *c == ' ') {
                 cur.pop();
             }
             lines.push(std::mem::take(&mut cur));
             cur_w = 0;
         }
 
-        for &(wc, wt) in &stream[word_start..i] {
+        for (offset, &(wc, wt)) in stream[word_start..i].iter().enumerate() {
             let cw = UnicodeWidthChar::width(wc).unwrap_or(0);
             if cur_w + cw > max_width && !cur.is_empty() {
                 lines.push(std::mem::take(&mut cur));
                 cur_w = 0;
             }
-            cur.push((wc, wt));
+            cur.push((word_start + offset, wc, wt));
             cur_w += cw;
         }
     }
@@ -165,14 +155,26 @@ pub fn wrap_styled(raw: &str, max_width: usize, char_limit: usize) -> Vec<Vec<(c
         lines.push(cur);
     }
     lines
+        .into_iter()
+        .map(|line| {
+            line.into_iter()
+                .take_while(|(index, _, _)| *index < char_limit)
+                .map(|(_, ch, tone)| (ch, tone))
+                .collect()
+        })
+        .collect()
 }
 
 pub fn draw_dialogue_box(ui: &mut UiCanvas, spec: &DialogueBoxSpec<'_>) {
-    let bg_color = Color::rgb(12, 13, 19);
-    let bg = Some(bg_color);
+    let bg = Some(Color::rgb(18, 16, 19));
+    let footer = Color::rgb(27, 23, 25);
+    let brass = Color::rgb(113, 92, 69);
     let panel_h = 11usize;
     let panel_y = ui.rows.saturating_sub(panel_h + 2);
-    let panel_w = ui.cols.saturating_sub(8).min(102);
+    let panel_w = ui.cols.saturating_sub(8).min(86);
+    if panel_w < 12 || ui.rows < panel_h {
+        return;
+    }
     let panel_x = ui.cols.saturating_sub(panel_w) / 2;
 
     let panel_rect = Rect::new(panel_x as i32, panel_y as i32, panel_w as i32, panel_h as i32);
@@ -182,30 +184,16 @@ pub fn draw_dialogue_box(ui: &mut UiCanvas, spec: &DialogueBoxSpec<'_>) {
         &title,
         PanelStyle {
             border: spec.border,
-            border_color: spec.accent,
-            title_color: spec.accent,
+            border_color: brass,
+            title_color: Palette::TEXT_BRIGHT,
             bg_color: bg,
         },
     );
 
-    // Subtle gothic corner flourishes on inner left/right margins.
-    let top_row = panel_y;
-    let bot_row = panel_y + panel_h - 1;
-    let left_c = panel_x + 1;
-    let right_c = panel_x + panel_w - 2;
-    if panel_w > 12 {
-        ui.set_cell(left_c as i32, top_row as i32, UiCell::new('◈', spec.accent, bg));
-        ui.set_cell(right_c as i32, top_row as i32, UiCell::new('◈', spec.accent, bg));
-        ui.set_cell(left_c as i32, bot_row as i32, UiCell::new('◆', spec.accent, bg));
-        ui.set_cell(right_c as i32, bot_row as i32, UiCell::new('◆', spec.accent, bg));
-    }
-
-    // Speaker epithet header row & faint rule divider.
-    let epithet_line = format!("  {}", spec.epithet);
     ui.print_styled(
-        (panel_x + 2) as i32,
+        (panel_x + 4) as i32,
         (panel_y + 1) as i32,
-        &epithet_line,
+        spec.epithet,
         Palette::TEXT_MUTED,
         bg,
         false,
@@ -232,7 +220,7 @@ pub fn draw_dialogue_box(ui: &mut UiCanvas, spec: &DialogueBoxSpec<'_>) {
             (panel_x + 3) as i32,
             (panel_y + 2) as i32,
             &div,
-            Color::rgb(46, 50, 66),
+            brass,
             bg,
             false,
             true,
@@ -245,31 +233,35 @@ pub fn draw_dialogue_box(ui: &mut UiCanvas, spec: &DialogueBoxSpec<'_>) {
     let max_body_rows = panel_h.saturating_sub(6);
     for (row_idx, line) in wrapped.iter().take(max_body_rows).enumerate() {
         let row = (panel_y + 3 + row_idx) as i32;
-        for (col, &(ch, tone)) in ((panel_x + 4) as i32..).zip(line.iter()) {
+        let mut col = (panel_x + 4) as i32;
+        for &(ch, tone) in line {
             let (fg, bold, dim) = match tone {
                 SpanTone::Normal => (Palette::TEXT_BRIGHT, false, false),
                 SpanTone::Accent => (spec.accent, true, false),
                 SpanTone::Gold => (Palette::TEXT_GOLD, true, false),
-                SpanTone::Whisper => (Color::rgb(148, 156, 178), false, true),
+                SpanTone::Whisper => (Color::rgb(180, 163, 150), false, false),
             };
-            ui.set_cell(col, row, UiCell::styled(ch, fg, bg, bold, dim));
+            let width = UnicodeWidthChar::width(ch).unwrap_or(0) as i32;
+            if width > 0 {
+                ui.set_cell(col, row, UiCell::styled(ch, fg, bg, bold, dim));
+                col += width;
+            }
         }
     }
 
-    // Footer bar: subtle continue arrow on left + action prompts on right.
+    let footer_row = panel_y + panel_h - 2;
+    ui.fill_rect(
+        &Rect::from_dims((panel_x + 1) as i32, footer_row as i32, panel_w - 2, 1),
+        footer,
+    );
     let is_complete = spec.chars_revealed >= spec.total_chars;
-    let blink_on = (spec.time * 4.0).sin() >= 0.0;
-    let indicator = if !is_complete {
-        "…"
-    } else if blink_on {
-        "▼"
-    } else {
-        "▽"
-    };
-    ui.print(panel_x + 4, panel_y + panel_h - 2, indicator, spec.accent, bg);
+    let glow = 0.65 + 0.35 * (spec.time * 2.5).cos();
+    let indicator = if is_complete { "▾" } else { "…" };
+    let ink = brass.lerp(spec.accent, if is_complete { glow } else { 0.35 });
+    ui.print(panel_x + 4, footer_row, indicator, ink, Some(footer));
 
     let prompt_x = (panel_x + panel_w).saturating_sub(text_width(spec.prompt) + 4);
-    ui.print(prompt_x, panel_y + panel_h - 2, spec.prompt, Palette::TEXT_GOLD, bg);
+    ui.print(prompt_x, footer_row, spec.prompt, Palette::TEXT_GOLD, Some(footer));
 }
 
 #[cfg(test)]
@@ -285,6 +277,14 @@ mod tests {
             let rows = wrap_styled(line, 36, limit);
             assert!(!rows.is_empty());
         }
+    }
+
+    #[test]
+    fn revealing_a_word_keeps_its_final_line_position() {
+        let line = "Ash {remembers}";
+        let partial = wrap_styled(line, 10, 6);
+        assert_eq!(partial[0].iter().map(|&(ch, _)| ch).collect::<String>(), "Ash");
+        assert_eq!(partial[1], vec![('r', SpanTone::Accent), ('e', SpanTone::Accent)]);
     }
 
     #[test]

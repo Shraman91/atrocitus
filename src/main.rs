@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
 mod assets;
+#[cfg(test)]
+mod baseline_bench;
 mod engine;
 mod game;
 mod scenes;
@@ -133,16 +135,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             input.mouse_ever_detected,
         );
 
-        // Crisp FPS indicator in top-right corner of UiCanvas
-        let fps_text = format!("{:.0} FPS", time.current_fps);
-        let fps_col = ui.cols.saturating_sub(fps_text.len() + 2);
-        ui.print(
-            fps_col,
-            0,
-            &fps_text,
-            engine::Color::rgb(80, 90, 110),
-            None,
-        );
+        if debug_layout {
+            let fps_text = format!("{:.0} FPS", time.current_fps);
+            let fps_col = ui.cols.saturating_sub(fps_text.len() + 2);
+            ui.print(fps_col, 0, &fps_text, engine::Color::rgb(80, 90, 110), None);
+        }
 
         // Diff-based terminal flush combining Framebuffer (half-blocks) + UiCanvas (real text)
         if let Err(e) = renderer.render(&framebuffer, &ui) {

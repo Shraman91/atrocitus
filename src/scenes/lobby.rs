@@ -1086,92 +1086,8 @@ impl Scene for LobbyScene {
             ui.print_centered(3, "PROVING GROUNDS OF THE FALLEN", Palette::TEXT_MUTED, None);
         }
 
-        // Top-Left Combat HUD: Mantle Badge & Souls Counter
-        let class_name = if let Some(class) = self.player.equipped_class {
-            class.display_name()
-        } else {
-            "UNBOUND WANDERER"
-        };
-        let class_col = if let Some(class) = self.player.equipped_class {
-            class.accent_color()
-        } else {
-            Palette::TEXT_MUTED
-        };
-        let hud_bg = Some(Color::rgb(14, 16, 22));
-
-        let pace = self.player.move_mode.label();
-        let top_line = format!("╺[MANTLE: {}]╸   ✦ {} SOULS   [R] {}", class_name, self.player.souls, pace);
-        ui.print(2, 1, &top_line, class_col, hud_bg);
-
-        // Hearts Display (5 Hearts, 10 HP total, half-heart granularity)
-        let mut hearts_str = String::with_capacity(32);
-        for i in 0..5 {
-            let heart_hp = (self.player.hp - i * 2).clamp(0, 2);
-            if heart_hp == 2 {
-                hearts_str.push_str("♥ ");
-            } else if heart_hp == 1 {
-                hearts_str.push_str("♡ ");
-            } else {
-                hearts_str.push_str("· ");
-            }
-        }
-        let hearts_col = if self.player.i_frames_timer > 0.4 {
-            Color::WHITE // Damage flash
-        } else if self.player.hp <= 3 {
-            Color::rgb(255, 60, 60)
-        } else {
-            Color::rgb(235, 75, 75)
-        };
-        let hp_line = format!("{} ({}/10 HP)", hearts_str, self.player.hp);
-        ui.print(2, 2, &hp_line, hearts_col, hud_bg);
-
-        // Mage-only Mana Bar
-        let mut row_offset = 3;
-        if self.player.equipped_class == Some(ClassKind::Mage) {
-            let mana_int = self.player.mana.round() as i32;
-            let bar_len = 10;
-            let fill = ((self.player.mana / self.player.max_mana) * bar_len as f32).round() as usize;
-            let mut bar = String::with_capacity(16);
-            for b in 0..bar_len {
-                if b < fill {
-                    bar.push('█');
-                } else {
-                    bar.push('░');
-                }
-            }
-            let mana_str = format!("MANA [{}] {}/100", bar, mana_int);
-            ui.print(2, row_offset, &mana_str, Palette::MAGE_CYAN, hud_bg);
-            row_offset += 1;
-        }
-
-        // Status Effects Badges
-        let mut status_str = String::new();
-        if self.player.poison_timer > 0.0 {
-            status_str.push_str(&format!("[☣ POISON {:.1}s] ", self.player.poison_timer));
-        }
-        if self.player.acid_timer > 0.0 {
-            status_str.push_str(&format!("[⚡ ACID {:.1}s] ", self.player.acid_timer));
-        }
-        if !status_str.is_empty() {
-            ui.print(2, row_offset, &status_str, Color::rgb(140, 240, 80), hud_bg);
-            row_offset += 1;
-        }
-
-        // Class Ability HUD Move Hints & High-Band Indicators
-        let move_hint = match self.player.equipped_class {
-            Some(ClassKind::Knight) => "[LMB] 3-Hit Combo [Low/Mid/↑High]   [RMB] Frontal Shield Block",
-            Some(ClassKind::Mage) => "[LMB] Ember Bolt [Mid]   [RMB] Cinder Nova [*All]   [E] Siphon Corpse",
-            Some(ClassKind::Assassin) => "[LMB] Dagger Flurry [Mid]   [RMB] Shadowstep (3x Backstab)",
-            Some(ClassKind::Hunter) => "[LMB] Twin Blade Sweep [Mid]   [RMB] Pistol Flintlock [↑High]",
-            Some(ClassKind::Alchemist) => "[LMB] Acid Vial Lob [↓Low]   [RMB] Eye Rite Slowing Field",
-            None | Some(ClassKind::Wanderer) => "[LMB] Strike [Mid]   [RMB] Kick [Low]",
-        };
-        ui.print(2, row_offset, move_hint, Palette::TEXT_GOLD, hud_bg);
-        if self.player.block_feedback_timer > 0.0 && !self.player.is_dead {
-            ui.print(2, row_offset + 1, "[BLOCKED]", Palette::TEXT_GOLD, hud_bg);
-        } else if self.player.recovering_attack() && !self.player.is_dead {
-            ui.print(2, row_offset + 1, "Recovering", Palette::TEXT_MUTED, hud_bg);
-        }
+        let hud_bg = super::combat_hud::PLATE;
+        super::combat_hud::draw_player(ui, &self.player);
 
         // Retrieved Souls Banner
         if self.retrieved_souls_banner_timer > 0.0 {
@@ -1179,18 +1095,22 @@ impl Scene for LobbyScene {
             ui.print_centered(ui.rows / 2 - 2, &msg, Palette::TEXT_GOLD, Some(Color::rgb(14, 16, 22)));
         }
 
-        // "YOU DIED" Death Screen
         if self.player.is_dead {
-            let banner_r = ui.rows / 2;
-            ui.print_centered(banner_r - 1, "═════════════════════════════════════════", Color::rgb(180, 20, 20), Some(Color::BLACK));
-            ui.print_centered(banner_r, "           Y O U   D I E D           ", Color::rgb(255, 40, 40), Some(Color::BLACK));
-            ui.print_centered(banner_r + 1, "═════════════════════════════════════════", Color::rgb(180, 20, 20), Some(Color::BLACK));
-            ui.print_centered(banner_r + 3, "Returning to bonfire...", Palette::TEXT_MUTED, None);
+            super::combat_hud::draw_death_notice(ui, self.player.death_timer);
         }
 
         // Controls Hint Box (Bottom-Left 2-cell margin)
         if self.show_controls || self.controls_hint_timer > 0.0 {
             let base_r = ui.rows.saturating_sub(4);
+            let move_hint = match self.player.equipped_class {
+                Some(ClassKind::Knight) => "[LMB] 3-Hit Combo [Low/Mid/↑High]   [RMB] Frontal Shield Block",
+                Some(ClassKind::Mage) => "[LMB] Ember Bolt [Mid]   [RMB] Cinder Nova [*All]   [E] Siphon Corpse",
+                Some(ClassKind::Assassin) => "[LMB] Dagger Flurry [Mid]   [RMB] Shadowstep (3x Backstab)",
+                Some(ClassKind::Hunter) => "[LMB] Twin Blade Sweep [Mid]   [RMB] Pistol Flintlock [↑High]",
+                Some(ClassKind::Alchemist) => "[LMB] Acid Vial Lob [↓Low]   [RMB] Eye Rite Slowing Field",
+                None | Some(ClassKind::Wanderer) => "[LMB] Strike [Mid]   [RMB] Kick [Low]",
+            };
+            ui.print(2, base_r.saturating_sub(1), move_hint, Palette::TEXT_MUTED, hud_bg);
             ui.print(2, base_r, "[WASD] Move  [R] Walk/Run  [Shift] Swap Pace  [Mouse] Aim  [LMB] Attack  [RMB] Ability  [Space] Roll", Palette::TEXT_GOLD, hud_bg);
             ui.print(2, base_r + 1, "[E] Interact/Siphon  [F6] Hitbox Debug  [F7] Spawn Enemy (Cycle)", Palette::TEXT_NORMAL, hud_bg);
             ui.print(2, base_r + 2, "[M] Map  [B] Backpack  [K] Spells  [F4] Gallery  [Esc] Pause", Palette::TEXT_MUTED, hud_bg);
