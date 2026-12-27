@@ -2,6 +2,8 @@ pub mod cli;
 pub mod color;
 pub mod cursor;
 pub mod framebuffer;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 pub mod input;
 mod input_platform;
 pub mod lighting;

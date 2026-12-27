@@ -10,6 +10,10 @@ pub struct LaunchConfig {
     pub subcell: SubcellMode,
     pub sync_output: bool,
     pub color_step: u8,
+    pub fullscreen: bool,
+    pub vsync: bool,
+    pub integer_scale: bool,
+    pub crt: bool,
     pub mute: bool,
     pub debug_render: bool,
     pub show_help: bool,
@@ -23,6 +27,10 @@ impl Default for LaunchConfig {
             subcell: SubcellMode::Auto,
             sync_output: true,
             color_step: 1,
+            fullscreen: false,
+            vsync: true,
+            integer_scale: false,
+            crt: false,
             mute: false,
             debug_render: false,
             show_help: false,
@@ -43,6 +51,10 @@ OPTIONS:
     --subcell <auto|half|quadrant|braille> Select terminal glyph mode (default: auto)
     --color-step <1|2|4|8>            Quantize terminal RGB channels to curb ANSI churn (default: 1)
     --no-sync                         Disable DEC synchronized output (?2026h/?2026l)
+    --fullscreen                      Launch GPU window in borderless fullscreen (--features gpu)
+    --no-vsync                        Disable VSync in GPU mode (--features gpu)
+    --integer-scale                   Snap GPU viewport to whole-pixel scale (--features gpu)
+    --crt                             Enable subtle CRT scanlines in GPU mode (--features gpu)
     --mute                            Launch without audio output
     --debug-render                    Show backend, quality, and ANSI byte telemetry
     -h, --help                        Show this help message and exit";
@@ -124,6 +136,10 @@ OPTIONS:
                     };
                 }
                 "--no-sync" => cfg.sync_output = false,
+                "--fullscreen" => cfg.fullscreen = true,
+                "--no-vsync" => cfg.vsync = false,
+                "--integer-scale" => cfg.integer_scale = true,
+                "--crt" => cfg.crt = true,
                 "--mute" => cfg.mute = true,
                 "--debug-render" => cfg.debug_render = true,
                 "-h" | "--help" => cfg.show_help = true,
@@ -150,6 +166,10 @@ mod tests {
             "--color-step",
             "4",
             "--no-sync",
+            "--fullscreen",
+            "--no-vsync",
+            "--integer-scale",
+            "--crt",
             "--mute",
             "--debug-render",
         ])
@@ -159,6 +179,10 @@ mod tests {
         assert_eq!(cfg.subcell, SubcellMode::Braille);
         assert_eq!(cfg.color_step, 4);
         assert!(!cfg.sync_output);
+        assert!(cfg.fullscreen);
+        assert!(!cfg.vsync);
+        assert!(cfg.integer_scale);
+        assert!(cfg.crt);
         assert!(cfg.mute);
         assert!(cfg.debug_render);
         assert!(!cfg.show_help);

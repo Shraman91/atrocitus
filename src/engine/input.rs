@@ -254,6 +254,67 @@ impl InputState {
         self.mouse_world_pos = (self.mouse_pos.0 + cam_x, self.mouse_pos.1 + cam_y);
     }
 
+    /// Feeds a platform-agnostic key press (used by native `winit` GPU input).
+    pub fn inject_key_press(&mut self, keys: &[VirtualKey], now: Instant, is_repeat: bool) {
+        for &vk in keys {
+            let repeat = is_repeat || self.held_keys.contains_key(&vk);
+            if !repeat {
+                self.just_pressed.insert(vk);
+                self.any_key_just_pressed = true;
+            }
+            self.held_keys.insert(vk, (now, repeat));
+        }
+    }
+
+    /// Feeds a platform-agnostic key release (used by native `winit` GPU input).
+    pub fn inject_key_release(&mut self, keys: &[VirtualKey]) {
+        for &vk in keys {
+            self.held_keys.remove(&vk);
+            self.just_released.insert(vk);
+        }
+    }
+
+    /// Feeds a logical-pixel mouse move (used by native `winit` GPU input).
+    pub fn inject_mouse_move(&mut self, logical_x: f32, logical_y: f32) {
+        self.mouse_ever_detected = true;
+        self.mouse_moved = true;
+        self.mouse_pos = (logical_x, logical_y);
+        self.mouse_cell = (logical_x.max(0.0) as usize, (logical_y.max(0.0) * 0.5) as usize);
+    }
+
+    /// Feeds a mouse button edge (`left = true` for LMB, `false` for RMB).
+    pub fn inject_mouse_button(&mut self, left: bool, pressed: bool) {
+        self.mouse_ever_detected = true;
+        if left {
+            if pressed {
+                if !self.mouse_left_held {
+                    self.mouse_left_just_pressed = true;
+                }
+                self.mouse_left_held = true;
+            } else {
+                if self.mouse_left_held {
+                    self.mouse_left_just_released = true;
+                }
+                self.mouse_left_held = false;
+            }
+        } else if pressed {
+            if !self.mouse_right_held {
+                self.mouse_right_just_pressed = true;
+            }
+            self.mouse_right_held = true;
+        } else {
+            if self.mouse_right_held {
+                self.mouse_right_just_released = true;
+            }
+            self.mouse_right_held = false;
+        }
+    }
+
+    /// Feeds vertical scroll wheel delta in line ticks.
+    pub fn inject_scroll(&mut self, delta: i32) {
+        self.mouse_scroll_delta += delta;
+    }
+
     #[inline]
     pub fn mouse_world_at(&self, cam_x: f32, cam_y: f32) -> (f32, f32) {
         (self.mouse_pos.0 + cam_x, self.mouse_pos.1 + cam_y)

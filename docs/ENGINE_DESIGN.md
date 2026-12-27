@@ -67,23 +67,30 @@ Start as clean modules inside the existing crate in Phase 2, extracting workspac
 | Persistence | `game/classes.rs`, `scenes/forest/checkpoint.rs` | Versioned atomic save store with `.bak` recovery & OS data dir |
 | Rendering API | `engine/render_backend.rs` (Phase 3) | `RenderFrame`, `RenderCapabilities`, `RenderBackend`, `HeadlessBackend`, `TerminalBackend` |
 | Terminal Backend | `engine/{framebuffer,lighting,postprocess,renderer,terminal,text,cursor}.rs` | `TerminalBackend` with scratch buffers & ANSI run-length encoding (Phase 4) |
-| GPU Backend | (Phase 5, feature `gpu`) | `wgpu` + `winit` + WGSL pixel-art pipeline |
+| GPU Backend | `engine/gpu/` + `shaders/atrocitus.wgsl` (Phase 5, `--features gpu`) | `wgpu 30.0.2` + `winit 0.30.13` + WGSL bloom/post + instanced `UiCanvas` glyph atlas |
 
 ---
 
-## 4. CLI Surface (Implemented in Phase 3)
+## 4. CLI Surface (Phases 3–5)
 
 ```text
 --renderer terminal | gpu | auto
 --quality low | medium | high | ultra
+--subcell auto | half | quadrant | braille
+--color-step 1 | 2 | 4 | 8
+--no-sync
+--fullscreen
+--no-vsync
+--integer-scale
+--crt
 --mute
 --debug-render
 -h | --help
 ```
 
-- `--renderer gpu` currently returns `RenderError::BackendUnavailable` cleanly before raw mode until Phase 5 adds the optional `wgpu`/`winit` backend.
-- `--renderer auto` falls back cleanly to `TerminalBackend` with a notice on stderr.
-- `--quality` populates `RenderFrame::post_process` / `QualityPreset` capabilities today; wiring preset toggles directly into scene lighting/post-processing and subcell mode selection is scheduled for Phase 4.
+- Terminal-only builds (`default = []`) pull zero GPU/windowing dependencies; `--renderer gpu` returns `RenderError::BackendUnavailable` explaining how to rebuild with `--features gpu`.
+- With `--features gpu`, `--renderer gpu` launches the native `winit` + `wgpu` window, and `--renderer auto` falls back cleanly to `TerminalBackend` with a stderr notice if adapter/window creation fails.
+- `--quality` gates both terminal and GPU post-processing passes (`bloom`, `shadows`, `dither`, `vignette`, `quadrants`).
 
 ---
 

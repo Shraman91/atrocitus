@@ -1,6 +1,8 @@
 use atrocitus::assets::SpriteBank;
 use atrocitus::engine::cli::LaunchConfig;
-use atrocitus::engine::render_backend::{resolve_backend, RenderError, RenderFrame, RenderStats, Viewport};
+use atrocitus::engine::render_backend::{
+    resolve_backend, RenderError, RenderFrame, RenderStats, RendererChoice, Viewport,
+};
 use atrocitus::engine::renderer::RendererOptions;
 use atrocitus::engine::{
     self, verify_truecolor_support, CursorRenderer, CursorStyle, DiffRenderer, Framebuffer,
@@ -31,13 +33,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    // 1. Resolve requested rendering backend cleanly prior to raw mode or terminal probing.
+    // 1. Optional native GPU window path when built with `--features gpu`.
+    #[cfg(feature = "gpu")]
+    if matches!(launch_cfg.renderer, RendererChoice::Gpu | RendererChoice::Auto) {
+        let gpu_opts = engine::gpu::GpuOptions {
+            fullscreen: launch_cfg.fullscreen,
+            vsync: launch_cfg.vsync,
+            integer_scale: launch_cfg.integer_scale,
+            crt: launch_cfg.crt,
+        };
+        match engine::gpu::run_gpu_app(
+            gpu_opts,
+            launch_cfg.quality,
+            launch_cfg.mute,
+            launch_cfg.debug_render,
+        ) {
+            Ok(()) => return Ok(()),
+            Err(err) if launch_cfg.renderer == RendererChoice::Gpu => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+            Err(err) => {
+                eprintln!("Notice: {err} (falling back to terminal renderer)");
+            }
+        }
+    }
+
+    // 2. Resolve requested terminal backend cleanly prior to raw mode or terminal probing.
     let (mut term_cols, mut term_rows) =
         TerminalGuard::get_size().unwrap_or((MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS));
     let mut viewport = Viewport::from_terminal(term_cols as usize, term_rows as usize);
 
+    let effective_choice = if cfg!(feature = "gpu") && launch_cfg.renderer == RendererChoice::Auto
+    {
+        RendererChoice::Terminal
+    } else {
+        launch_cfg.renderer
+    };
     let (mut backend, fallback_notice) =
-        match resolve_backend(launch_cfg.renderer, launch_cfg.quality, viewport) {
+        match resolve_backend(effective_choice, launch_cfg.quality, viewport) {
             Ok(res) => res,
             Err(err) => {
                 eprintln!("{err}");

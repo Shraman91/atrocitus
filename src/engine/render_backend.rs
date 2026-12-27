@@ -477,9 +477,20 @@ impl RenderBackend for HeadlessBackend {
     }
 }
 
-fn try_create_gpu_backend(_viewport: Viewport, _quality: QualityPreset) -> Result<Box<dyn RenderBackend>, RenderError> {
+fn try_create_gpu_backend(
+    _viewport: Viewport,
+    _quality: QualityPreset,
+) -> Result<Box<dyn RenderBackend>, RenderError> {
+    #[cfg(feature = "gpu")]
+    {
+        Err(RenderError::BackendUnavailable(
+            "native GPU backend runs through winit window loop (`run_gpu_app` in src/main.rs)"
+                .into(),
+        ))
+    }
+    #[cfg(not(feature = "gpu"))]
     Err(RenderError::BackendUnavailable(
-        "native GPU backend (wgpu/winit) is planned for Phase 5; use --renderer terminal or --renderer auto".into(),
+        "this build was compiled without `--features gpu`; rebuild with `cargo build --release --features gpu` or use --renderer terminal".into(),
     ))
 }
 

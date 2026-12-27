@@ -50,3 +50,14 @@ jobs:
 
       - name: Release build
         run: cargo build --release
+
+      - name: GPU feature check
+        run: cargo check --features gpu
+
+      - name: GPU feature tests
+        run: cargo test --features gpu
+        env:
+          ATROCITUS_MUTE: "1"
+
+      - name: GPU feature clippy
+        run: cargo clippy --features gpu --all-targets -- -D warnings
