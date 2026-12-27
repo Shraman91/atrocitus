@@ -2,6 +2,7 @@ pub mod color;
 pub mod cursor;
 pub mod framebuffer;
 pub mod input;
+mod input_platform;
 pub mod lighting;
 pub mod pathfinding;
 pub mod postprocess;

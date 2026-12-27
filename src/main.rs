@@ -1,25 +1,17 @@
-#![allow(dead_code)]
-
-mod assets;
-#[cfg(test)]
-mod baseline_bench;
-mod engine;
-mod game;
-mod scenes;
-pub mod ui;
-
-use assets::SpriteBank;
-use crossterm::event::{self, Event};
-use engine::{
-    verify_truecolor_support, CursorRenderer, CursorStyle, DiffRenderer, Framebuffer,
-    InputState, TerminalGuard, Time, FIXED_DT_SECS, MIN_TERMINAL_COLS,
-    MIN_TERMINAL_ROWS,
+use atrocitus::assets::SpriteBank;
+use atrocitus::engine::{
+    self, verify_truecolor_support, CursorRenderer, CursorStyle, DiffRenderer, Framebuffer,
+    InputState, TerminalGuard, Time, FIXED_DT_SECS, MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS,
 };
-use engine::input::VirtualKey;
-use scenes::{SceneManager, TitleScene};
+use atrocitus::engine::input::VirtualKey;
+use atrocitus::scenes::{SceneManager, TitleScene};
+use atrocitus::ui::UiCanvas;
+use crossterm::event::{self, Event};
 use std::io;
 use std::time::{Duration, Instant};
-use ui::UiCanvas;
+
+#[cfg(test)]
+mod baseline_bench;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 1. Verify TrueColor terminal support

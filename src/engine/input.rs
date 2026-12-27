@@ -1,3 +1,4 @@
+use super::input_platform::is_key_physically_down;
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -7,41 +8,21 @@ use std::time::{Duration, Instant};
 const FIRST_PRESS_TIMEOUT: Duration = Duration::from_millis(120);
 const REPEAT_TIMEOUT: Duration = Duration::from_millis(100);
 
-#[cfg(target_os = "windows")]
-fn is_key_physically_down(key: VirtualKey) -> Option<bool> {
-    unsafe extern "system" {
-        fn GetAsyncKeyState(vKey: i32) -> i16;
-    }
-    let vk = match key {
-        VirtualKey::W => b'W' as i32,
-        VirtualKey::A => b'A' as i32,
-        VirtualKey::S => b'S' as i32,
-        VirtualKey::D => b'D' as i32,
-        VirtualKey::R => b'R' as i32,
-        VirtualKey::E => b'E' as i32,
-        VirtualKey::B => b'B' as i32,
-        VirtualKey::M => b'M' as i32,
-        VirtualKey::K => b'K' as i32,
-        VirtualKey::Space => 0x20, // VK_SPACE
-        VirtualKey::Shift => 0x10, // VK_SHIFT
-        VirtualKey::Up => 0x26,    // VK_UP
-        VirtualKey::Down => 0x28,  // VK_DOWN
-        VirtualKey::Left => 0x25,  // VK_LEFT
-        VirtualKey::Right => 0x27, // VK_RIGHT
-        VirtualKey::Tab => 0x09,   // VK_TAB
-        VirtualKey::Escape => 0x1B,// VK_ESCAPE
-        VirtualKey::Enter => 0x0D, // VK_RETURN
-        _ => return None,
-    };
-    unsafe {
-        let state = GetAsyncKeyState(vk);
-        Some((state as u16 & 0x8000) != 0)
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn is_key_physically_down(_key: VirtualKey) -> Option<bool> {
-    None
+/// Renderer-independent gameplay action snapshot decoupled from terminal key events.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InputFrame {
+    pub move_vec: (f32, f32),
+    pub aim_world: (f32, f32),
+    pub aim_active: bool,
+    pub roll_pressed: bool,
+    pub primary_pressed: bool,
+    pub primary_held: bool,
+    pub secondary_pressed: bool,
+    pub secondary_held: bool,
+    pub interact_pressed: bool,
+    pub interact_held: bool,
+    pub toggle_run_pressed: bool,
+    pub sprint_held: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -81,6 +62,7 @@ pub struct InputState {
     held_keys: HashMap<VirtualKey, (Instant, bool)>,
     just_pressed: HashSet<VirtualKey>,
     just_released: HashSet<VirtualKey>,
+    expired_scratch: Vec<VirtualKey>,
     pub any_key_just_pressed: bool,
 
     // Mouse Tracking
@@ -110,6 +92,7 @@ impl InputState {
             held_keys: HashMap::with_capacity(32),
             just_pressed: HashSet::with_capacity(16),
             just_released: HashSet::with_capacity(16),
+            expired_scratch: Vec::with_capacity(16),
             any_key_just_pressed: false,
             mouse_pos: (60.0, 40.0),
             mouse_cell: (60, 20),
@@ -150,46 +133,64 @@ impl InputState {
 
     pub fn begin_frame(&mut self, now: Instant) {
         // Check fallback timeout or physical key state for keys that might not receive release events.
-        // On Windows, GetAsyncKeyState checks if the physical key has been released.
-        let mut expired = Vec::new();
+        // On Windows, `input_platform::is_key_physically_down` checks physical key state.
+        self.expired_scratch.clear();
         for (&key, val) in self.held_keys.iter_mut() {
             if let Some(is_down) = is_key_physically_down(key) {
                 if is_down {
                     val.0 = now; // Actively held physically
                 } else {
-                    expired.push(key); // Physical key released
+                    self.expired_scratch.push(key); // Physical key released
                 }
             } else {
                 let timeout = if val.1 { REPEAT_TIMEOUT } else { FIRST_PRESS_TIMEOUT };
                 if now.duration_since(val.0) > timeout {
-                    expired.push(key);
+                    self.expired_scratch.push(key);
                 }
             }
         }
 
-        for key in expired {
+        for key in self.expired_scratch.drain(..) {
             self.held_keys.remove(&key);
             self.just_released.insert(key);
         }
     }
 
     pub fn process_key_event(&mut self, key_event: KeyEvent, now: Instant) {
-        let vkeys = map_crossterm_key(&key_event);
+        let (vkeys, count) = map_crossterm_key(&key_event);
 
         match key_event.kind {
             KeyEventKind::Press | KeyEventKind::Repeat => {
-                for &vk in &vkeys {
+                for &vk in &vkeys[..count] {
                     let is_repeat = self.held_keys.contains_key(&vk) || key_event.kind == KeyEventKind::Repeat;
                     if !is_repeat {self.just_pressed.insert(vk);self.any_key_just_pressed=true;}
                     self.held_keys.insert(vk, (now, is_repeat));
                 }
             }
             KeyEventKind::Release => {
-                for &vk in &vkeys {
+                for &vk in &vkeys[..count] {
                     self.held_keys.remove(&vk);
                     self.just_released.insert(vk);
                 }
             }
+        }
+    }
+
+    /// Produces a renderer-independent gameplay action snapshot.
+    pub fn action_frame(&self, aim_world: (f32, f32), aim_active: bool) -> InputFrame {
+        InputFrame {
+            move_vec: self.movement_vector(),
+            aim_world,
+            aim_active,
+            roll_pressed: self.just_pressed(VirtualKey::Space),
+            primary_pressed: self.mouse_left_just_pressed,
+            primary_held: self.mouse_left_held,
+            secondary_pressed: self.mouse_right_just_pressed,
+            secondary_held: self.mouse_right_held,
+            interact_pressed: self.just_pressed(VirtualKey::E),
+            interact_held: self.is_held(VirtualKey::E),
+            toggle_run_pressed: self.just_pressed(VirtualKey::R),
+            sprint_held: self.is_held(VirtualKey::Shift),
         }
     }
 
@@ -290,61 +291,68 @@ impl InputState {
     }
 }
 
-fn map_crossterm_key(event: &KeyEvent) -> Vec<VirtualKey> {
-    let mut keys = Vec::with_capacity(3);
+fn map_crossterm_key(event: &KeyEvent) -> ([VirtualKey; 5], usize) {
+    let mut keys = [VirtualKey::Any; 5];
+    let mut count = 0usize;
+    let mut push = |vk: VirtualKey| {
+        if count < keys.len() {
+            keys[count] = vk;
+            count += 1;
+        }
+    };
 
     match event.code {
-        KeyCode::Up => keys.push(VirtualKey::Up),
-        KeyCode::Down => keys.push(VirtualKey::Down),
-        KeyCode::Left => keys.push(VirtualKey::Left),
-        KeyCode::Right => keys.push(VirtualKey::Right),
-        KeyCode::Enter => keys.push(VirtualKey::Enter),
-        KeyCode::Tab => keys.push(VirtualKey::Tab),
-        KeyCode::Esc => keys.push(VirtualKey::Escape),
-        KeyCode::F(1) => keys.push(VirtualKey::F1),
-        KeyCode::F(2) => keys.push(VirtualKey::F2),
-        KeyCode::F(3) => keys.push(VirtualKey::F3),
-        KeyCode::F(4) => keys.push(VirtualKey::F4),
-        KeyCode::F(5) => keys.push(VirtualKey::F5),
-        KeyCode::F(6) => keys.push(VirtualKey::F6),
-        KeyCode::F(7) => keys.push(VirtualKey::F7),
-        KeyCode::F(9) => keys.push(VirtualKey::F9),
-        KeyCode::Char(' ') => keys.push(VirtualKey::Space),
+        KeyCode::Up => push(VirtualKey::Up),
+        KeyCode::Down => push(VirtualKey::Down),
+        KeyCode::Left => push(VirtualKey::Left),
+        KeyCode::Right => push(VirtualKey::Right),
+        KeyCode::Enter => push(VirtualKey::Enter),
+        KeyCode::Tab => push(VirtualKey::Tab),
+        KeyCode::Esc => push(VirtualKey::Escape),
+        KeyCode::F(1) => push(VirtualKey::F1),
+        KeyCode::F(2) => push(VirtualKey::F2),
+        KeyCode::F(3) => push(VirtualKey::F3),
+        KeyCode::F(4) => push(VirtualKey::F4),
+        KeyCode::F(5) => push(VirtualKey::F5),
+        KeyCode::F(6) => push(VirtualKey::F6),
+        KeyCode::F(7) => push(VirtualKey::F7),
+        KeyCode::F(9) => push(VirtualKey::F9),
+        KeyCode::Char(' ') => push(VirtualKey::Space),
         KeyCode::Char(c) => {
             let lower = c.to_ascii_lowercase();
             match lower {
                 'w' => {
-                    keys.push(VirtualKey::W);
-                    keys.push(VirtualKey::Up);
+                    push(VirtualKey::W);
+                    push(VirtualKey::Up);
                 }
                 's' => {
-                    keys.push(VirtualKey::S);
-                    keys.push(VirtualKey::Down);
+                    push(VirtualKey::S);
+                    push(VirtualKey::Down);
                 }
                 'a' => {
-                    keys.push(VirtualKey::A);
-                    keys.push(VirtualKey::Left);
+                    push(VirtualKey::A);
+                    push(VirtualKey::Left);
                 }
                 'd' => {
-                    keys.push(VirtualKey::D);
-                    keys.push(VirtualKey::Right);
+                    push(VirtualKey::D);
+                    push(VirtualKey::Right);
                 }
-                'e' => keys.push(VirtualKey::E),
-                'r' => keys.push(VirtualKey::R),
-                'b' => keys.push(VirtualKey::B),
-                'm' => keys.push(VirtualKey::M),
-                'k' => keys.push(VirtualKey::K),
+                'e' => push(VirtualKey::E),
+                'r' => push(VirtualKey::R),
+                'b' => push(VirtualKey::B),
+                'm' => push(VirtualKey::M),
+                'k' => push(VirtualKey::K),
                 _ => {}
             }
-            keys.push(VirtualKey::Char(lower));
+            push(VirtualKey::Char(lower));
         }
         _ => {}
     }
 
     if event.modifiers.contains(KeyModifiers::SHIFT) {
-        keys.push(VirtualKey::Shift);
+        push(VirtualKey::Shift);
     }
 
-    keys.push(VirtualKey::Any);
-    keys
+    push(VirtualKey::Any);
+    (keys, count)
 }

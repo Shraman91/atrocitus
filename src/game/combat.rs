@@ -355,6 +355,12 @@ pub struct ScreenShake {
     pub trauma: f32,
 }
 
+impl Default for ScreenShake {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ScreenShake {
     pub fn new() -> Self {
         Self { trauma: 0.0 }
@@ -380,22 +386,46 @@ impl ScreenShake {
     }
 }
 
-/// Zero-allocation Spatial Hash Grid for entity collision broadphase
+/// Dynamic Spatial Hash Grid for entity collision broadphase.
 pub const SPATIAL_CELL_SIZE: f32 = 32.0;
-pub const SPATIAL_COLS: usize = 16;
-pub const SPATIAL_ROWS: usize = 16;
 
 pub struct SpatialHash {
+    cols: usize,
+    rows: usize,
     buckets: Vec<Vec<usize>>,
+}
+
+impl Default for SpatialHash {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SpatialHash {
     pub fn new() -> Self {
-        let mut buckets = Vec::with_capacity(SPATIAL_COLS * SPATIAL_ROWS);
-        for _ in 0..(SPATIAL_COLS * SPATIAL_ROWS) {
+        Self::with_bounds(1024.0, 1024.0)
+    }
+
+    pub fn with_bounds(world_w: f32, world_h: f32) -> Self {
+        let cols = (world_w / SPATIAL_CELL_SIZE).ceil().max(1.0) as usize;
+        let rows = (world_h / SPATIAL_CELL_SIZE).ceil().max(1.0) as usize;
+        let mut buckets = Vec::with_capacity(cols * rows);
+        for _ in 0..(cols * rows) {
             buckets.push(Vec::with_capacity(8));
         }
-        Self { buckets }
+        Self {
+            cols,
+            rows,
+            buckets,
+        }
+    }
+
+    pub fn cols(&self) -> usize {
+        self.cols
+    }
+
+    pub fn rows(&self) -> usize {
+        self.rows
     }
 
     pub fn clear(&mut self) {
@@ -405,27 +435,25 @@ impl SpatialHash {
     }
 
     #[inline]
-    fn cell_index(cx: i32, cy: i32) -> Option<usize> {
-        if cx >= 0 && cx < SPATIAL_COLS as i32 && cy >= 0 && cy < SPATIAL_ROWS as i32 {
-            Some((cy as usize) * SPATIAL_COLS + (cx as usize))
+    fn cell_index(&self, cx: i32, cy: i32) -> Option<usize> {
+        if cx >= 0 && cx < self.cols as i32 && cy >= 0 && cy < self.rows as i32 {
+            Some((cy as usize) * self.cols + (cx as usize))
         } else {
             None
         }
     }
 
     pub fn insert(&mut self, id: usize, x: f32, y: f32, radius: f32) {
-        let min_cx =
-            (((x - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_COLS as i32 - 1);
-        let max_cx =
-            (((x + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_COLS as i32 - 1);
-        let min_cy =
-            (((y - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_ROWS as i32 - 1);
-        let max_cy =
-            (((y + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_ROWS as i32 - 1);
+        let max_col = self.cols as i32 - 1;
+        let max_row = self.rows as i32 - 1;
+        let min_cx = (((x - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, max_col);
+        let max_cx = (((x + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, max_col);
+        let min_cy = (((y - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, max_row);
+        let max_cy = (((y + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, max_row);
 
         for cy in min_cy..=max_cy {
             for cx in min_cx..=max_cx {
-                if let Some(idx) = Self::cell_index(cx, cy) {
+                if let Some(idx) = self.cell_index(cx, cy) {
                     self.buckets[idx].push(id);
                 }
             }
@@ -434,18 +462,16 @@ impl SpatialHash {
 
     pub fn query_radius(&self, x: f32, y: f32, radius: f32, results: &mut Vec<usize>) {
         results.clear();
-        let min_cx =
-            (((x - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_COLS as i32 - 1);
-        let max_cx =
-            (((x + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_COLS as i32 - 1);
-        let min_cy =
-            (((y - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_ROWS as i32 - 1);
-        let max_cy =
-            (((y + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, SPATIAL_ROWS as i32 - 1);
+        let max_col = self.cols as i32 - 1;
+        let max_row = self.rows as i32 - 1;
+        let min_cx = (((x - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, max_col);
+        let max_cx = (((x + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, max_col);
+        let min_cy = (((y - radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, max_row);
+        let max_cy = (((y + radius) / SPATIAL_CELL_SIZE).floor() as i32).clamp(0, max_row);
 
         for cy in min_cy..=max_cy {
             for cx in min_cx..=max_cx {
-                if let Some(idx) = Self::cell_index(cx, cy) {
+                if let Some(idx) = self.cell_index(cx, cy) {
                     for &id in &self.buckets[idx] {
                         if !results.contains(&id) {
                             results.push(id);
@@ -638,114 +664,9 @@ impl Default for GreatwoodConfig {
 
 impl Default for CombatData {
     fn default() -> Self {
-        Self {
-            greatwood: GreatwoodConfig::default(),
-            player: PlayerCombatStats {
-                max_health: 10,
-                initial_souls: 100,
-                max_mana: 100.0,
-                mana_regen_rate: 4.0,
-                post_damage_iframes: 0.6,
-                corpse_channel_time: 0.8,
-                corpse_mana_restore: 40.0,
-            },
-            knight: KnightConfig {
-                combo1_damage: 2,
-                combo1_reach: 22.0,
-                combo2_damage: 3,
-                combo2_reach: 24.0,
-                combo3_damage: 5,
-                combo3_reach: 28.0,
-                combo3_knockback: 45.0,
-                shield_damage_reduction: 0.80,
-                shield_move_speed_mult: 0.50,
-            },
-            mage: MageConfig {
-                bolt_damage: 4,
-                bolt_speed: 180.0,
-                bolt_range: 92.0,
-                bolt_mana_cost: 5.0,
-                nova_damage: 8,
-                nova_radius: 30.0,
-                nova_knockback: 60.0,
-                nova_mana_cost: 25.0,
-                nova_cooldown: 2.0,
-                nova_charge_time: 0.4,
-            },
-            assassin: AssassinConfig {
-                combo1_damage: 2,
-                combo2_damage: 2,
-                combo3_damage: 4,
-                combo_reach: 17.0,
-                shadowstep_distance: 45.0,
-                shadowstep_cooldown: 3.0,
-                backstab_multiplier: 3.0,
-                backstab_window: 0.5,
-            },
-            hunter: HunterConfig {
-                blade_damage: 3,
-                blade_reach: 23.0,
-                flintlock_damage: 6,
-                flintlock_speed: 260.0,
-                flintlock_range: 114.0,
-                flintlock_recoil: 25.0,
-                flintlock_cooldown: 1.5,
-            },
-            alchemist: AlchemistConfig {
-                vial_range: vial_range(),
-                vial_arc_speed: 130.0,
-                vial_puddle_radius: 16.0,
-                vial_puddle_duration: 3.5,
-                vial_puddle_dps: 2.0,
-                vial_cooldown: 0.86,
-                eye_distance: 28.0,
-                eye_radius: 25.0,
-                eye_slow_duration: 4.0,
-                eye_slow_multiplier: 0.5,
-                eye_cooldown: 4.0,
-            },
-            enemies: EnemyConfigs {
-                sludge: SludgeConfig {
-                    max_hp: 8,
-                    souls: 20,
-                    move_speed: 24.0,
-                    contact_damage: 2,
-                    attack_reach: 32.0,
-                    vomit_damage: 3,
-                    vomit_cooldown: 3.5,
-                },
-                skeleton: SkeletonConfig {
-                    max_hp: 10,
-                    souls: 30,
-                    move_speed: 32.0,
-                    contact_damage: 1,
-                    arrow_damage: 2,
-                    arrow_speed: 140.0,
-                    arrow_range: 130.0,
-                    kite_distance: 45.0,
-                    attack_cooldown: 2.5,
-                    poison_duration: 6.0,
-                },
-                fly: FlyConfig {
-                    max_hp: 4,
-                    souls: 15,
-                    move_speed: 48.0,
-                    contact_damage: 1,
-                    dive_damage: 2,
-                    hover_height: 14.0,
-                    attack_cooldown: 2.2,
-                },
-                worm: WormConfig {
-                    max_hp: 6,
-                    souls: 10,
-                    move_speed: 38.0,
-                    contact_damage: 1,
-                    lunge_damage: 2,
-                    lunge_reach: 22.0,
-                    attack_cooldown: 1.8,
-                },
-            },
-        }
+        // Embedded copy guarantees fallback defaults never drift from `data/combat.ron`.
+        ron::from_str(include_str!("../../data/combat.ron"))
+            .expect("bundled data/combat.ron must be valid RON")
     }
 }
 
@@ -805,6 +726,20 @@ pub mod tests {
         grid.clear();
         grid.query_radius(50.0, 50.0, 50.0, &mut results);
         assert!(results.is_empty());
+    }
+
+    #[test]
+    fn spatial_hash_supports_expanded_world_bounds_past_512px() {
+        let mut grid = SpatialHash::with_bounds(785.0, 515.0);
+        assert_eq!(grid.cols(), 25);
+        assert_eq!(grid.rows(), 17);
+        grid.insert(10, 520.0, 120.0, 8.0);
+        grid.insert(20, 760.0, 480.0, 8.0);
+        let mut results = Vec::new();
+        grid.query_radius(760.0, 480.0, 16.0, &mut results);
+        assert_eq!(results, vec![20]);
+        grid.query_radius(520.0, 120.0, 16.0, &mut results);
+        assert_eq!(results, vec![10]);
     }
 
     #[test]

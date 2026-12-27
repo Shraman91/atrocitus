@@ -5,8 +5,9 @@ Tracking document for all phases of development. Updated after every phase to pr
 ---
 
 ## Overall Status
-- **Current phase.** Next-Gen Hybrid Engine **Phase 1 (Repository Audit & Technical Foundation)** completed; awaiting approval for Phase 2.
+- **Current phase.** Next-Gen Hybrid Engine **Phase 2 (Core Engine Modularization)** completed; awaiting approval for Phase 3.
 - **Playable build.** Area 1 (`Chapel` → `AutumnWoods` → `DeepForest` → `CastleKeep` / Blighted Greatwood) with `2×2` quadrant rendering across exploration and boss scenes, ACES filmic lighting, emissive bloom, soft directional shadows, rim lighting, static contact AO, aligned fog gates, and next-area horizon silhouettes.
+- **Phase 2 milestones.** Added `src/lib.rs`, `game/core.rs` (`EntityId`, `SimRng`, `GameEvent`, `InterpolationState`), `game/save.rs` (versioned atomic writes + `.bak` recovery), `engine/input_platform.rs` (sole `unsafe` site + `InputFrame`), dynamic `SpatialHash` past `512 px`, embedded `CombatData` fallback, shared `game/combat_system.rs`, shared `scenes/render_fx.rs`, `player/render.rs`, `arena_view.rs`, and `tests/headless_sim.rs`.
 - **Baseline docs.** [docs/ENGINE_AUDIT.md](docs/ENGINE_AUDIT.md), [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md), [docs/ENGINE_DESIGN.md](docs/ENGINE_DESIGN.md), [docs/RENDERING_PIPELINE.md](docs/RENDERING_PIPELINE.md), [docs/PERFORMANCE_BASELINE.md](docs/PERFORMANCE_BASELINE.md).
 - **CI & Save hygiene.** Added `.github/workflows/ci.yml` (Windows, Ubuntu, macOS); untracked `save.ron` from Git while preserving local player data.
 

@@ -251,6 +251,7 @@ impl SpellBook {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct SaveData {
+    pub schema_version: u32,
     pub forest_progress: bool,
     pub alternate_checkpoint: bool,
     pub in_forest: bool,
@@ -260,17 +261,41 @@ pub struct SaveData {
 }
 
 impl SaveData {
+    pub fn load_outcome() -> crate::game::save::LoadOutcome<Self> {
+        let paths = crate::game::save::SavePaths::main_save();
+        match crate::game::save::load_with_backup::<Self>(&paths) {
+            crate::game::save::LoadOutcome::Loaded(mut data) => {
+                data.schema_version = crate::game::save::SAVE_SCHEMA_VERSION;
+                crate::game::save::LoadOutcome::Loaded(data)
+            }
+            crate::game::save::LoadOutcome::RecoveredFromBackup(mut data) => {
+                data.schema_version = crate::game::save::SAVE_SCHEMA_VERSION;
+                crate::game::save::LoadOutcome::RecoveredFromBackup(data)
+            }
+            other => other,
+        }
+    }
+
     pub fn load() -> Self {
-        fs::read_to_string("save.ron")
-            .ok()
-            .and_then(|c| ron::from_str::<SaveData>(&c).ok())
-            .unwrap_or_default()
+        match Self::load_outcome() {
+            crate::game::save::LoadOutcome::Loaded(data) => data,
+            crate::game::save::LoadOutcome::RecoveredFromBackup(data) => {
+                eprintln!("Recovered save data from backup (save.ron.bak).");
+                data
+            }
+            crate::game::save::LoadOutcome::Corrupt(err) => {
+                eprintln!("Unable to parse save data (leaving file intact): {err}");
+                Self::default()
+            }
+            crate::game::save::LoadOutcome::Missing => Self::default(),
+        }
     }
 
     pub fn try_save(&self) -> std::io::Result<()> {
-        let serialized = ron::to_string(self).map_err(std::io::Error::other)?;
-        fs::write("save.tmp", serialized)?;
-        fs::rename("save.tmp", "save.ron")
+        let mut versioned = self.clone();
+        versioned.schema_version = crate::game::save::SAVE_SCHEMA_VERSION;
+        let paths = crate::game::save::SavePaths::main_save();
+        crate::game::save::write_atomic_with_backup(&paths, &versioned)
     }
     pub fn save(&self) {
         if let Err(error) = self.try_save() {
@@ -278,7 +303,10 @@ impl SaveData {
         }
     }
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            schema_version: crate::game::save::SAVE_SCHEMA_VERSION,
+            ..Self::default()
+        };
         self.save();
     }
 }

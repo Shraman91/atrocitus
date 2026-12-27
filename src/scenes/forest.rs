@@ -1,4 +1,5 @@
 mod arena;
+mod arena_view;
 mod checkpoint;
 use arena::{Encounter, Phase};
 use super::backpack::BackpackScene;
@@ -145,6 +146,7 @@ impl ForestScene {
             ground_items.push(GroundItem::new(i + 1, it));
         }
 
+        let spatial_hash = SpatialHash::with_bounds(world.width as f32, world.height as f32);
         Self {
             area_config,
             current_part_id: start_part,
@@ -177,7 +179,7 @@ impl ForestScene {
             floating_texts: Vec::with_capacity(32),
             stain_part: None,
             bloodstain: None,
-            spatial_hash: SpatialHash::new(),
+            spatial_hash,
             combat_data,
             debug_hitboxes: false,
             spawn_cycle_idx: 0,
@@ -255,6 +257,7 @@ impl ForestScene {
             .unwrap_or_else(|| self.area_config.parts[0].clone());
 
         self.world = World::build_forest_part(&part_cfg);
+        self.spatial_hash = SpatialHash::with_bounds(self.world.width as f32, self.world.height as f32);
         self.lighting = Self::lighting_for(&part_cfg);
         self.camera = Camera::new(
             self.world.width as f32,
@@ -601,275 +604,28 @@ impl Scene for ForestScene {
             }
         }
 
-        // 3. Update Enemies & Spatial Hash Broadphase
-        self.spatial_hash.clear();
-        let p_pos = (self.player.x, self.player.y);
-        for i in 0..self.enemies.len() {
-            self.enemies[i].update(
-                dt,
-                p_pos,
-                &self.world,
-                &mut self.projectiles,
-                &mut self.puddles,
-                &mut self.floating_texts,
-                &mut self.particles,
-                &self.combat_data,
-            );
-
-            // Contact damage to player
-            if self.enemies[i].state != EnemyState::Dead && !self.player.is_dead {
-                let e_pos = (self.enemies[i].x, self.enemies[i].y - self.enemies[i].z);
-                let p_hb = self.player.get_hurtbox();
-                let dx = e_pos.0 - p_hb.center.0;
-                let dy = e_pos.1 - p_hb.center.1;
-                let contact_dist_sq = (p_hb.radius + 6.0).powi(2);
-                if dx * dx + dy * dy <= contact_dist_sq {
-                    self.player.take_damage(
-                        self.enemies[i].contact_damage,
-                        (self.enemies[i].x, self.enemies[i].y),
-                        self.enemies[i].band,
-                        None,
-                        &mut self.floating_texts,
-                        &mut self.particles,
-                    );
-                }
-            }
-
-            if self.enemies[i].state != EnemyState::Dead {
-                let hb = self.enemies[i].get_hurtbox();
-                self.spatial_hash
-                    .insert(i, hb.center.0, hb.center.1, hb.radius);
-            }
-        }
-
-        // 4. Melee Attack Hitbox Collision
-        let mut candidates = Vec::with_capacity(16);
-        for hitbox in &self.hitboxes {
-            if let Some(center) = stage
-                && !self.player.hit_enemies_this_attack.contains(&usize::MAX)
-                && self.boss.hit(center, hitbox.damage, |point, r| {
-                    hitbox.shape.contains_point(hitbox.origin, point, r)
-                })
-            {
-                self.player.hit_enemies_this_attack.push(usize::MAX);
-            }
-            candidates.clear();
-            self.spatial_hash.query_radius(
-                hitbox.origin.0,
-                hitbox.origin.1,
-                hitbox.shape.query_radius(),
-                &mut candidates,
-            );
-            for &target_id in &candidates {
-                if target_id < self.enemies.len() {
-                    let enemy = &mut self.enemies[target_id];
-                    if enemy.state == EnemyState::Dead {
-                        continue;
-                    }
-                    if self.player.hit_enemies_this_attack.contains(&target_id) {
-                        continue;
-                    }
-                    if !hitbox.band.hits(enemy.band) {
-                        continue;
-                    }
-                    let hb = enemy.get_hurtbox();
-                    if hitbox.shape.contains_point(hitbox.origin, hb.center, hb.radius) {
-                        self.player.hit_enemies_this_attack.push(target_id);
-                        let k_dir = if hitbox.knockback_dir.0.abs() > 0.001 || hitbox.knockback_dir.1.abs() > 0.001 {
-                            hitbox.knockback_dir
-                        } else {
-                            let dx = hb.center.0 - hitbox.origin.0;
-                            let dy = hb.center.1 - hitbox.origin.1;
-                            let len = (dx * dx + dy * dy).sqrt().max(0.01);
-                            (dx / len, dy / len)
-                        };
-
-                        let prev_hp = enemy.hp;
-                        enemy.take_damage(
-                            hitbox.damage,
-                            (k_dir.0 * hitbox.knockback, k_dir.1 * hitbox.knockback),
-                            hitbox.hit_stop,
-                            hitbox.status,
-                            &mut self.floating_texts,
-                            &mut self.particles,
-                        );
-
-                        if prev_hp > 0 && enemy.hp <= 0 {
-                            self.player.souls += enemy.souls;
-                            self.floating_texts.push(FloatingText::new(
-                                enemy.x,
-                                enemy.y - 18.0,
-                                format!("+{} SOULS", enemy.souls),
-                                Palette::TEXT_GOLD,
-                                1.5,
-                            ));
-                        }
-
-                        self.player.screen_shake.add(0.18);
-                        for _ in 0..8 {
-                            self.particles.spawn_spark(hb.center.0, hb.center.1, 0.0, -12.0);
-                        }
-                    }
-                }
-            }
-        }
-        self.hitboxes.clear();
-
-        // 5. Update Projectiles
-        let mut surviving_projectiles = Vec::with_capacity(self.projectiles.len());
-        for mut proj in self.projectiles.drain(..) {
-            let active = proj.update(dt);
-            if active && proj.is_player && !proj.is_lobbed
-                && stage.is_some_and(|c| {
-                    self.boss.hit(c, proj.damage, |p, r| {
-                        (p.0 - proj.x).hypot(p.1 - proj.y) <= r + proj.radius
-                    })
-                })
-            {
-                continue;
-            }
-            if !active {
-                if proj.is_lobbed {
-                    HazardPuddle::place_vial(&mut self.puddles, proj.x, proj.y, &self.combat_data.alchemist);
-                    self.floating_texts.push(FloatingText::new(
-                        proj.x,
-                        proj.y - 12.0,
-                        "ACID PUDDLE",
-                        Color::rgb(140, 220, 50),
-                        0.8,
-                    ));
-                    for _ in 0..8 {
-                        self.particles.spawn_spark(proj.x, proj.y, 0.0, -10.0);
-                    }
-                }
-                continue;
-            }
-
-            if proj.is_lobbed {
-                surviving_projectiles.push(proj);
-                continue;
-            }
-
-            if proj.is_player {
-                let mut hit = false;
-                for enemy in &mut self.enemies {
-                    if enemy.state == EnemyState::Dead {
-                        continue;
-                    }
-                    if !proj.band.hits(enemy.band) {
-                        continue;
-                    }
-                    let hb = enemy.get_hurtbox();
-                    let dx = proj.x - hb.center.0;
-                    let dy = proj.y - hb.center.1;
-                    if dx * dx + dy * dy <= (proj.radius + hb.radius).powi(2) {
-                        let prev_hp = enemy.hp;
-                        enemy.take_damage(
-                            proj.damage,
-                            (proj.vx * 0.08, proj.vy * 0.08),
-                            2,
-                            proj.status,
-                            &mut self.floating_texts,
-                            &mut self.particles,
-                        );
-                        if prev_hp > 0 && enemy.hp <= 0 {
-                            self.player.souls += enemy.souls;
-                            self.floating_texts.push(FloatingText::new(
-                                enemy.x,
-                                enemy.y - 18.0,
-                                format!("+{} SOULS", enemy.souls),
-                                Palette::TEXT_GOLD,
-                                1.5,
-                            ));
-                        }
-                        hit = true;
-                        for _ in 0..8 {
-                            self.particles.spawn_spark(proj.x, proj.y, 0.0, -12.0);
-                        }
-                        break;
-                    }
-                }
-                if !hit {
-                    surviving_projectiles.push(proj);
-                }
-            } else if !self.player.is_dead {
-                let p_hb = self.player.get_hurtbox();
-                let dx = proj.x - p_hb.center.0;
-                let dy = proj.y - p_hb.center.1;
-                if dx * dx + dy * dy <= (proj.radius + p_hb.radius).powi(2) {
-                    self.player.take_damage(
-                        proj.damage,
-                        (proj.x - proj.vx * 0.1, proj.y - proj.vy * 0.1),
-                        proj.band,
-                        proj.status,
-                        &mut self.floating_texts,
-                        &mut self.particles,
-                    );
-                } else {
-                    surviving_projectiles.push(proj);
-                }
-            }
-        }
-        self.projectiles = surviving_projectiles;
-
-        // 6. Hazard Puddles
-        let mut surviving_puddles = Vec::with_capacity(self.puddles.len());
-        for mut puddle in self.puddles.drain(..) {
-            let active = puddle.update(dt);
-            if active {
-                let p_rad_sq = puddle.radius * puddle.radius;
-                if puddle.tick_timer >= 0.5 {
-                    puddle.tick_timer -= 0.5;
-                    if puddle.is_vial
-                        && let Some(c) = stage
-                    {
-                        self.boss.hit(c, puddle.dps.round() as i32, |p, r| {
-                            (p.0 - puddle.x).hypot(p.1 - puddle.y) <= r + puddle.radius
-                        });
-                    }
-                    for enemy in &mut self.enemies {
-                        if enemy.state == EnemyState::Dead {
-                            continue;
-                        }
-                        if puddle.band.hits(enemy.band) {
-                            let dx = enemy.x - puddle.x;
-                            let dy = enemy.y - puddle.y;
-                            if dx * dx + dy * dy <= p_rad_sq {
-                                let prev_hp = enemy.hp;
-                                enemy.take_damage(
-                                    puddle.dps.round() as i32,
-                                    (0.0, 0.0),
-                                    1,
-                                    if puddle.is_acid { Some(StatusEffectKind::Acid) } else { Some(StatusEffectKind::Slow) },
-                                    &mut self.floating_texts,
-                                    &mut self.particles,
-                                );
-                                if prev_hp > 0 && enemy.hp <= 0 {
-                                    self.player.souls += enemy.souls;
-                                }
-                            }
-                        }
-                    }
-
-                    if !self.player.is_dead && puddle.is_acid {
-                        let dx = self.player.x - puddle.x;
-                        let dy = self.player.y - puddle.y;
-                        if dx * dx + dy * dy <= p_rad_sq {
-                            self.player.take_damage(
-                                1,
-                                (puddle.x, puddle.y),
-                                HeightBand::Low,
-                                Some(StatusEffectKind::Acid),
-                                &mut self.floating_texts,
-                                &mut self.particles,
-                            );
-                        }
-                    }
-                }
-                surviving_puddles.push(puddle);
-            }
-        }
-        self.puddles = surviving_puddles;
+        // 3-6. Shared headless combat step (enemies, contact, broadphase, melee, projectiles, puddles)
+        let boss = &mut self.boss;
+        crate::game::combat_system::step_combat(
+            dt,
+            crate::game::combat_system::CombatStepConfig {
+                emit_kill_feedback: true,
+                use_enemy_contact_radius: false,
+            },
+            &mut self.player,
+            &mut self.enemies,
+            &self.world,
+            &mut self.spatial_hash,
+            &mut self.hitboxes,
+            &mut self.projectiles,
+            &mut self.puddles,
+            &mut self.floating_texts,
+            &mut self.particles,
+            &self.combat_data,
+            |damage, overlaps| {
+                stage.is_some_and(|center| boss.hit(center, damage, overlaps))
+            },
+        );
 
         // 7. Souls Death & Bloodstain Loop
         if fighting && self.boss.phase == Phase::Fallen {
@@ -1446,65 +1202,34 @@ impl ForestScene {
             }
         }
 
-        // 8. Promote crisp unlit scene into 2x2 quadrant detail buffer, then run soft shadows,
-        // ACES filmic lighting, emissive bloom, static Bayer dither, and vignette at 2x scale.
+        // 8. Promote crisp unlit scene into 2x2 quadrant detail buffer, then run shared FX.
         glows.retain(|(index, col)| fb.pixels[*index] == *col);
-        let bonfire_light = self.bonfire.as_ref().map(|b| b.get_light());
-        let lighting = LightingEngine { ambient: self.lighting.ambient };
-        let traversal_timer = self.traversal_timer;
-        let time = self.time;
-        {
-            let (detail, mut detail_glows) = fb.upscale_edge_directed_to_detail(&glows);
-            let lights_2x: Vec<_> = all_lights
-                .iter()
-                .map(|l| crate::engine::lighting::PointLight {
-                    x: l.x * 2.0,
-                    y: l.y * 2.0,
-                    radius: l.radius * 2.0,
-                    ..*l
-                })
-                .collect();
-            let casters_2x: Vec<_> = shadow_casters
-                .iter()
-                .map(|c| crate::engine::lighting::ShadowCaster {
-                    x: c.x * 2.0,
-                    y: c.y * 2.0,
-                    width: c.width * 2.0,
-                    height: c.height * 2.0,
-                })
-                .collect();
-            if let Some(mut b_light) = bonfire_light {
-                b_light.x *= 2.0;
-                b_light.y *= 2.0;
-                b_light.radius *= 2.0;
-                lighting.render_shadows(detail, &b_light, &casters_2x, cam_x * 2, cam_y * 2);
+        let whiteout_alpha = if self.traversal_timer > 0.0 {
+            let progress = 1.0 - (self.traversal_timer / 0.6);
+            if progress < 0.5 {
+                (progress * 2.0 * 220.0) as u8
+            } else {
+                ((1.0 - progress) * 2.0 * 220.0) as u8
             }
-            detail_glows.retain(|(index, col)| detail.pixels[*index] == *col);
-            lighting.apply_lighting(detail, &lights_2x, cam_x * 2, cam_y * 2, time);
-            for (index, col) in detail_glows {
-                detail.pixels[index] = col;
-            }
-            PostProcessor::apply_emissive_bloom(detail, 185, 0.44, 3);
-            if traversal_timer > 0.0 {
-                let progress = 1.0 - (traversal_timer / 0.6);
-                let alpha = if progress < 0.5 {
-                    (progress * 2.0 * 220.0) as u8
-                } else {
-                    ((1.0 - progress) * 2.0 * 220.0) as u8
-                };
-                detail.draw_rect(
-                    0,
-                    0,
-                    detail.width as i32,
-                    detail.height as i32,
-                    Color::rgba(215, 230, 255, alpha),
-                    true,
-                );
-            }
-            PostProcessor::apply_film_grain(detail, 0);
-            PostProcessor::apply_vignette(detail, 0.38);
-        }
-        fb.resolve_detail();
+        } else {
+            0
+        };
+        super::render_fx::apply_exploration_2x_fx(
+            fb,
+            super::render_fx::ExplorationFxParams {
+                ambient: self.lighting.ambient,
+                bonfire_light: self.bonfire.as_ref().map(|b| b.get_light()),
+                lights: &all_lights,
+                shadow_casters: &shadow_casters,
+                glows: &glows,
+                cam_x,
+                cam_y,
+                time: self.time,
+                drifting_fog: false,
+                traversal_whiteout_alpha: whiteout_alpha,
+                vignette_strength: 0.38,
+            },
+        );
 
         // 9. Crisp Logical Overlays (Bonfire Prompt, Floating Texts, Debug Hitboxes)
         if let Some(bonfire) = &self.bonfire {

@@ -1,7 +1,6 @@
 use super::*;
 use crate::game::classes::SaveData;
 use serde::{Deserialize, Serialize};
-use std::{fs, io};
 
 type Room = (ForestPartId, MapGrid, Vec<GroundItem>);
 
@@ -25,6 +24,8 @@ pub(super) fn update_room(
 
 #[derive(Serialize, Deserialize)]
 struct Checkpoint {
+    #[serde(default)]
+    schema_version: u32,
     part: ForestPartId,
     rooms: Vec<Room>,
     slain: bool,
@@ -43,24 +44,18 @@ impl ForestScene {
             self.ground_items.clone(),
         ));
         let data = Checkpoint {
+            schema_version: crate::game::save::SAVE_SCHEMA_VERSION,
             part: self.current_part_id,
             rooms,
             slain: self.boss.phase == Phase::Fallen,
             stain: self.stain_part.zip(self.bloodstain.clone()),
         };
         let alternate_checkpoint = !SaveData::load().alternate_checkpoint;
-        let result = (|| -> io::Result<()> {
-            fs::write(
-                "forest-checkpoint.tmp",
-                ron::to_string(&data).map_err(io::Error::other)?,
-            )?;
-            fs::rename(
-                "forest-checkpoint.tmp",
-                checkpoint_path(alternate_checkpoint),
-            )
-        })();
+        let cp_paths = crate::game::save::SavePaths::for_file(checkpoint_path(alternate_checkpoint));
+        let result = crate::game::save::write_atomic_with_backup(&cp_paths, &data);
         let result = result.and_then(|_| {
             SaveData {
+                schema_version: crate::game::save::SAVE_SCHEMA_VERSION,
                 chosen_class: self.player.equipped_class,
                 forest_progress: true,
                 alternate_checkpoint,
@@ -86,9 +81,9 @@ impl ForestScene {
     ) -> Self {
         let save = SaveData::load();
         let snapshot = if save.forest_progress {
-            fs::read_to_string(checkpoint_path(save.alternate_checkpoint))
-                .ok()
-                .and_then(|s| ron::from_str::<Checkpoint>(&s).ok())
+            let cp_paths =
+                crate::game::save::SavePaths::for_file(checkpoint_path(save.alternate_checkpoint));
+            crate::game::save::load_with_backup::<Checkpoint>(&cp_paths).into_option()
         } else {
             None
         };
@@ -175,8 +170,11 @@ mod tests {
                 .current_dir(&dir).env(FLAG,"1").output().unwrap();
             for file in [
                 "save.ron",
+                "save.ron.bak",
                 "forest-checkpoint.ron",
+                "forest-checkpoint.ron.bak",
                 "forest-checkpoint-alt.ron",
+                "forest-checkpoint-alt.ron.bak",
             ] {
                 if dir.join(file).exists() {
                     std::fs::remove_file(dir.join(file)).unwrap();

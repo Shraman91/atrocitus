@@ -17,6 +17,7 @@ pub mod loading;
 pub mod lobby;
 pub mod forest;
 pub mod map;
+mod render_fx;
 pub mod spellbook;
 pub mod title;
 pub mod witch_shop;

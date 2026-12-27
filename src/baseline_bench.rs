@@ -2,19 +2,19 @@
 //! Run in release mode with:
 //! `cargo test --release baseline_bench -- --ignored --nocapture`
 
-use crate::assets::sprites::SpriteBank;
-use crate::engine::color::Color;
-use crate::engine::framebuffer::Framebuffer;
-use crate::engine::input::InputState;
-use crate::engine::lighting::{LightingEngine, PointLight, ShadowCaster};
-use crate::engine::postprocess::PostProcessor;
-use crate::engine::renderer::DiffRenderer;
-use crate::game::classes::ClassKind;
-use crate::game::world::{ForestPartId, World};
-use crate::scenes::Scene;
-use crate::scenes::forest::ForestScene;
-use crate::scenes::lobby::LobbyScene;
-use crate::ui::UiCanvas;
+use atrocitus::assets::sprites::SpriteBank;
+use atrocitus::engine::color::Color;
+use atrocitus::engine::framebuffer::Framebuffer;
+use atrocitus::engine::input::InputState;
+use atrocitus::engine::lighting::{LightingEngine, PointLight, ShadowCaster};
+use atrocitus::engine::postprocess::PostProcessor;
+use atrocitus::engine::renderer::DiffRenderer;
+use atrocitus::game::classes::ClassKind;
+use atrocitus::game::world::{ForestPartId, World};
+use atrocitus::scenes::Scene;
+use atrocitus::scenes::forest::ForestScene;
+use atrocitus::scenes::lobby::LobbyScene;
+use atrocitus::ui::UiCanvas;
 use std::time::Instant;
 
 const WARMUP_FRAMES: usize = 10;
@@ -219,7 +219,7 @@ fn run_phase1_baseline_bench() {
         let mut boss = ForestScene::new(Some(ClassKind::Knight), ForestPartId::CastleKeep, 0);
         // Move player near dais so the Greatwood wakes into 3D perspective mode.
         let mut enter = InputState::new();
-        enter.press_key_for_test(crate::engine::input::VirtualKey::W);
+        enter.press_key_for_test(atrocitus::engine::input::VirtualKey::W);
         for _ in 0..80 {
             boss.update(1.0 / 60.0, &enter, &bank);
         }
