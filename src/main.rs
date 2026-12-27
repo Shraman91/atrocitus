@@ -1,9 +1,11 @@
 use atrocitus::assets::SpriteBank;
 use atrocitus::engine::cli::LaunchConfig;
 use atrocitus::engine::render_backend::{resolve_backend, RenderError, RenderFrame, RenderStats, Viewport};
+use atrocitus::engine::renderer::RendererOptions;
 use atrocitus::engine::{
     self, verify_truecolor_support, CursorRenderer, CursorStyle, DiffRenderer, Framebuffer,
-    InputState, TerminalGuard, Time, FIXED_DT_SECS, MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS,
+    InputState, TerminalCapabilities, TerminalGuard, Time, FIXED_DT_SECS, MIN_TERMINAL_COLS,
+    MIN_TERMINAL_ROWS,
 };
 use atrocitus::engine::input::VirtualKey;
 use atrocitus::scenes::{SceneManager, TitleScene};
@@ -52,6 +54,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("{}", err_msg);
             std::process::exit(1);
         }
+        let term_caps = TerminalCapabilities::detect();
+        backend.set_renderer_options(RendererOptions {
+            subcell_mode: launch_cfg.subcell,
+            sync_output: launch_cfg.sync_output && term_caps.sync_output,
+            color_step: launch_cfg.color_step,
+        });
         (term_cols, term_rows) = TerminalGuard::get_size()?;
         viewport = Viewport::from_terminal(term_cols as usize, term_rows as usize);
         backend.resize(viewport)?;
@@ -71,6 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 6. Initialize Scene State Machine & Clock
     let mut scene_mgr = SceneManager::new(Box::new(TitleScene::new()));
+    scene_mgr.set_post_process_config(launch_cfg.quality.post_process_config());
     scene_mgr.on_resize(framebuffer.width, framebuffer.height);
     let mut input = InputState::new();
     let mut time = Time::new();
@@ -110,6 +119,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Event::Mouse(mouse_event) => {
                     input.process_mouse_event(mouse_event, 0.0, 0.0);
+                }
+                Event::FocusLost => {
+                    input.clear_all_held();
                 }
                 _ => {}
             }

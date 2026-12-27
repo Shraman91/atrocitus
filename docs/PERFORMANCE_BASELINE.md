@@ -82,3 +82,41 @@ cargo test --release run_phase1_baseline_bench -- --ignored --nocapture
    - Reuse bloom scratch buffers (eliminates `2.3 MB/frame` heap churn at `200×60`).
    - Reuse `arena.rs` boss pose & player tile buffers, and precompute static shadow casters / prop bounds.
    - Cache `drifting_fog` trigonometric tables and avoid cloning `ForestPartConfig` per frame.
+
+---
+
+## 6. Phase 4 Measurements (After Scratch Reuse & Fast ANSI Encoder)
+
+Measured on the same machine with `cargo test --release run_phase1_baseline_bench -- --ignored --nocapture` (`SpriteBank::build() = 4.34 ms`):
+
+### Scene Totals & ANSI Encoding (Phase 1 → Phase 4, p50)
+
+| Scene | Res | Total CPU p50 | Ceiling FPS | Encode p50 | Diff ANSI avg |
+|---|---|---:|---:|---:|---:|
+| LobbyScene (Hub) | `120×40` | 8.831 → **5.801 ms** (-34%) | 113.2 → **172.4** | 1.467 → **0.948 ms** | 138,382 → 138,511 B |
+| Forest (Chapel) | `120×40` | 6.363 → **4.583 ms** (-28%) | 157.2 → **218.2** | 1.472 → **1.021 ms** | 134,883 → 134,802 B |
+| Forest (Deep) | `120×40` | 5.918 → **4.210 ms** (-29%) | 169.0 → **237.5** | 1.442 → **0.991 ms** | 124,231 → 124,236 B |
+| Boss (Keep 3D) | `120×40` | 17.860 → 17.838 ms (0%) | 56.0 → 56.1 | 1.431 → **1.069 ms** | 137,122 → 137,069 B |
+| LobbyScene (Hub) | `160×50` | 12.168 → **10.277 ms** (-16%) | 82.2 → **97.3** | 2.072 → **1.758 ms** | 210,702 → 210,107 B |
+| Forest (Chapel) | `160×50` | 9.168 → **7.792 ms** (-15%) | 109.1 → **128.3** | 2.129 → **1.751 ms** | 211,474 → 211,159 B |
+| Forest (Deep) | `160×50` | 8.672 → **6.655 ms** (-23%) | 115.3 → **150.3** | 2.078 → **1.576 ms** | 189,332 → 189,133 B |
+| Boss (Keep 3D) | `160×50` | 28.415 → **24.596 ms** (-13%) | 35.2 → **40.7** | 2.394 → **1.490 ms** | 226,937 → 226,751 B |
+| LobbyScene (Hub) | `200×60` | 16.864 → **10.729 ms** (-36%) | 59.3 → **93.2** | 2.700 → **1.857 ms** | 273,218 → 272,734 B |
+| Forest (Chapel) | `200×60` | 12.698 → **7.779 ms** (-39%) | 78.8 → **128.6** | 3.043 → **1.866 ms** | 292,160 → 291,172 B |
+| Forest (Deep) | `200×60` | 10.467 → **9.561 ms** (-9%) | 95.5 → **104.6** | 2.389 → **2.335 ms** | 244,595 → 243,877 B |
+| Boss (Keep 3D) | `200×60` | 37.138 → 37.677 ms (+1%, flat) | 26.9 → 26.5 | 3.033 → **2.425 ms** | 335,867 → 335,283 B |
+
+### Isolated `2×` Detail Passes (Phase 1 → Phase 4 cached, p50)
+
+| Pass | `120×40` (`240×160`) | `160×50` (`320×200`) | `200×60` (`400×240`) |
+|---|---:|---:|---:|
+| `apply_lighting` | 2.863 → 3.402 ms | 3.724 → **2.988 ms** | 4.725 → **4.235 ms** |
+| `emissive_bloom` (r=3) | 1.231 → **1.068 ms** | 0.997 → **0.828 ms** | 1.692 → **1.036 ms** (`2,304,000 → 0 B/frame` alloc) |
+| `drifting_fog` | 0.824 → **0.513 ms** | 1.240 → **0.582 ms** | 1.769 → **0.961 ms** |
+| `vignette` (LUT) | 1.153 → **0.229 ms** (5.0×) | 1.742 → **0.271 ms** (6.4×) | 2.467 → **0.444 ms** (5.6×) |
+
+### Honest Residual Bottlenecks (Deferred to Phase 12 / GPU Phase 5)
+
+- **3D Boss Arena pixel fill (`render_arena`):** Scratch reuse eliminated per-frame `224×184` pose / `96×96` player / `2.3 MB` bloom allocations, yet `Boss (Keep 3D)` remained `17.8 ms` (`120×40`) and `37.7 ms` (`200×60`). Remaining cost is dominated by per-pixel `sample_floor` (3 bilinear taps = 12 pixel reads + 9 lerps per ground pixel) and software lighting across `400×240` pixels; `--quality low` disables bloom/shadows/vignette/quadrants when needed.
+- **Idle ANSI byte count:** Skipping invisible fg/bg on `' '`/`'█'` trims ~`0.5–2.8 KB/frame` losslessly; continuous flicker + fog still touch 70–93% of cells at default `--color-step 1`. Opt-in `--color-step 2|4|8` or `--subcell half` reduce bandwidth on slower PTYs.
+- **Vignette target note:** At `200×60` (`96k` pixels), cached vignette hit `0.444 ms` (5.6× faster than `2.467 ms`, slightly above the `0.25 ms` stretch target due to full-buffer memory traffic).

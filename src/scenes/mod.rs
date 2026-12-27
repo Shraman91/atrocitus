@@ -4,6 +4,7 @@ use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::InputState;
 use crate::engine::postprocess::PostProcessor;
+use crate::engine::render_backend::{PostProcessConfig, QualityPreset};
 use crate::ui::UiCanvas;
 
 pub mod adventurer_dialogue;
@@ -53,6 +54,8 @@ pub trait Scene {
     fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, bank: &SpriteBank);
 
     fn on_resize(&mut self, _w: usize, _h: usize) {}
+
+    fn set_post_process_config(&mut self, _config: PostProcessConfig) {}
 }
 
 enum FadeState {
@@ -71,20 +74,31 @@ enum FadeState {
 pub struct SceneManager {
     scenes: Vec<Box<dyn Scene>>,
     viewport: (usize, usize),
+    post_process: PostProcessConfig,
     fade_state: FadeState,
     pub is_quitting: bool,
 }
 
 impl SceneManager {
-    pub fn new(initial_scene: Box<dyn Scene>) -> Self {
+    pub fn new(mut initial_scene: Box<dyn Scene>) -> Self {
+        let post_process = QualityPreset::High.post_process_config();
+        initial_scene.set_post_process_config(post_process);
         Self {
             scenes: vec![initial_scene],
             viewport: (120, 80),
+            post_process,
             fade_state: FadeState::FadingIn {
                 timer: 0.8,
                 duration: 0.8,
             },
             is_quitting: false,
+        }
+    }
+
+    pub fn set_post_process_config(&mut self, config: PostProcessConfig) {
+        self.post_process = config;
+        for scene in &mut self.scenes {
+            scene.set_post_process_config(config);
         }
     }
 
@@ -134,6 +148,7 @@ impl SceneManager {
                 SceneTransition::None => {}
                 SceneTransition::Switch(mut new_scene) => {
                     new_scene.on_resize(self.viewport.0, self.viewport.1);
+                    new_scene.set_post_process_config(self.post_process);
                     self.fade_state = FadeState::FadingOut {
                         target: new_scene,
                         timer: 0.4,
@@ -142,10 +157,12 @@ impl SceneManager {
                 }
                 SceneTransition::Push(mut new_scene) => {
                     new_scene.on_resize(self.viewport.0, self.viewport.1);
+                    new_scene.set_post_process_config(self.post_process);
                     self.scenes.push(new_scene);
                 }
                 SceneTransition::Swap(mut new_scene) => {
                     new_scene.on_resize(self.viewport.0, self.viewport.1);
+                    new_scene.set_post_process_config(self.post_process);
                     if let Some(top) = self.scenes.last_mut() {
                         *top = new_scene;
                     }

@@ -7,7 +7,7 @@
 
 use super::color::Color;
 use super::framebuffer::Framebuffer;
-use super::renderer::DiffRenderer;
+use super::renderer::{DiffRenderer, RendererOptions, SubcellMode};
 use crate::ui::UiCanvas;
 use std::fmt;
 use std::io;
@@ -277,12 +277,34 @@ pub trait RenderBackend {
     fn resize(&mut self, viewport: Viewport) -> Result<(), RenderError>;
     fn render(&mut self, frame: &RenderFrame<'_>) -> Result<RenderStats, RenderError>;
     fn force_redraw(&mut self) {}
+    fn set_renderer_options(&mut self, _options: RendererOptions) {}
 }
 
-/// Native ANSI TrueColor + Unicode quadrant/half-block terminal backend.
+fn resolve_options_for_frame(
+    base: RendererOptions,
+    post_process: PostProcessConfig,
+) -> RendererOptions {
+    let subcell_mode = match base.subcell_mode {
+        SubcellMode::Auto => {
+            if post_process.use_quadrants {
+                SubcellMode::Quadrant
+            } else {
+                SubcellMode::HalfBlock
+            }
+        }
+        explicit => explicit,
+    };
+    RendererOptions {
+        subcell_mode,
+        ..base
+    }
+}
+
+/// Native ANSI TrueColor + Unicode quadrant/half-block/Braille terminal backend.
 pub struct TerminalBackend {
     renderer: DiffRenderer,
     quality: QualityPreset,
+    options: RendererOptions,
 }
 
 impl TerminalBackend {
@@ -290,9 +312,16 @@ impl TerminalBackend {
         if !viewport.is_valid() {
             return Err(RenderError::InvalidViewport(viewport));
         }
+        let options = RendererOptions::default();
+        let mut renderer = DiffRenderer::new(viewport.cols, viewport.rows);
+        renderer.set_options(resolve_options_for_frame(
+            options,
+            quality.post_process_config(),
+        ));
         Ok(Self {
-            renderer: DiffRenderer::new(viewport.cols, viewport.rows),
+            renderer,
             quality,
+            options,
         })
     }
 }
@@ -319,6 +348,10 @@ impl RenderBackend for TerminalBackend {
     }
 
     fn render(&mut self, frame: &RenderFrame<'_>) -> Result<RenderStats, RenderError> {
+        self.renderer.set_options(resolve_options_for_frame(
+            self.options,
+            frame.post_process,
+        ));
         let summary = self
             .renderer
             .render_with_stats(frame.framebuffer, frame.ui)?;
@@ -335,6 +368,14 @@ impl RenderBackend for TerminalBackend {
     fn force_redraw(&mut self) {
         self.renderer.force_redraw();
     }
+
+    fn set_renderer_options(&mut self, options: RendererOptions) {
+        self.options = options;
+        self.renderer.set_options(resolve_options_for_frame(
+            options,
+            self.quality.post_process_config(),
+        ));
+    }
 }
 
 /// Non-interactive backend for automated rendering tests and snapshot inspection.
@@ -342,6 +383,7 @@ pub struct HeadlessBackend {
     renderer: DiffRenderer,
     viewport: Viewport,
     quality: QualityPreset,
+    options: RendererOptions,
     encode_buf: Vec<u8>,
     pub frames_rendered: u64,
     pub last_stats: RenderStats,
@@ -352,10 +394,17 @@ impl HeadlessBackend {
         if !viewport.is_valid() {
             return Err(RenderError::InvalidViewport(viewport));
         }
+        let options = RendererOptions::default();
+        let mut renderer = DiffRenderer::new(viewport.cols, viewport.rows);
+        renderer.set_options(resolve_options_for_frame(
+            options,
+            quality.post_process_config(),
+        ));
         Ok(Self {
-            renderer: DiffRenderer::new(viewport.cols, viewport.rows),
+            renderer,
             viewport,
             quality,
+            options,
             encode_buf: Vec::with_capacity(64 * 1024),
             frames_rendered: 0,
             last_stats: RenderStats::default(),
@@ -394,6 +443,10 @@ impl RenderBackend for HeadlessBackend {
     }
 
     fn render(&mut self, frame: &RenderFrame<'_>) -> Result<RenderStats, RenderError> {
+        self.renderer.set_options(resolve_options_for_frame(
+            self.options,
+            frame.post_process,
+        ));
         self.encode_buf.clear();
         let summary =
             self.renderer
@@ -413,6 +466,14 @@ impl RenderBackend for HeadlessBackend {
 
     fn force_redraw(&mut self) {
         self.renderer.force_redraw();
+    }
+
+    fn set_renderer_options(&mut self, options: RendererOptions) {
+        self.options = options;
+        self.renderer.set_options(resolve_options_for_frame(
+            options,
+            self.quality.post_process_config(),
+        ));
     }
 }
 

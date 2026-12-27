@@ -6,8 +6,8 @@ use atrocitus::assets::sprites::SpriteBank;
 use atrocitus::engine::color::Color;
 use atrocitus::engine::framebuffer::Framebuffer;
 use atrocitus::engine::input::InputState;
-use atrocitus::engine::lighting::{LightingEngine, PointLight, ShadowCaster};
-use atrocitus::engine::postprocess::PostProcessor;
+use atrocitus::engine::lighting::{LightingEngine, LightingScratch, PointLight, ShadowCaster};
+use atrocitus::engine::postprocess::{PostProcessScratch, PostProcessor};
 use atrocitus::engine::renderer::DiffRenderer;
 use atrocitus::game::classes::ClassKind;
 use atrocitus::game::world::{ForestPartId, World};
@@ -157,6 +157,14 @@ fn bench_isolated_passes(cols: usize, rows: usize) {
     let mut fog_ms = Vec::with_capacity(MEASURED_FRAMES);
     let mut dither_ms = Vec::with_capacity(MEASURED_FRAMES);
     let mut vignette_ms = Vec::with_capacity(MEASURED_FRAMES);
+    let mut lighting_scratch = LightingScratch::default();
+    let mut post_scratch = PostProcessScratch::new();
+
+    // Warm up LUTs and reusable scratch buffers so timings match steady-state 60 FPS frames.
+    lighting.apply_lighting_cached(&mut fb, &lights, 0, 0, 0.0, &mut lighting_scratch);
+    PostProcessor::apply_emissive_bloom_cached(&mut fb, 185, 0.44, 3, &mut post_scratch);
+    PostProcessor::apply_drifting_fog_cached(&mut fb, 0.0, &mut post_scratch);
+    PostProcessor::apply_vignette_cached(&mut fb, 0.38, &mut post_scratch);
 
     for i in 0..MEASURED_FRAMES {
         let t = i as f32 * (1.0 / 60.0);
@@ -168,15 +176,15 @@ fn bench_isolated_passes(cols: usize, rows: usize) {
         let t0 = Instant::now();
         lighting.render_shadows(&mut fb, &lights[0], &casters, 0, 0);
         let t1 = Instant::now();
-        lighting.apply_lighting(&mut fb, &lights, 0, 0, t);
+        lighting.apply_lighting_cached(&mut fb, &lights, 0, 0, t, &mut lighting_scratch);
         let t2 = Instant::now();
-        PostProcessor::apply_emissive_bloom(&mut fb, 185, 0.44, 3);
+        PostProcessor::apply_emissive_bloom_cached(&mut fb, 185, 0.44, 3, &mut post_scratch);
         let t3 = Instant::now();
-        PostProcessor::apply_drifting_fog(&mut fb, t);
+        PostProcessor::apply_drifting_fog_cached(&mut fb, t, &mut post_scratch);
         let t4 = Instant::now();
         PostProcessor::apply_film_grain(&mut fb, 0);
         let t5 = Instant::now();
-        PostProcessor::apply_vignette(&mut fb, 0.38);
+        PostProcessor::apply_vignette_cached(&mut fb, 0.38, &mut post_scratch);
         let t6 = Instant::now();
 
         shadow_ms.push((t1 - t0).as_secs_f64() * 1000.0);
@@ -187,13 +195,14 @@ fn bench_isolated_passes(cols: usize, rows: usize) {
         vignette_ms.push((t6 - t5).as_secs_f64() * 1000.0);
     }
 
-    println!("\n[Isolated 2x detail passes @ {cols}x{rows} ({dw}x{dh} px, 10 lights, 24 casters)]");
+    println!("\n[Isolated 2x detail passes (cached) @ {cols}x{rows} ({dw}x{dh} px, 10 lights, 24 casters)]");
     summarize("shadows", &mut shadow_ms);
     summarize("apply_lighting", &mut light_ms);
     summarize("emissive_bloom", &mut bloom_ms);
     summarize("drifting_fog", &mut fog_ms);
     summarize("bayer_dither", &mut dither_ms);
     summarize("vignette", &mut vignette_ms);
+    println!("  bloom_reused_buf   {}B (0B/frame steady-state alloc)", post_scratch.bloom_buffer_bytes());
 }
 
 #[test]
@@ -234,6 +243,6 @@ fn run_phase1_baseline_bench() {
     let detail_bytes = (cols * 2) * (rows * 4) * std::mem::size_of::<Color>();
     let bloom_scratch_bytes = (cols * 2) * (rows * 4) * std::mem::size_of::<[f32; 3]>() * 2;
     println!(
-        "\n[Buffer footprint @ {cols}x{rows}]  fb={fb_bytes}B  detail={detail_bytes}B  bloom_per_frame_alloc={bloom_scratch_bytes}B"
+        "\n[Buffer footprint @ {cols}x{rows}]  fb={fb_bytes}B  detail={detail_bytes}B  bloom_reused_capacity={bloom_scratch_bytes}B (0B/frame steady-state)"
     );
 }

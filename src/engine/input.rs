@@ -131,6 +131,16 @@ impl InputState {
 
     }
 
+    /// Clears held keys and mouse buttons on terminal focus loss so movement never sticks.
+    pub fn clear_all_held(&mut self) {
+        for key in self.held_keys.keys().copied() {
+            self.just_released.insert(key);
+        }
+        self.held_keys.clear();
+        self.mouse_left_held = false;
+        self.mouse_right_held = false;
+    }
+
     pub fn begin_frame(&mut self, now: Instant) {
         // Check fallback timeout or physical key state for keys that might not receive release events.
         // On Windows, `input_platform::is_key_physically_down` checks physical key state.

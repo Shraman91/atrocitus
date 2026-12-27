@@ -722,51 +722,92 @@ impl ForestScene {
             fb.pixels[index] = col;
         }
     }
+}
 
-    fn draw_projected_tree(
+/// Reusable scratch buffers for the 3D boss arena renderer (zero per-frame heap churn).
+pub(super) struct ArenaRenderScratch {
+    pose_fb: Framebuffer,
+    emissive: Vec<bool>,
+    player_tile: Framebuffer,
+    fx_sprite: Framebuffer,
+    col_walls: Vec<Option<WallHit>>,
+    skyline: Vec<crate::game::world::terrain::HorizonColumn>,
+    order: Vec<(i32, usize)>,
+    lights: Vec<crate::engine::lighting::PointLight>,
+    glows: Vec<(usize, Color)>,
+    lighting: crate::engine::lighting::LightingScratch,
+    pub(super) post: crate::engine::postprocess::PostProcessScratch,
+}
+
+impl ArenaRenderScratch {
+    pub(super) fn new() -> Self {
+        Self {
+            pose_fb: Framebuffer::new(224, 184),
+            emissive: vec![false; 224 * 184],
+            player_tile: Framebuffer::new(96, 96),
+            fx_sprite: Framebuffer::new(1, 1),
+            col_walls: Vec::with_capacity(400),
+            skyline: Vec::with_capacity(400),
+            order: Vec::with_capacity(64),
+            lights: Vec::with_capacity(24),
+            glows: Vec::with_capacity(128),
+            lighting: crate::engine::lighting::LightingScratch::default(),
+            post: crate::engine::postprocess::PostProcessScratch::new(),
+        }
+    }
+}
+
+fn draw_projected_tree_with_scratch(
+    boss: &Encounter,
+    time: f32,
+    fb: &mut Framebuffer,
+    (x, y, k): (f32, f32, f32),
+    pose: &mut Framebuffer,
+    emissive: &mut [bool],
+    glows: &mut Vec<(usize, Color)>,
+) {
+    const ORIGIN: (i32, i32) = (112, 152);
+    pose.clear(Color::TRANSPARENT);
+    emissive.fill(false);
+    boss.pose(time, |dx, dy, col, glow| {
+        let (sx, sy) = (ORIGIN.0 + dx, ORIGIN.1 + dy);
+        if pose.in_bounds(sx, sy) {
+            let index = sy as usize * pose.width + sx as usize;
+            pose.pixels[index] = col;
+            emissive[index] = glow;
+        }
+    });
+    let scale = TREE_SCALE * k;
+    billboard(
+        fb,
+        &pose.pixels,
+        pose.width,
+        x - ORIGIN.0 as f32 * scale,
+        y - ORIGIN.1 as f32 * scale,
+        scale,
+        |source, index, color| {
+            if emissive[source] {
+                glows.push((index, color));
+            }
+        },
+    );
+}
+
+impl ForestScene {
+    pub(super) fn render_arena(
         &self,
         fb: &mut Framebuffer,
-        x: f32,
-        y: f32,
-        k: f32,
-        glows: &mut Vec<(usize, Color)>,
+        bank: &SpriteBank,
+        center: (f32, f32),
+        scratch: &mut ArenaRenderScratch,
     ) {
-        const ORIGIN: (i32, i32) = (112, 152);
-        let mut pose = Framebuffer::new(224, 184);
-        pose.clear(Color::TRANSPARENT);
-        let mut emissive = vec![false; pose.pixels.len()];
-        self.boss.pose(self.time, |dx, dy, col, glow| {
-            let (sx, sy) = (ORIGIN.0 + dx, ORIGIN.1 + dy);
-            if pose.in_bounds(sx, sy) {
-                let index = sy as usize * pose.width + sx as usize;
-                pose.pixels[index] = col;
-                emissive[index] = glow;
-            }
-        });
-        let scale = TREE_SCALE * k;
-        billboard(
-            fb,
-            &pose.pixels,
-            pose.width,
-            x - ORIGIN.0 as f32 * scale,
-            y - ORIGIN.1 as f32 * scale,
-            scale,
-            |source, index, color| {
-                if emissive[source] {
-                    glows.push((index, color));
-                }
-            },
-        );
-    }
-
-    pub(super) fn render_arena(&self, fb: &mut Framebuffer, bank: &SpriteBank, center: (f32, f32)) {
         let mut view = self.view();
         view.samples = fb.width as f32 / view.w;
         view.w = fb.width as f32;
         view.h = fb.height as f32;
         let world_w = self.world.width as f32;
         let world_h = self.world.height as f32;
-        let mut glows = Vec::new();
+        scratch.glows.clear();
         let mist = Color::rgb(66, 73, 94);
         let attack = self.boss.current_attack();
         let telegraph = self.boss.active() && self.boss.cycle >= WINDUP;
@@ -796,20 +837,28 @@ impl ForestScene {
 
         // Precompute per-column wall raycasts and per-row ground scanlines for smooth 360-degree rendering.
         let half_w = view.w * 0.5;
-        let col_walls: Vec<Option<WallHit>> = (0..fb.width)
-            .map(|x| view.raycast_keep_wall(x as f32 + 0.5 - half_w, world_w, world_h))
-            .collect();
+        scratch.col_walls.clear();
+        scratch.skyline.clear();
         let (sin_y, cos_y) = view.yaw.sin_cos();
         let baseline = view.baseline();
         let zoom = view.zoom();
         let vert_scale = 1. - 0.48 * view.blend;
-        let skyline: Vec<_> = (0..fb.width)
-            .map(|x| {
-                let slope = (x as f32 + 0.5 - half_w) * view.blend / (100.0 * zoom);
-                let angle = (view.yaw + slope.atan()).to_degrees();
-                crate::game::world::terrain::horizon_column(self.current_part_id, angle)
-            })
-            .collect();
+        for x in 0..fb.width {
+            let xf = x as f32 + 0.5 - half_w;
+            scratch
+                .col_walls
+                .push(view.raycast_keep_wall(xf, world_w, world_h));
+            let slope = xf * view.blend / (100.0 * zoom);
+            let angle = (view.yaw + slope.atan()).to_degrees();
+            scratch
+                .skyline
+                .push(crate::game::world::terrain::horizon_column(
+                    self.current_part_id,
+                    angle,
+                ));
+        }
+        let col_walls = &scratch.col_walls;
+        let skyline = &scratch.skyline;
         let skyline_baseline = view.h * 0.40;
         let skyline_scale = 44.0 / view.h;
 
@@ -992,7 +1041,10 @@ impl ForestScene {
                 (&art::SPORE_CLOUD, art::SPORE_CLOUD.frame_at(age), 0.)
             };
             let (w, h) = fx.size();
-            let mut sprite = Framebuffer::new(w, h);
+            let sprite = &mut scratch.fx_sprite;
+            if (sprite.width, sprite.height) != (w, h) {
+                sprite.resize(w, h);
+            }
             sprite.clear(Color::TRANSPARENT);
             fx.draw_frame_at(frame, 0, 0, false, |dx, dy, [r, g, b], _| {
                 sprite.set_pixel(dx, dy, Color::rgb(r, g, b));
@@ -1010,23 +1062,26 @@ impl ForestScene {
         }
 
         // Depth-sort all props, the boss, and the player by camera-space depth (ry).
-        let mut order: Vec<(i32, usize)> = self
-            .world
-            .props
-            .iter()
-            .enumerate()
-            .map(|(i, p)| ((view.depth(p.x as f32, p.base_y as f32) * 100.) as i32, i))
-            .collect();
-        let n = order.len();
+        scratch.order.clear();
+        for (i, p) in self.world.props.iter().enumerate() {
+            scratch
+                .order
+                .push(((view.depth(p.x as f32, p.base_y as f32) * 100.) as i32, i));
+        }
+        let n = scratch.order.len();
         if self.boss.phase == Phase::Fallen {
             let (x, y, k) = view.project(center.0, center.1);
             self.draw_ash(fb, x, y, k, 0.58);
         }
-        order.push(((view.depth(center.0, center.1) * 100.) as i32, n));
-        order.push(((view.depth(self.player.x, self.player.y) * 100.) as i32, n + 1));
-        order.sort_unstable();
+        scratch
+            .order
+            .push(((view.depth(center.0, center.1) * 100.) as i32, n));
+        scratch
+            .order
+            .push(((view.depth(self.player.x, self.player.y) * 100.) as i32, n + 1));
+        scratch.order.sort_unstable();
 
-        for (_, i) in order {
+        for &(_, i) in &scratch.order {
             if i == n {
                 let (x, y, k) = view.project(center.0, center.1);
                 if self.boss.phase != Phase::Fallen {
@@ -1038,14 +1093,22 @@ impl ForestScene {
                         Color::rgba(14, 11, 22, 120),
                     );
                 }
-                self.draw_projected_tree(fb, x, y, k, &mut glows);
+                draw_projected_tree_with_scratch(
+                    &self.boss,
+                    self.time,
+                    fb,
+                    (x, y, k),
+                    &mut scratch.pose_fb,
+                    &mut scratch.emissive,
+                    &mut scratch.glows,
+                );
                 continue;
             }
             if i == n + 1 {
-                let mut tile = Framebuffer::new(96, 96);
+                let tile = &mut scratch.player_tile;
                 tile.clear(Color::TRANSPARENT);
                 self.player.draw_in_view(
-                    &mut tile,
+                    tile,
                     bank,
                     self.player.x.round() as i32 - 48,
                     self.player.y.round() as i32 - 64,
@@ -1090,11 +1153,12 @@ impl ForestScene {
             );
         }
 
-        let mut lights = self.world.torch_lights.clone();
+        scratch.lights.clear();
+        scratch.lights.extend_from_slice(&self.world.torch_lights);
         if let Some(bonfire) = &self.bonfire {
-            lights.push(bonfire.get_light());
+            scratch.lights.push(bonfire.get_light());
         }
-        lights.push(crate::engine::lighting::PointLight {
+        scratch.lights.push(crate::engine::lighting::PointLight {
             x: self.player.x,
             y: self.player.y - 8.,
             radius: 48.,
@@ -1102,14 +1166,14 @@ impl ForestScene {
             color: Color::rgb(205, 222, 245),
             flicker_amount: 0.02,
         });
-        for light in &mut lights {
+        for light in &mut scratch.lights {
             let (x, y, k) = view.project(light.x, light.y);
             light.x = x;
             light.y = y;
             light.radius *= k;
         }
         let (x, y, k) = view.project(center.0, center.1);
-        lights.push(crate::engine::lighting::PointLight {
+        scratch.lights.push(crate::engine::lighting::PointLight {
             x: x - 18. * k,
             y: y - 60. * k,
             radius: 90. * k,
@@ -1120,12 +1184,29 @@ impl ForestScene {
         let arena_light = LightingEngine {
             ambient: Color::rgb(127, 136, 157),
         };
-        glows.retain(|(index, col)| fb.pixels[*index] == *col);
-        arena_light.apply_lighting(fb, &lights, 0, 0, self.time);
-        for (index, color) in glows {
+        scratch
+            .glows
+            .retain(|(index, col)| fb.pixels[*index] == *col);
+        arena_light.apply_lighting_cached(
+            fb,
+            &scratch.lights,
+            0,
+            0,
+            self.time,
+            &mut scratch.lighting,
+        );
+        for &(index, color) in &scratch.glows {
             fb.pixels[index] = color;
         }
-        PostProcessor::apply_emissive_bloom(fb, 185, 0.46, 3);
+        if self.post_process.enable_bloom && self.post_process.bloom_radius > 0 {
+            PostProcessor::apply_emissive_bloom_cached(
+                fb,
+                185,
+                0.46,
+                self.post_process.bloom_radius,
+                &mut scratch.post,
+            );
+        }
         self.particles.draw_projected(fb, |x, y| {
             let (sx, sy, _) = view.project(x, y);
             (sx, sy)

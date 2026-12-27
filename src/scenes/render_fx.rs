@@ -3,8 +3,21 @@
 
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
-use crate::engine::lighting::{LightingEngine, PointLight, ShadowCaster};
-use crate::engine::postprocess::PostProcessor;
+use crate::engine::lighting::{LightingEngine, LightingScratch, PointLight, ShadowCaster};
+use crate::engine::postprocess::{PostProcessScratch, PostProcessor};
+use crate::engine::render_backend::PostProcessConfig;
+
+/// Reusable scratch storage for `apply_exploration_2x_fx`, avoiding per-frame allocations.
+#[derive(Debug, Default)]
+pub struct ExplorationFxScratch {
+    pub upscale_src: Vec<Color>,
+    pub upscale_is_glow: Vec<bool>,
+    pub detail_glows: Vec<(usize, Color)>,
+    pub lights_2x: Vec<PointLight>,
+    pub casters_2x: Vec<ShadowCaster>,
+    pub lighting: LightingScratch,
+    pub post: PostProcessScratch,
+}
 
 pub struct ExplorationFxParams<'a> {
     pub ambient: Color,
@@ -18,52 +31,85 @@ pub struct ExplorationFxParams<'a> {
     pub drifting_fog: bool,
     pub traversal_whiteout_alpha: u8,
     pub vignette_strength: f32,
+    pub config: PostProcessConfig,
 }
 
 /// Promotes the unlit logical framebuffer into the `2W×2H` detail buffer using
 /// edge-directed Scale2x bevels, then runs soft directional shadows, ACES filmic
 /// lighting, emissive bloom, optional fog/fade, static 4×4 Bayer dither, and vignette.
-pub fn apply_exploration_2x_fx(fb: &mut Framebuffer, params: ExplorationFxParams<'_>) {
+pub fn apply_exploration_2x_fx(
+    fb: &mut Framebuffer,
+    params: ExplorationFxParams<'_>,
+    scratch: &mut ExplorationFxScratch,
+) {
     let lighting = LightingEngine {
         ambient: params.ambient,
     };
+    let cfg = params.config;
     {
-        let (detail, mut detail_glows) = fb.upscale_edge_directed_to_detail(params.glows);
-        let lights_2x: Vec<_> = params
-            .lights
-            .iter()
-            .map(|l| PointLight {
+        let detail = fb.upscale_edge_directed_to_detail_with_scratch(
+            params.glows,
+            &mut scratch.upscale_src,
+            &mut scratch.upscale_is_glow,
+            &mut scratch.detail_glows,
+        );
+        scratch.lights_2x.clear();
+        for l in params.lights {
+            scratch.lights_2x.push(PointLight {
                 x: l.x * 2.0,
                 y: l.y * 2.0,
                 radius: l.radius * 2.0,
                 ..*l
-            })
-            .collect();
-        let casters_2x: Vec<_> = params
-            .shadow_casters
-            .iter()
-            .map(|c| ShadowCaster {
-                x: c.x * 2.0,
-                y: c.y * 2.0,
-                width: c.width * 2.0,
-                height: c.height * 2.0,
-            })
-            .collect();
-
-        if let Some(mut b_light) = params.bonfire_light {
+            });
+        }
+        if cfg.enable_soft_shadows
+            && let Some(mut b_light) = params.bonfire_light
+        {
+            scratch.casters_2x.clear();
+            for c in params.shadow_casters {
+                scratch.casters_2x.push(ShadowCaster {
+                    x: c.x * 2.0,
+                    y: c.y * 2.0,
+                    width: c.width * 2.0,
+                    height: c.height * 2.0,
+                });
+            }
             b_light.x *= 2.0;
             b_light.y *= 2.0;
             b_light.radius *= 2.0;
-            lighting.render_shadows(detail, &b_light, &casters_2x, params.cam_x * 2, params.cam_y * 2);
+            lighting.render_shadows(
+                detail,
+                &b_light,
+                &scratch.casters_2x,
+                params.cam_x * 2,
+                params.cam_y * 2,
+            );
         }
-        detail_glows.retain(|(index, col)| detail.pixels[*index] == *col);
-        lighting.apply_lighting(detail, &lights_2x, params.cam_x * 2, params.cam_y * 2, params.time);
-        for (index, col) in detail_glows {
+        scratch
+            .detail_glows
+            .retain(|(index, col)| detail.pixels[*index] == *col);
+        lighting.apply_lighting_cached(
+            detail,
+            &scratch.lights_2x,
+            params.cam_x * 2,
+            params.cam_y * 2,
+            params.time,
+            &mut scratch.lighting,
+        );
+        for &(index, col) in &scratch.detail_glows {
             detail.pixels[index] = col;
         }
-        PostProcessor::apply_emissive_bloom(detail, 185, 0.44, 3);
+        if cfg.enable_bloom && cfg.bloom_radius > 0 {
+            PostProcessor::apply_emissive_bloom_cached(
+                detail,
+                185,
+                0.44,
+                cfg.bloom_radius,
+                &mut scratch.post,
+            );
+        }
         if params.drifting_fog {
-            PostProcessor::apply_drifting_fog(detail, params.time);
+            PostProcessor::apply_drifting_fog_cached(detail, params.time, &mut scratch.post);
         }
         if params.traversal_whiteout_alpha > 0 {
             detail.draw_rect(
@@ -75,8 +121,17 @@ pub fn apply_exploration_2x_fx(fb: &mut Framebuffer, params: ExplorationFxParams
                 true,
             );
         }
-        PostProcessor::apply_film_grain(detail, 0);
-        PostProcessor::apply_vignette(detail, params.vignette_strength);
+        if cfg.enable_dither {
+            PostProcessor::apply_film_grain(detail, 0);
+        }
+        let vig = if cfg.vignette_strength > 0.0 {
+            params.vignette_strength.min(cfg.vignette_strength)
+        } else {
+            0.0
+        };
+        if vig > 0.0 {
+            PostProcessor::apply_vignette_cached(detail, vig, &mut scratch.post);
+        }
     }
     fb.resolve_detail();
 }

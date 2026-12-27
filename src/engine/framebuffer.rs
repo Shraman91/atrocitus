@@ -58,14 +58,40 @@ impl Framebuffer {
         &mut self,
         glows: &[(usize, Color)],
     ) -> (&mut Self, Vec<(usize, Color)>) {
+        let mut src_scratch = Vec::new();
+        let mut is_glow_scratch = Vec::new();
+        let mut detail_glows = Vec::new();
+        let detail = self.upscale_edge_directed_to_detail_with_scratch(
+            glows,
+            &mut src_scratch,
+            &mut is_glow_scratch,
+            &mut detail_glows,
+        );
+        (detail, detail_glows)
+    }
+
+    /// Zero-allocation variant of [`Self::upscale_edge_directed_to_detail`] reusing caller scratch buffers.
+    pub fn upscale_edge_directed_to_detail_with_scratch(
+        &mut self,
+        glows: &[(usize, Color)],
+        src_scratch: &mut Vec<Color>,
+        is_glow_scratch: &mut Vec<bool>,
+        detail_glows: &mut Vec<(usize, Color)>,
+    ) -> &mut Self {
         let w = self.width;
         let h = self.height;
+        let len = w * h;
         let dw = w * 2;
-        let mut detail_glows = Vec::with_capacity(glows.len() * 4);
-        let mut is_glow = vec![false; w * h];
+
+        detail_glows.clear();
+        if detail_glows.capacity() < glows.len() * 4 {
+            detail_glows.reserve(glows.len() * 4 - detail_glows.capacity());
+        }
+        is_glow_scratch.clear();
+        is_glow_scratch.resize(len, false);
         for &(idx, col) in glows {
             if idx < self.pixels.len() && self.pixels[idx] == col {
-                is_glow[idx] = true;
+                is_glow_scratch[idx] = true;
             }
         }
 
@@ -73,7 +99,8 @@ impl Framebuffer {
             a.r.abs_diff(b.r) as u16 + a.g.abs_diff(b.g) as u16 + a.b.abs_diff(b.b) as u16 <= 22
         };
 
-        let src = self.pixels.clone();
+        src_scratch.clear();
+        src_scratch.extend_from_slice(&self.pixels);
         self.detail_ready = false;
         let detail = self
             .detail
@@ -89,14 +116,14 @@ impl Framebuffer {
                 let x_lt = x.saturating_sub(1);
                 let x_rt = (x + 1).min(w - 1);
                 let idx = y * w + x;
-                let p = src[idx];
-                let u = src[y_up * w + x];
-                let d = src[y_dn * w + x];
-                let l = src[y * w + x_lt];
-                let r = src[y * w + x_rt];
+                let p = src_scratch[idx];
+                let u = src_scratch[y_up * w + x];
+                let d = src_scratch[y_dn * w + x];
+                let l = src_scratch[y * w + x_lt];
+                let r = src_scratch[y * w + x_rt];
 
                 let (mut e0, mut e1, mut e2, mut e3) = (p, p, p, p);
-                if !is_glow[idx] && !near(u, d) && !near(l, r) {
+                if !is_glow_scratch[idx] && !near(u, d) && !near(l, r) {
                     if near(l, u) && !near(l, p) {
                         e0 = l.lerp(u, 0.5);
                     }
@@ -118,7 +145,7 @@ impl Framebuffer {
                 detail.pixels[bot] = e2;
                 detail.pixels[bot + 1] = e3;
 
-                if is_glow[idx] {
+                if is_glow_scratch[idx] {
                     detail_glows.push((top, p));
                     detail_glows.push((top + 1, p));
                     detail_glows.push((bot, p));
@@ -126,7 +153,7 @@ impl Framebuffer {
                 }
             }
         }
-        (detail, detail_glows)
+        detail
     }
 
     pub fn resolve_detail(&mut self) {
@@ -216,6 +243,34 @@ impl Framebuffer {
             bottom = [bottom_pixel; 2];
         }
         Some([top[0], top[1], bottom[0], bottom[1]])
+    }
+
+    /// Returns the native 2×4 subcell samples (row-major) for Braille rendering when detail is active.
+    pub fn braille_samples(&self, x: usize, row: usize) -> Option<[Color; 8]> {
+        let detail = self.detail()?;
+        let y_log = row * 2;
+        let top_log = self.pixels[y_log * self.width + x];
+        let bot_log = self.pixels[(y_log + 1) * self.width + x];
+        let top_pair = detail.sample_pair(x, y_log);
+        let bot_pair = detail.sample_pair(x, y_log + 1);
+        let top_override = midpoint(top_pair[0], top_pair[1]) != top_log;
+        let bot_override = midpoint(bot_pair[0], bot_pair[1]) != bot_log;
+
+        let dx = x * 2;
+        let dy = row * 4;
+        let dw = detail.width;
+        let mut out = [Color::BLACK; 8];
+        for r in 0..4 {
+            let over = if r < 2 {
+                top_override.then_some(top_log)
+            } else {
+                bot_override.then_some(bot_log)
+            };
+            let base = (dy + r) * dw + dx;
+            out[r * 2] = over.unwrap_or(detail.pixels[base]);
+            out[r * 2 + 1] = over.unwrap_or(detail.pixels[base + 1]);
+        }
+        Some(out)
     }
 
     #[inline]

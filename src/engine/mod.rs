@@ -21,7 +21,10 @@ pub use input::{InputState, VirtualKey};
 #[allow(unused_imports)]
 pub use pathfinding::NavGrid;
 pub use renderer::DiffRenderer;
-pub use terminal::{verify_truecolor_support, TerminalGuard, MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS};
+pub use terminal::{
+    verify_truecolor_support, TerminalCapabilities, TerminalGuard, MIN_TERMINAL_COLS,
+    MIN_TERMINAL_ROWS,
+};
 #[allow(unused_imports)]
 pub use text::{FontSize, TextRenderer};
 pub use timing::{Time, FIXED_DT_SECS};

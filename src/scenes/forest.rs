@@ -15,7 +15,9 @@ use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
 use crate::engine::lighting::LightingEngine;
 use crate::engine::postprocess::PostProcessor;
+use crate::engine::render_backend::{PostProcessConfig, QualityPreset};
 use crate::engine::text::TextRenderer;
+use std::cell::RefCell;
 use crate::game::bonfire::Bonfire;
 use crate::game::camera::Camera;
 use crate::game::classes::ClassKind;
@@ -101,6 +103,10 @@ pub struct ForestScene {
     // Ground Item Pickups
     ground_items: Vec<GroundItem>,
     discovered_landmarks: Vec<String>,
+    post_process: PostProcessConfig,
+    fx_scratch: RefCell<super::render_fx::ExplorationFxScratch>,
+    arena_scratch: RefCell<arena::ArenaRenderScratch>,
+    transition_fb: RefCell<Framebuffer>,
 }
 
 impl ForestScene {
@@ -197,6 +203,10 @@ impl ForestScene {
 
             ground_items,
             discovered_landmarks: Vec::new(),
+            post_process: QualityPreset::High.post_process_config(),
+            fx_scratch: RefCell::new(super::render_fx::ExplorationFxScratch::default()),
+            arena_scratch: RefCell::new(arena::ArenaRenderScratch::new()),
+            transition_fb: RefCell::new(Framebuffer::new(120, 80)),
         }
     }
 
@@ -355,6 +365,10 @@ impl Scene for ForestScene {
     }
     fn on_resize(&mut self, w: usize, h: usize) {
         self.camera.resize(w as f32, h as f32);
+    }
+
+    fn set_post_process_config(&mut self, config: PostProcessConfig) {
+        self.post_process = config;
     }
 
     fn update(&mut self, dt: f32, input: &InputState, _bank: &SpriteBank) -> SceneTransition {
@@ -926,7 +940,11 @@ impl Scene for ForestScene {
             let t = (self.boss.blend_factor() / 0.16).clamp(0.0, 1.0);
             if t < 1.0 {
                 self.render_exploration(fb, bank, part_cfg);
-                let mut arena = Framebuffer::new(fb.width, fb.height);
+                let mut arena = self.transition_fb.borrow_mut();
+                if (arena.width, arena.height) != (fb.width, fb.height) {
+                    arena.resize(fb.width, fb.height);
+                }
+                arena.clear(Color::BLACK);
                 self.render_perspective(&mut arena, bank, center);
                 fb.blend_detail(&arena, t * t * (3.0 - 2.0 * t));
             } else {
@@ -943,10 +961,20 @@ impl Scene for ForestScene {
 
 impl ForestScene {
     fn render_perspective(&self, fb: &mut Framebuffer, bank: &SpriteBank, center: (f32, f32)) {
+        let mut scratch = self.arena_scratch.borrow_mut();
         let detail = fb.begin_detail();
-        self.render_arena(detail, bank, center);
-        PostProcessor::apply_film_grain(detail, 0);
-        PostProcessor::apply_vignette(detail, 0.26);
+        self.render_arena(detail, bank, center, &mut scratch);
+        if self.post_process.enable_dither {
+            PostProcessor::apply_film_grain(detail, 0);
+        }
+        let vig = if self.post_process.vignette_strength > 0.0 {
+            0.26f32.min(self.post_process.vignette_strength)
+        } else {
+            0.0
+        };
+        if vig > 0.0 {
+            PostProcessor::apply_vignette_cached(detail, vig, &mut scratch.post);
+        }
         fb.resolve_detail();
     }
 
@@ -1228,7 +1256,9 @@ impl ForestScene {
                 drifting_fog: false,
                 traversal_whiteout_alpha: whiteout_alpha,
                 vignette_strength: 0.38,
+                config: self.post_process,
             },
+            &mut self.fx_scratch.borrow_mut(),
         );
 
         // 9. Crisp Logical Overlays (Bonfire Prompt, Floating Texts, Debug Hitboxes)

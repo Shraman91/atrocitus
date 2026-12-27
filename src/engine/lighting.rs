@@ -61,6 +61,13 @@ pub fn nearest_light_rim(lights: &[PointLight], x: f32, y: f32) -> Option<(Color
     best
 }
 
+/// Reusable scratch storage for `LightingEngine::apply_lighting_cached`.
+#[derive(Debug, Default)]
+pub struct LightingScratch {
+    visible_lights: Vec<(f32, f32, f32, f32, f32, f32, f32)>,
+    row_lights: Vec<(f32, f32, f32, f32, f32, f32, f32)>,
+}
+
 impl LightingEngine {
     pub fn new() -> Self {
         Self {
@@ -140,14 +147,16 @@ impl LightingEngine {
         }
     }
 
-    /// Applies dynamic radial lighting and ambient illumination pass across the framebuffer.
-    pub fn apply_lighting(
+    /// Applies dynamic radial lighting and ambient illumination pass across the framebuffer,
+    /// reusing `scratch` buffers and culling lights per scanline.
+    pub fn apply_lighting_cached(
         &self,
         fb: &mut Framebuffer,
         lights: &[PointLight],
         cam_x: i32,
         cam_y: i32,
         time_secs: f32,
+        scratch: &mut LightingScratch,
     ) {
         // Enforce a gentle readability floor so silhouettes and characters never melt into black.
         let amb_r = (self.ambient.r.max(76) as f32) * (1.0 / 255.0);
@@ -157,38 +166,60 @@ impl LightingEngine {
         let w = fb.width;
         let h = fb.height;
         let common_flicker = (time_secs * 37.0).sin() * 0.16;
-        let visible_lights: Vec<_> = lights
-            .iter()
-            .filter_map(|light| {
-                let x = light.x - cam_x as f32;
-                let y = light.y - cam_y as f32;
-                let flicker = 1.0
-                    + light.flicker_amount
-                        * ((time_secs * 14.0 + light.x * 0.1).sin() * 0.45
-                            + (time_secs * 23.0 + light.y * 0.1).cos() * 0.28
-                            + common_flicker);
-                let radius = light.radius * flicker;
-                (radius > 0.0
-                    && x + radius >= 0.0
-                    && y + radius >= 0.0
-                    && x - radius < w as f32
-                    && y - radius < h as f32)
-                    .then_some((
-                        x,
-                        y,
-                        radius,
-                        radius * radius,
-                        1.0 / radius,
-                        (light.color.r as f32 * (1.0 / 255.0)) * light.intensity * 1.45,
-                        (light.color.g as f32 * (1.0 / 255.0)) * light.intensity * 1.45,
-                        (light.color.b as f32 * (1.0 / 255.0)) * light.intensity * 1.45,
-                    ))
-            })
-            .collect();
+        scratch.visible_lights.clear();
+        for light in lights {
+            let x = light.x - cam_x as f32;
+            let y = light.y - cam_y as f32;
+            let flicker = 1.0
+                + light.flicker_amount
+                    * ((time_secs * 14.0 + light.x * 0.1).sin() * 0.45
+                        + (time_secs * 23.0 + light.y * 0.1).cos() * 0.28
+                        + common_flicker);
+            let radius = light.radius * flicker;
+            if radius > 0.0
+                && x + radius >= 0.0
+                && y + radius >= 0.0
+                && x - radius < w as f32
+                && y - radius < h as f32
+            {
+                scratch.visible_lights.push((
+                    x,
+                    y,
+                    radius * radius,
+                    1.0 / radius,
+                    (light.color.r as f32 * (1.0 / 255.0)) * light.intensity * 1.45,
+                    (light.color.g as f32 * (1.0 / 255.0)) * light.intensity * 1.45,
+                    (light.color.b as f32 * (1.0 / 255.0)) * light.intensity * 1.45,
+                ));
+            }
+        }
 
         for y in 0..h {
             let scr_y = y as f32;
             let row_offset = y * w;
+            // Cull lights whose vertical ellipsoid slice does not reach this scanline.
+            scratch.row_lights.clear();
+            for &(lx, ly, eff_r2, inv_r, lr, lg, lb) in &scratch.visible_lights {
+                let dy = (scr_y - ly) * 1.4; // 2.5D vertical perspective flattening
+                let dy2 = dy * dy;
+                if dy2 < eff_r2 {
+                    scratch.row_lights.push((lx, dy2, eff_r2, inv_r, lr, lg, lb));
+                }
+            }
+
+            if scratch.row_lights.is_empty() {
+                for x in 0..w {
+                    let idx = row_offset + x;
+                    let pixel = fb.pixels[idx];
+                    fb.pixels[idx] = Color {
+                        r: tone_map_channel(pixel.r as f32 * amb_r),
+                        g: tone_map_channel(pixel.g as f32 * amb_g),
+                        b: tone_map_channel(pixel.b as f32 * amb_b),
+                        a: pixel.a,
+                    };
+                }
+                continue;
+            }
 
             for x in 0..w {
                 let scr_x = x as f32;
@@ -203,10 +234,9 @@ impl LightingEngine {
                 let mut gain_g = amb_g;
                 let mut gain_b = amb_b;
 
-                for &(lx, ly, _eff_r, eff_r2, inv_r, lr, lg, lb) in &visible_lights {
+                for &(lx, dy2, eff_r2, inv_r, lr, lg, lb) in &scratch.row_lights {
                     let dx = scr_x - lx;
-                    let dy = (scr_y - ly) * 1.4; // 2.5D vertical perspective flattening
-                    let dist2 = dx * dx + dy * dy;
+                    let dist2 = dx * dx + dy2;
 
                     if dist2 < eff_r2 {
                         let t = 1.0 - dist2.sqrt() * inv_r;
@@ -225,6 +255,19 @@ impl LightingEngine {
                 };
             }
         }
+    }
+
+    /// Applies dynamic radial lighting and ambient illumination pass across the framebuffer.
+    pub fn apply_lighting(
+        &self,
+        fb: &mut Framebuffer,
+        lights: &[PointLight],
+        cam_x: i32,
+        cam_y: i32,
+        time_secs: f32,
+    ) {
+        let mut scratch = LightingScratch::default();
+        self.apply_lighting_cached(fb, lights, cam_x, cam_y, time_secs, &mut scratch);
     }
 }
 

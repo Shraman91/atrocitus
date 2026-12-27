@@ -15,7 +15,9 @@ use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
 use crate::engine::lighting::LightingEngine;
+use crate::engine::render_backend::{PostProcessConfig, QualityPreset};
 use crate::engine::text::{FontSize, TextRenderer};
+use std::cell::RefCell;
 use crate::game::bonfire::Bonfire;
 use crate::game::camera::Camera;
 use crate::game::classes::{ClassKind, SaveData};
@@ -81,6 +83,8 @@ pub struct LobbyScene {
     bloodstain_dropped: bool,
     retrieved_souls_banner_timer: f32,
     retrieved_souls_amount: u32,
+    post_process: PostProcessConfig,
+    fx_scratch: RefCell<super::render_fx::ExplorationFxScratch>,
 }
 
 impl LobbyScene {
@@ -165,6 +169,8 @@ impl LobbyScene {
             bloodstain_dropped: false,
             retrieved_souls_banner_timer: 0.0,
             retrieved_souls_amount: 0,
+            post_process: QualityPreset::High.post_process_config(),
+            fx_scratch: RefCell::new(super::render_fx::ExplorationFxScratch::default()),
         }
     }
 }
@@ -176,6 +182,10 @@ impl Scene for LobbyScene {
         if self.player.equipped_class != save.chosen_class {
             self.player.set_class(save.chosen_class);
         }
+    }
+
+    fn set_post_process_config(&mut self, config: PostProcessConfig) {
+        self.post_process = config;
     }
     fn pack_action(
         &mut self,
@@ -746,7 +756,9 @@ impl Scene for LobbyScene {
                 drifting_fog: true,
                 traversal_whiteout_alpha: 0,
                 vignette_strength: 0.40,
+                config: self.post_process,
             },
+            &mut self.fx_scratch.borrow_mut(),
         );
 
         // 9. Floating Combat Text

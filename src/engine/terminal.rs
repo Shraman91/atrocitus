@@ -19,23 +19,62 @@ pub const MIN_TERMINAL_ROWS: u16 = 40;
 
 static TERMINAL_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
+/// Detected terminal emulator capabilities used to configure safe defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalCapabilities {
+    pub emulator_name: &'static str,
+    pub truecolor: bool,
+    pub sync_output: bool,
+    pub quadrants: bool,
+}
+
+impl TerminalCapabilities {
+    pub fn detect() -> Self {
+        let colorterm = env::var("COLORTERM").unwrap_or_default().to_lowercase();
+        let term_program = env::var("TERM_PROGRAM").unwrap_or_default().to_lowercase();
+        let term = env::var("TERM").unwrap_or_default().to_lowercase();
+        let wt_session = env::var("WT_SESSION").is_ok();
+        let wezterm = env::var("WEZTERM_EXECUTABLE").is_ok() || term_program.contains("wezterm");
+        let alacritty = env::var("ALACRITTY_LOG").is_ok() || env::var("ALACRITTY_WINDOW_ID").is_ok();
+        let ghostty = env::var("GHOSTTY_RESOURCES_DIR").is_ok();
+        let iterm = env::var("ITERM_SESSION_ID").is_ok() || term_program.contains("iterm");
+        let vscode = env::var("VSCODE_PID").is_ok() || term_program.contains("vscode");
+        let explicit_tc = colorterm == "truecolor" || colorterm == "24bit";
+
+        let emulator_name = if wt_session {
+            "windows-terminal"
+        } else if wezterm {
+            "wezterm"
+        } else if alacritty {
+            "alacritty"
+        } else if ghostty {
+            "ghostty"
+        } else if iterm {
+            "iterm2"
+        } else if vscode {
+            "vscode"
+        } else if term.contains("xterm") || explicit_tc {
+            "xterm-compatible"
+        } else {
+            "unknown"
+        };
+
+        let truecolor = explicit_tc || wt_session || wezterm || alacritty || ghostty || iterm || vscode;
+        // All modern supported emulators accept DEC mode 2026 synchronized output safely.
+        let sync_output = wt_session || wezterm || alacritty || ghostty || iterm || vscode || explicit_tc;
+
+        Self {
+            emulator_name,
+            truecolor,
+            sync_output,
+            quadrants: truecolor,
+        }
+    }
+}
+
 /// Verifies whether the terminal environment supports 24-bit TrueColor.
 pub fn verify_truecolor_support() -> Result<(), String> {
-    let colorterm = env::var("COLORTERM").unwrap_or_default().to_lowercase();
-    let term_program = env::var("TERM_PROGRAM").unwrap_or_default().to_lowercase();
-    let wt_session = env::var("WT_SESSION").is_ok();
-    let alacritty = env::var("ALACRITTY_LOG").is_ok() || env::var("ALACRITTY_WINDOW_ID").is_ok();
-    let ghostty = env::var("GHOSTTY_RESOURCES_DIR").is_ok();
-
-    if colorterm == "truecolor"
-        || colorterm == "24bit"
-        || wt_session
-        || alacritty
-        || ghostty
-        || term_program.contains("vscode")
-        || term_program.contains("wezterm")
-        || term_program.contains("iterm")
-    {
+    if TerminalCapabilities::detect().truecolor {
         Ok(())
     } else {
         Err("24-bit TrueColor support was not detected!\n\
@@ -101,5 +140,17 @@ impl TerminalGuard {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = Self::restore_terminal();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capability_detection_populates_non_empty_emulator_label() {
+        let caps = TerminalCapabilities::detect();
+        assert!(!caps.emulator_name.is_empty());
+        assert_eq!(caps.quadrants, caps.truecolor);
     }
 }
