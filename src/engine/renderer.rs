@@ -112,6 +112,16 @@ impl DiffRenderer {
 
     /// Renders the logical pixel framebuffer + UI layer to the terminal screen.
     pub fn render(&mut self, fb: &Framebuffer, ui: &UiCanvas) -> io::Result<()> {
+        let _ = self.render_with_stats(fb, ui)?;
+        Ok(())
+    }
+
+    /// Renders to stdout and returns exact bytes written and changed cell count.
+    pub fn render_with_stats(
+        &mut self,
+        fb: &Framebuffer,
+        ui: &UiCanvas,
+    ) -> io::Result<EncodeSummary> {
         encode_diff_frame(
             self.cols,
             self.rows,
@@ -125,13 +135,13 @@ impl DiffRenderer {
     }
 
     /// Encodes differential ANSI frame updates into `out` and flushes if any cell changed.
-    /// Used by headless baseline benchmarks without writing to stdout.
+    /// Used by headless backends and baseline benchmarks without writing to stdout.
     pub fn encode_to(
         &mut self,
         fb: &Framebuffer,
         ui: &UiCanvas,
         out: &mut impl Write,
-    ) -> io::Result<()> {
+    ) -> io::Result<EncodeSummary> {
         encode_diff_frame(
             self.cols,
             self.rows,
@@ -142,6 +152,64 @@ impl DiffRenderer {
             ui,
             out,
         )
+    }
+
+    /// Helper to render the live "Please enlarge your terminal" message when window is too small.
+    pub fn render_resize_warning(
+        &mut self,
+        cur_w: u16,
+        cur_h: u16,
+        min_w: u16,
+        min_h: u16,
+    ) -> io::Result<()> {
+        write!(self.writer, "\x1b[2J\x1b[H\x1b[0m")?;
+        let center_y = (cur_h / 2).max(1);
+        let msg1 = "=== ATROCITUS ===";
+        let msg2 = "PLEASE ENLARGE YOUR TERMINAL WINDOW";
+        let msg3 = format!(
+            "Current: {}x{}  |  Required: {}x{}",
+            cur_w, cur_h, min_w, min_h
+        );
+        let msg4 = "Resize the window to continue...";
+
+        let write_centered =
+            |w: &mut BufWriter<io::Stdout>, row: u16, text: &str| -> io::Result<()> {
+                let col = (cur_w as usize).saturating_sub(text.len()) / 2 + 1;
+                write!(w, "\x1b[{};{}H{}", row, col, text)
+            };
+
+        write_centered(&mut self.writer, center_y.saturating_sub(2), msg1)?;
+        write_centered(&mut self.writer, center_y.saturating_sub(1), msg2)?;
+        write_centered(&mut self.writer, center_y + 1, &msg3)?;
+        write_centered(&mut self.writer, center_y + 2, msg4)?;
+
+        self.writer.flush()?;
+        self.force_full_redraw = true;
+        Ok(())
+    }
+}
+
+/// Byte count and modified cell tally emitted for a single encoded frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EncodeSummary {
+    pub bytes: usize,
+    pub cells_changed: usize,
+}
+
+struct CountingWriter<W> {
+    inner: W,
+    bytes: usize,
+}
+
+impl<W: Write> Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.bytes += written;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
     }
 }
 
@@ -155,7 +223,12 @@ fn encode_diff_frame(
     fb: &Framebuffer,
     ui: &UiCanvas,
     out: &mut impl Write,
-) -> io::Result<()> {
+) -> io::Result<EncodeSummary> {
+    let mut cw = CountingWriter {
+        inner: out,
+        bytes: 0,
+    };
+    let mut cells_changed = 0usize;
     let cols = max_cols.min(fb.width).min(ui.cols);
     let rows = max_rows.min(fb.height / 2).min(ui.rows);
 
@@ -219,49 +292,42 @@ fn encode_diff_frame(
             let changed = *force_full_redraw || cell != prev_cells[idx];
 
             if changed {
+                cells_changed += 1;
                 if !any_changed {
                     // DEC Synchronized Output prevents mid-frame tearing/flicker.
-                    write!(out, "\x1b[?2026h")?;
+                    write!(cw, "\x1b[?2026h")?;
                     any_changed = true;
                 }
                 // Update cursor if not adjacent to last printed cell
                 if cursor_row != row || cursor_col != col {
-                    write!(out, "\x1b[{};{}H", row + 1, col + 1)?;
+                    write!(cw, "\x1b[{};{}H", row + 1, col + 1)?;
                     cursor_row = row;
                     cursor_col = col;
                 }
 
                 if cell.bold != last_bold || cell.dim != last_dim {
                     if !cell.bold && !cell.dim {
-                        write!(out, "\x1b[22m")?;
+                        write!(cw, "\x1b[22m")?;
                     } else if cell.bold {
-                        write!(out, "\x1b[1m")?;
+                        write!(cw, "\x1b[1m")?;
                     } else if cell.dim {
-                        write!(out, "\x1b[2m")?;
+                        write!(cw, "\x1b[2m")?;
                     }
                     last_bold = cell.bold;
                     last_dim = cell.dim;
                 }
 
                 if cell.fg != last_fg {
-                    write!(
-                        out,
-                        "\x1b[38;2;{};{};{}m",
-                        cell.fg.r, cell.fg.g, cell.fg.b
-                    )?;
+                    write!(cw, "\x1b[38;2;{};{};{}m", cell.fg.r, cell.fg.g, cell.fg.b)?;
                     last_fg = cell.fg;
                 }
 
                 if cell.bg != last_bg {
-                    write!(
-                        out,
-                        "\x1b[48;2;{};{};{}m",
-                        cell.bg.r, cell.bg.g, cell.bg.b
-                    )?;
+                    write!(cw, "\x1b[48;2;{};{};{}m", cell.bg.r, cell.bg.g, cell.bg.b)?;
                     last_bg = cell.bg;
                 }
 
-                write!(out, "{}", cell.ch)?;
+                write!(cw, "{}", cell.ch)?;
                 cursor_col += 1;
             }
         }
@@ -269,52 +335,18 @@ fn encode_diff_frame(
 
     if any_changed {
         // Reset text styling and end synchronized frame batch
-        write!(out, "\x1b[0m\x1b[?2026l")?;
-        out.flush()?;
+        write!(cw, "\x1b[0m\x1b[?2026l")?;
+        cw.flush()?;
     }
 
     // Swap buffers for next frame diff
     std::mem::swap(prev_cells, curr_cells);
     *force_full_redraw = false;
 
-    Ok(())
-}
-
-impl DiffRenderer {
-
-    /// Helper to render the live "Please enlarge your terminal" message when window is too small.
-    pub fn render_resize_warning(
-        &mut self,
-        cur_w: u16,
-        cur_h: u16,
-        min_w: u16,
-        min_h: u16,
-    ) -> io::Result<()> {
-        write!(self.writer, "\x1b[2J\x1b[H\x1b[0m")?;
-        let center_y = (cur_h / 2).max(1);
-        let msg1 = "=== ATROCITUS ===";
-        let msg2 = "PLEASE ENLARGE YOUR TERMINAL WINDOW";
-        let msg3 = format!(
-            "Current: {}x{}  |  Required: {}x{}",
-            cur_w, cur_h, min_w, min_h
-        );
-        let msg4 = "Resize the window to continue...";
-
-        let write_centered =
-            |w: &mut BufWriter<io::Stdout>, row: u16, text: &str| -> io::Result<()> {
-                let col = (cur_w as usize).saturating_sub(text.len()) / 2 + 1;
-                write!(w, "\x1b[{};{}H{}", row, col, text)
-            };
-
-        write_centered(&mut self.writer, center_y.saturating_sub(2), msg1)?;
-        write_centered(&mut self.writer, center_y.saturating_sub(1), msg2)?;
-        write_centered(&mut self.writer, center_y + 1, &msg3)?;
-        write_centered(&mut self.writer, center_y + 2, msg4)?;
-
-        self.writer.flush()?;
-        self.force_full_redraw = true;
-        Ok(())
-    }
+    Ok(EncodeSummary {
+        bytes: cw.bytes,
+        cells_changed,
+    })
 }
 
 #[cfg(test)]

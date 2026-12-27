@@ -1,4 +1,6 @@
 use atrocitus::assets::SpriteBank;
+use atrocitus::engine::cli::LaunchConfig;
+use atrocitus::engine::render_backend::{resolve_backend, RenderError, RenderFrame, RenderStats, Viewport};
 use atrocitus::engine::{
     self, verify_truecolor_support, CursorRenderer, CursorStyle, DiffRenderer, Framebuffer,
     InputState, TerminalGuard, Time, FIXED_DT_SECS, MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS,
@@ -14,26 +16,60 @@ use std::time::{Duration, Instant};
 mod baseline_bench;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Verify TrueColor terminal support
-    if let Err(err_msg) = verify_truecolor_support() {
-        eprintln!("{}", err_msg);
-        std::process::exit(1);
+    // 0. Parse CLI configuration before touching terminal raw mode.
+    let launch_cfg = match LaunchConfig::from_env() {
+        Ok(cfg) => cfg,
+        Err(msg) => {
+            eprintln!("{msg}");
+            std::process::exit(2);
+        }
+    };
+    if launch_cfg.show_help {
+        println!("{}", LaunchConfig::USAGE);
+        return Ok(());
     }
 
-    // 2. Initialize RAII Terminal Guard (Raw mode, Alternate Screen, Mouse capture, Panic Hook)
-    let _guard = TerminalGuard::init()?;
-    let _audio = engine::audio::initialize();
+    // 1. Resolve requested rendering backend cleanly prior to raw mode or terminal probing.
+    let (mut term_cols, mut term_rows) =
+        TerminalGuard::get_size().unwrap_or((MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS));
+    let mut viewport = Viewport::from_terminal(term_cols as usize, term_rows as usize);
 
-    // 3. Precompute procedural sprites & assets
+    let (mut backend, fallback_notice) =
+        match resolve_backend(launch_cfg.renderer, launch_cfg.quality, viewport) {
+            Ok(res) => res,
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        };
+    if let Some(notice) = fallback_notice {
+        eprintln!("Notice: {notice} (falling back to terminal renderer)");
+    }
+
+    // 2. Verify TrueColor terminal support when activating the terminal backend.
+    if backend.capabilities().backend_name == "terminal" {
+        if let Err(err_msg) = verify_truecolor_support() {
+            eprintln!("{}", err_msg);
+            std::process::exit(1);
+        }
+        (term_cols, term_rows) = TerminalGuard::get_size()?;
+        viewport = Viewport::from_terminal(term_cols as usize, term_rows as usize);
+        backend.resize(viewport)?;
+    }
+
+    // 3. Initialize RAII Terminal Guard (Raw mode, Alternate Screen, Mouse capture, Panic Hook)
+    let _guard = TerminalGuard::init()?;
+    let _audio = engine::audio::initialize_with_mute(launch_cfg.mute);
+
+    // 4. Precompute procedural sprites & assets
     let sprite_bank = SpriteBank::build();
 
-    // 4. Initialize Terminal Resolution, Framebuffer, UiCanvas & Renderer
-    let (mut term_cols, mut term_rows) = TerminalGuard::get_size()?;
-    let mut renderer = DiffRenderer::new(term_cols as usize, term_rows as usize);
-    let mut framebuffer = Framebuffer::new(term_cols as usize, (term_rows * 2) as usize);
-    let mut ui = UiCanvas::new(term_cols as usize, term_rows as usize);
+    // 5. Initialize Framebuffer, UiCanvas & resize warning renderer
+    let mut resize_renderer = DiffRenderer::new(term_cols as usize, term_rows as usize);
+    let mut framebuffer = Framebuffer::new(viewport.pixel_width, viewport.pixel_height);
+    let mut ui = UiCanvas::new(viewport.cols, viewport.rows);
 
-    // 5. Initialize Scene State Machine & Clock
+    // 6. Initialize Scene State Machine & Clock
     let mut scene_mgr = SceneManager::new(Box::new(TitleScene::new()));
     scene_mgr.on_resize(framebuffer.width, framebuffer.height);
     let mut input = InputState::new();
@@ -41,8 +77,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut total_time = 0.0f32;
     let mut is_too_small = term_cols < MIN_TERMINAL_COLS || term_rows < MIN_TERMINAL_ROWS;
     let mut debug_layout = false;
+    let mut last_stats = RenderStats::default();
 
-    // 6. Main Game Loop (60 Hz fixed timestep with decoupled rendering)
+    // 7. Main Game Loop (60 Hz fixed timestep with decoupled rendering)
     while !scene_mgr.is_quitting {
         let frame_start = Instant::now();
         let (steps, now) = time.update();
@@ -60,10 +97,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     is_too_small = term_cols < MIN_TERMINAL_COLS || term_rows < MIN_TERMINAL_ROWS;
 
                     if !is_too_small {
-                        renderer.resize(term_cols as usize, term_rows as usize);
-                        framebuffer.resize(term_cols as usize, (term_rows * 2) as usize);
-                        ui.resize(term_cols as usize, term_rows as usize);
-                        scene_mgr.on_resize(term_cols as usize, (term_rows * 2) as usize);
+                        viewport = Viewport::from_terminal(term_cols as usize, term_rows as usize);
+                        resize_renderer.resize(viewport.cols, viewport.rows);
+                        backend.resize(viewport)?;
+                        framebuffer.resize(viewport.pixel_width, viewport.pixel_height);
+                        ui.resize(viewport.cols, viewport.rows);
+                        scene_mgr.on_resize(viewport.pixel_width, viewport.pixel_height);
                     }
                 }
                 Event::Key(key_event) => {
@@ -78,12 +117,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Live resize barrier if terminal is smaller than 120x40
         if is_too_small {
-            renderer.render_resize_warning(
+            resize_renderer.render_resize_warning(
                 term_cols,
                 term_rows,
                 MIN_TERMINAL_COLS,
                 MIN_TERMINAL_ROWS,
             )?;
+            backend.force_redraw();
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
@@ -127,18 +167,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             input.mouse_ever_detected,
         );
 
-        if debug_layout {
-            let fps_text = format!("{:.0} FPS", time.current_fps);
-            let fps_col = ui.cols.saturating_sub(fps_text.len() + 2);
-            ui.print(fps_col, 0, &fps_text, engine::Color::rgb(80, 90, 110), None);
+        if debug_layout || launch_cfg.debug_render {
+            let hud = if launch_cfg.debug_render {
+                format!(
+                    "{} [{}] {:.0} FPS | {}B / {} cells",
+                    backend.capabilities().backend_name,
+                    launch_cfg.quality.as_str(),
+                    time.current_fps,
+                    last_stats.bytes_encoded,
+                    last_stats.cells_changed
+                )
+            } else {
+                format!("{:.0} FPS", time.current_fps)
+            };
+            let fps_col = ui.cols.saturating_sub(hud.len() + 2);
+            ui.print(fps_col, 0, &hud, engine::Color::rgb(130, 145, 175), None);
         }
 
-        // Diff-based terminal flush combining Framebuffer (half-blocks) + UiCanvas (real text)
-        if let Err(e) = renderer.render(&framebuffer, &ui) {
-            if e.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(Box::new(e));
+        let frame = RenderFrame::from_dual_layer(viewport, launch_cfg.quality, &framebuffer, &ui);
+        match backend.render(&frame) {
+            Ok(stats) => last_stats = stats,
+            Err(RenderError::Io(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Box::new(e)),
         }
 
         // Frame rate limiter (~60 FPS) with coarse sleep + short spin for smooth pacing

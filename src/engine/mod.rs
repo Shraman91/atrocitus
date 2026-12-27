@@ -1,3 +1,4 @@
+pub mod cli;
 pub mod color;
 pub mod cursor;
 pub mod framebuffer;
@@ -6,6 +7,7 @@ mod input_platform;
 pub mod lighting;
 pub mod pathfinding;
 pub mod postprocess;
+pub mod render_backend;
 pub mod renderer;
 pub mod terminal;
 pub mod text;

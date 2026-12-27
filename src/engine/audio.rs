@@ -152,7 +152,12 @@ static SINK: OnceLock<fn(SoundCue)> = OnceLock::new();
 
 /// The caller owns the device for the lifetime of the game. Missing devices are silent.
 pub fn initialize() -> Option<MixerDeviceSink> {
-    if std::env::var_os("ATROCITUS_MUTE").is_some() {
+    initialize_with_mute(std::env::var_os("ATROCITUS_MUTE").is_some())
+}
+
+/// Initializes audio output unless explicitly muted via CLI or `ATROCITUS_MUTE`.
+pub fn initialize_with_mute(muted: bool) -> Option<MixerDeviceSink> {
+    if muted || std::env::var_os("ATROCITUS_MUTE").is_some() {
         return None;
     }
     let mut device = DeviceSinkBuilder::from_default_device()

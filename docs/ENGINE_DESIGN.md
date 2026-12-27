@@ -65,22 +65,25 @@ Start as clean modules inside the existing crate in Phase 2, extracting workspac
 | Assets | `assets/*.rs` | External PNG+RON loader with procedural fallbacks & atlas metadata |
 | Audio | `engine/audio.rs` | Injectable `AudioSink` trait (`RodioAudio` / `NullAudio`) |
 | Persistence | `game/classes.rs`, `scenes/forest/checkpoint.rs` | Versioned atomic save store with `.bak` recovery & OS data dir |
-| Rendering API | (Phase 3) | `RenderFrame`, `RenderCapabilities`, `RenderBackend` |
-| Terminal Backend | `engine/{framebuffer,lighting,postprocess,renderer,terminal,text,cursor}.rs` | `TerminalBackend` with scratch buffers & ANSI run-length encoding |
+| Rendering API | `engine/render_backend.rs` (Phase 3) | `RenderFrame`, `RenderCapabilities`, `RenderBackend`, `HeadlessBackend`, `TerminalBackend` |
+| Terminal Backend | `engine/{framebuffer,lighting,postprocess,renderer,terminal,text,cursor}.rs` | `TerminalBackend` with scratch buffers & ANSI run-length encoding (Phase 4) |
 | GPU Backend | (Phase 5, feature `gpu`) | `wgpu` + `winit` + WGSL pixel-art pipeline |
 
 ---
 
-## 4. Planned CLI Surface (Phase 3+)
+## 4. CLI Surface (Implemented in Phase 3)
 
 ```text
 --renderer terminal | gpu | auto
 --quality low | medium | high | ultra
 --mute
 --debug-render
+-h | --help
 ```
 
-If `--renderer gpu` fails to initialize (headless machine, missing adapter/driver), report the concrete error and allow fallback to terminal mode under `--renderer auto`.
+- `--renderer gpu` currently returns `RenderError::BackendUnavailable` cleanly before raw mode until Phase 5 adds the optional `wgpu`/`winit` backend.
+- `--renderer auto` falls back cleanly to `TerminalBackend` with a notice on stderr.
+- `--quality` populates `RenderFrame::post_process` / `QualityPreset` capabilities today; wiring preset toggles directly into scene lighting/post-processing and subcell mode selection is scheduled for Phase 4.
 
 ---
 
