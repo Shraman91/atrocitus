@@ -132,12 +132,28 @@ impl Sprite {
     /// Draws a world prop with softened outer silhouette corners (lower-alpha outline
     /// bevels bordering transparent diagonal steps) while keeping interiors crisp.
     pub fn draw_soft_edge(&self, fb: &mut Framebuffer, x: i32, y: i32, flip_x: bool) {
+        self.draw_soft_edge_alpha(fb, x, y, flip_x, 255);
+    }
+
+    /// Variant of [`Self::draw_soft_edge`] supporting foreground occlusion fades (`alpha < 255`).
+    pub fn draw_soft_edge_alpha(
+        &self,
+        fb: &mut Framebuffer,
+        x: i32,
+        y: i32,
+        flip_x: bool,
+        alpha: u8,
+    ) {
+        if alpha == 0 {
+            return;
+        }
         let w = self.width as i32;
         let h = self.height as i32;
         let start_y = y.max(0);
         let end_y = (y + h).min(fb.height as i32);
         let start_x = x.max(0);
         let end_x = (x + w).min(fb.width as i32);
+        let fade = alpha as f32 / 255.0;
 
         for cy in start_y..end_y {
             let sy = (cy - y) as usize;
@@ -165,10 +181,37 @@ impl Sprite {
                         col.a = 224;
                     }
                 }
+                if alpha < 255 {
+                    col.a = (col.a as f32 * fade).round() as u8;
+                }
                 let fb_idx = fb_row + cx as usize;
                 fb.pixels[fb_idx] = col.blend_over(fb.pixels[fb_idx]);
             }
         }
+    }
+
+    /// Returns true when a foreground sprite drawn at `(sx, sy)` with baseline `base_y`
+    /// visually covers a standing character at `(px, py)` so the prop can softly fade.
+    pub fn occludes_standing_entity(
+        &self,
+        prop_x: i32,
+        prop_y: i32,
+        prop_base_y: i32,
+        entity_x: f32,
+        entity_y: f32,
+    ) -> bool {
+        if self.height < 28 || prop_base_y <= entity_y.round() as i32 {
+            return false;
+        }
+        let ex0 = entity_x - 8.0;
+        let ex1 = entity_x + 8.0;
+        let ey0 = entity_y - 26.0;
+        let ey1 = entity_y - 2.0;
+        let px0 = prop_x as f32;
+        let px1 = (prop_x + self.width as i32) as f32;
+        let py0 = prop_y as f32;
+        let py1 = (prop_y + self.height as i32) as f32;
+        ex0 < px1 && ex1 > px0 && ey0 < py1 && ey1 > py0
     }
 
     pub fn draw(&self, fb: &mut Framebuffer, x: i32, y: i32, flip_x: bool) {
@@ -4131,5 +4174,26 @@ fn generate_worm_death() -> Sprite {
     sp.set_pixel(11, 6, Palette::WORM_RING_TEETH);
     sp.add_outline(Palette::OUTLINE_DARK);
     sp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreground_prop_occlusion_detects_entity_behind_and_fades_softly() {
+        let mut prop = Sprite::new(24, 40);
+        prop.fill_rect(0, 0, 24, 40, Color::rgb(60, 70, 80));
+        // Player behind the tall prop's baseline (prop_base_y > player_y).
+        assert!(prop.occludes_standing_entity(40, 20, 60, 50.0, 52.0));
+        // Player standing in front of the prop must not fade it.
+        assert!(!prop.occludes_standing_entity(40, 20, 60, 50.0, 64.0));
+
+        let mut fb = Framebuffer::new(80, 80);
+        fb.clear(Color::rgb(240, 120, 80));
+        prop.draw_soft_edge_alpha(&mut fb, 40, 20, false, 118);
+        let blended = fb.get_pixel(52, 40).unwrap();
+        assert!(blended.r > 130 && blended.r < 230, "expected readable translucent fade, got {blended:?}");
+    }
 }
 

@@ -155,6 +155,11 @@ impl Player {
             return;
         }
 
+        // Secondary cloth/scarf ribbon trailing behind the player when running.
+        if self.is_moving && self.is_running && !self.is_attacking {
+            self.draw_cloth_trail(fb, cam_x, cam_y, view_yaw);
+        }
+
         // Layered gear composite rendering
         if let Some(gear_set) = self.equipped_class.and_then(|class| bank.get_class_gear(class)) {
             if self.flinch_timer > 0.0 {
@@ -257,6 +262,38 @@ impl Player {
                 let sy = (y + angle.sin() * radius).round() as i32;
                 fb.set_pixel_blend(sx, sy, color);
             }
+            // Subtle trailing weapon smear afterimage behind the active swing arc.
+            if step < 0 {
+                let lag_angle = angle - 0.16;
+                let smear_col = Color::rgba(glow.r, glow.g, glow.b, (glow.a / 2).max(28));
+                let sx = (x + lag_angle.cos() * (outer - 1.0)).round() as i32;
+                let sy = (y + lag_angle.sin() * (outer - 1.0)).round() as i32;
+                fb.set_pixel_blend(sx, sy, smear_col);
+            }
+        }
+    }
+
+    fn draw_cloth_trail(&self, fb: &mut Framebuffer, cam_x: i32, cam_y: i32, view_yaw: f32) {
+        let speed = self.vx.hypot(self.vy);
+        if speed < 10.0 {
+            return;
+        }
+        let back_angle = self.vy.atan2(self.vx) - view_yaw + PI;
+        let accent = self
+            .equipped_class
+            .as_ref()
+            .map_or(Color::rgb(138, 128, 148), ClassKind::accent_color);
+        let phase = self.anim_frame as f32 * 0.9;
+        let anchor_x = self.x - cam_x as f32;
+        let anchor_y = self.y - 16.0 - cam_y as f32;
+
+        for i in 1..=4 {
+            let dist = 2.0 + i as f32 * 1.4;
+            let flutter = (phase + i as f32 * 0.9).sin() * (0.55 + i as f32 * 0.25);
+            let px = (anchor_x + back_angle.cos() * dist - back_angle.sin() * flutter).round() as i32;
+            let py = (anchor_y + back_angle.sin() * dist + back_angle.cos() * flutter).round() as i32;
+            let alpha = (145u8).saturating_sub(i as u8 * 26);
+            fb.set_pixel_blend(px, py, Color::rgba(accent.r, accent.g, accent.b, alpha));
         }
     }
 }

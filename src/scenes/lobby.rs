@@ -642,7 +642,18 @@ impl Scene for LobbyScene {
                     let sprite = self.world.get_prop_sprite(bank, p.sprite_index, banner_frame);
                     let sx = p.x - cam_x;
                     let sy = p.y - cam_y;
-                    sprite.draw_soft_edge(fb, sx, sy, false);
+                    let alpha = if sprite.occludes_standing_entity(
+                        p.x,
+                        p.y,
+                        p.base_y,
+                        self.player.x,
+                        self.player.y,
+                    ) {
+                        118
+                    } else {
+                        255
+                    };
+                    sprite.draw_soft_edge_alpha(fb, sx, sy, false, alpha);
                 }
                 RenderableItem::Player => {
                     let rim = crate::engine::lighting::nearest_light_rim(

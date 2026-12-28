@@ -5,3 +5,4 @@ forest-checkpoint.ron
 forest-checkpoint.tmp
 forest-checkpoint-alt.ron
 save.tmp
+*.bak

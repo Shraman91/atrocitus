@@ -62,7 +62,7 @@ Start as clean modules inside the existing crate in Phase 2, extracting workspac
 | Input Actions | `engine/input.rs` | Platform adapter (`crossterm`/Windows FFI) → renderer-agnostic `InputFrame` |
 | World & Terrain | `game/world.rs`, `game/world/terrain.rs`, `data/*.ron` | Data-driven region graph, dynamic `SpatialHash`, baked AO/horizon |
 | Combat & AI | `game/combat.rs`, `game/player.rs`, `game/enemy.rs`, `arena.rs` | Shared combat resolver, frame-data defs, AI & boss state machines |
-| Assets | `assets/*.rs` | External PNG+RON loader with procedural fallbacks & atlas metadata |
+| Assets | `assets/*.rs` + `src/assets/{manifest,atlas}.rs` (Phase 6) | External PNG+RON loader with procedural fallbacks, hot reloader & shelf-packing atlas |
 | Audio | `engine/audio.rs` | Injectable `AudioSink` trait (`RodioAudio` / `NullAudio`) |
 | Persistence | `game/classes.rs`, `scenes/forest/checkpoint.rs` | Versioned atomic save store with `.bak` recovery & OS data dir |
 | Rendering API | `engine/render_backend.rs` (Phase 3) | `RenderFrame`, `RenderCapabilities`, `RenderBackend`, `HeadlessBackend`, `TerminalBackend` |

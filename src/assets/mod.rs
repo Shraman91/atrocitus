@@ -1,5 +1,7 @@
+pub mod atlas;
 pub mod enemy_sprites;
 pub mod font_data;
+pub mod manifest;
 pub mod palette;
 pub mod sprites;
 
