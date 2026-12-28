@@ -79,6 +79,30 @@ pub struct Enemy {
     pub death_timer: f32,
     pub contact_damage: i32,
     pub move_speed: f32,
+    pub last_seen_pos: Option<(f32, f32)>,
+    pub search_timer: f32,
+    aim_lock: Option<(f32, f32)>,
+}
+
+/// Checks whether a straight segment between `from` and `to` stays clear of solid colliders.
+pub fn world_line_of_sight(world: &World, from: (f32, f32), to: (f32, f32)) -> bool {
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    let dist = dx.hypot(dy);
+    if dist < 4.0 {
+        return true;
+    }
+    let steps = (dist / 8.0).ceil() as usize;
+    for i in 1..steps {
+        let t = i as f32 / steps as f32;
+        let x = from.0 + dx * t;
+        let y = from.1 + dy * t;
+        let probe = crate::game::world::Collider::new(x - 1.5, y - 1.5, 3.0, 3.0);
+        if world.check_collision(&probe) {
+            return false;
+        }
+    }
+    true
 }
 
 impl Enemy {
@@ -154,6 +178,9 @@ impl Enemy {
             death_timer: 0.0,
             contact_damage: contact_dmg,
             move_speed: speed,
+            last_seen_pos: None,
+            search_timer: 0.0,
+            aim_lock: None,
         }
     }
 
@@ -409,7 +436,9 @@ impl Enemy {
                     _ => 75.0,
                 };
 
-                if dist < aggro_dist {
+                if dist < aggro_dist && world_line_of_sight(world, (self.x, self.y), player_pos) {
+                    self.last_seen_pos = Some(player_pos);
+                    self.search_timer = 2.6;
                     self.state = EnemyState::Chase;
                 } else {
                     // Gentle tether to spawn home position so enemies don't wander off or clump
@@ -419,8 +448,9 @@ impl Enemy {
                     if h_dist > 18.0 {
                         self.vx = (h_dx / h_dist) * (self.move_speed * 0.35);
                         self.vy = (h_dy / h_dist) * (self.move_speed * 0.35);
-                        self.x += self.vx * dt;
-                        self.y += self.vy * dt;
+                        let move_x = self.vx * dt;
+                        let move_y = self.vy * dt;
+                        self.try_move_with_slide(world, move_x, move_y);
                     } else {
                         self.vx *= 0.8;
                         self.vy *= 0.8;
@@ -436,10 +466,45 @@ impl Enemy {
                 // Drop aggro if player retreats far away
                 if dist > 210.0 {
                     self.state = EnemyState::Idle { timer: 2.5 };
+                    self.last_seen_pos = None;
+                    self.search_timer = 0.0;
                     self.vx *= 0.5;
                     self.vy *= 0.5;
                     return;
                 }
+
+                let has_los = world_line_of_sight(world, (self.x, self.y), player_pos);
+                if has_los {
+                    self.last_seen_pos = Some(player_pos);
+                    self.search_timer = 2.6;
+                } else if self.search_timer > 0.0 {
+                    // Investigate last-known position instead of cheating through walls or snapping home.
+                    self.search_timer -= dt;
+                    if let Some((lx, ly)) = self.last_seen_pos {
+                        let s_dx = lx - self.x;
+                        let s_dy = ly - self.y;
+                        let s_dist = s_dx.hypot(s_dy);
+                        if s_dist > 8.0 {
+                            let cur_speed = self.move_speed * speed_mult * 0.9;
+                            self.vx = (s_dx / s_dist) * cur_speed;
+                            self.vy = (s_dy / s_dist) * cur_speed;
+                            self.try_move_with_slide(world, self.vx * dt, self.vy * dt);
+                            self.anim_timer += dt * 5.0;
+                        } else {
+                            self.search_timer = 0.0;
+                        }
+                    }
+                    if self.search_timer <= 0.0 {
+                        self.last_seen_pos = None;
+                        self.state = EnemyState::Idle { timer: 2.0 };
+                    }
+                    return;
+                } else {
+                    self.last_seen_pos = None;
+                    self.state = EnemyState::Idle { timer: 2.0 };
+                    return;
+                }
+
                 self.anim_timer += dt * 6.0;
                 let cur_speed = self.move_speed * speed_mult;
 
@@ -526,25 +591,25 @@ impl Enemy {
                     }
                 }
 
-                // Apply movement & collision with arena walls
+                // Apply movement with axis-sliding so enemies navigate cleanly around pillars.
                 let move_x = self.vx * dt;
                 let move_y = self.vy * dt;
-                let col_test = crate::game::world::Collider::new(self.x + move_x - 5.0, self.y + move_y - 3.0, 10.0, 6.0);
-                if !world.check_collision(&col_test) {
-                    self.x += move_x;
-                    self.y += move_y;
-                }
+                self.try_move_with_slide(world, move_x, move_y);
             }
             EnemyState::AttackWindup { mut timer, max_timer } => {
                 timer -= dt;
                 self.anim_timer += dt * 4.0;
+                // Lock attack direction halfway through windup so dodge-rolls evade telegraphs fairly.
+                if timer <= max_timer * 0.5 && self.aim_lock.is_none() {
+                    self.aim_lock = Some((dx / dist, dy / dist));
+                }
                 if timer <= 0.0 {
+                    let (locked_dx, locked_dy) = self.aim_lock.take().unwrap_or((dx / dist, dy / dist));
                     // Execute attack
                     match self.kind {
                         EnemyKind::Sludge => {
                             // Vomit acid projectile + acid puddle
-                            let dir_x = dx / dist;
-                            let dir_y = dy / dist;
+                            let (dir_x, dir_y) = (locked_dx, locked_dy);
                             particles.spawn_spark(self.x, self.y - 4.0, dir_x * 20.0, dir_y * 20.0);
                             projectiles.push(Projectile {
                                 x: self.x,
@@ -571,9 +636,8 @@ impl Enemy {
                             self.state = EnemyState::Recovery { timer: 0.4 };
                         }
                         EnemyKind::Skeleton => {
-                            // Shoot poison arrow
-                            let dir_x = dx / dist;
-                            let dir_y = dy / dist;
+                            // Shoot poison arrow along telegraphed aim vector
+                            let (dir_x, dir_y) = (locked_dx, locked_dy);
                             projectiles.push(Projectile {
                                 x: self.x,
                                 y: self.y - 12.0,
@@ -597,21 +661,17 @@ impl Enemy {
                             self.state = EnemyState::Recovery { timer: 0.35 };
                         }
                         EnemyKind::Fly => {
-                            // Dive-bite: lower height to Mid band and dash towards player
+                            // Dive-bite: lower height to Mid band and dash towards telegraphed point
                             self.z = 2.0;
                             self.band = HeightBand::Mid;
-                            let dir_x = dx / dist;
-                            let dir_y = dy / dist;
-                            self.vx = dir_x * 120.0;
-                            self.vy = dir_y * 120.0;
+                            self.vx = locked_dx * 120.0;
+                            self.vy = locked_dy * 120.0;
                             self.state = EnemyState::Attacking { timer: 0.3 };
                         }
                         EnemyKind::Worm => {
-                            // Lunge forward
-                            let dir_x = dx / dist;
-                            let dir_y = dy / dist;
-                            self.vx = dir_x * 95.0;
-                            self.vy = dir_y * 95.0;
+                            // Lunge forward along locked vector
+                            self.vx = locked_dx * 95.0;
+                            self.vy = locked_dy * 95.0;
                             self.state = EnemyState::Attacking { timer: 0.25 };
                         }
                     }
@@ -779,5 +839,64 @@ impl Enemy {
             let fill_w = ((self.hp as f32 / self.max_hp as f32) * bar_w as f32).ceil() as i32;
             fb.draw_rect(bx, by, fill_w.max(1), bar_h, Color::rgb(220, 50, 50), true);
         }
+    }
+
+    fn try_move_with_slide(&mut self, world: &World, move_x: f32, move_y: f32) {
+        let full = crate::game::world::Collider::new(self.x + move_x - 5.0, self.y + move_y - 3.0, 10.0, 6.0);
+        if !world.check_collision(&full) {
+            self.x += move_x;
+            self.y += move_y;
+            return;
+        }
+        let slide_x = crate::game::world::Collider::new(self.x + move_x - 5.0, self.y - 3.0, 10.0, 6.0);
+        if !world.check_collision(&slide_x) {
+            self.x += move_x;
+            return;
+        }
+        let slide_y = crate::game::world::Collider::new(self.x - 5.0, self.y + move_y - 3.0, 10.0, 6.0);
+        if !world.check_collision(&slide_y) {
+            self.y += move_y;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::world::Collider;
+
+    #[test]
+    fn enemy_los_wall_slide_and_aim_lock_behave_fairly() {
+        let data = CombatData::default();
+        let mut world = World::build(240, 160);
+        world.colliders.push(Collider::new(115.0, 60.0, 10.0, 40.0));
+
+        assert!(!world_line_of_sight(&world, (90.0, 80.0), (150.0, 80.0)));
+        assert!(world_line_of_sight(&world, (90.0, 80.0), (105.0, 80.0)));
+
+        // Wall-slide moves vertically along a wall instead of freezing dead.
+        let mut e = Enemy::new(1, EnemyKind::Sludge, 109.0, 80.0, &data);
+        let y0 = e.y;
+        e.try_move_with_slide(&world, 4.0, 4.0);
+        assert!((e.y - y0).abs() > 3.5, "enemy must slide along wall");
+
+        // Skeleton locks aim halfway through windup and does not snap onto a dodging player.
+        let mut clear_world = World::build(240, 160);
+        clear_world.colliders.clear();
+        let mut skel = Enemy::new(2, EnemyKind::Skeleton, 80.0, 80.0, &data);
+        skel.state = EnemyState::AttackWindup { timer: 0.30, max_timer: 0.55 };
+        let (mut shots, mut puddles, mut texts) = (Vec::new(), Vec::new(), Vec::new());
+        let mut particles = ParticleSystem::new(8);
+        // Halfway through windup: player is straight East.
+        skel.update(0.05, (160.0, 80.0), &clear_world, &mut shots, &mut puddles, &mut texts, &mut particles, &data);
+        // Player dodges far North before release!
+        for _ in 0..20 {
+            skel.update(0.02, (80.0, 10.0), &clear_world, &mut shots, &mut puddles, &mut texts, &mut particles, &data);
+            if !shots.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(shots.len(), 1);
+        assert!(shots[0].vx > 80.0 && shots[0].vy.abs() < 5.0, "shot must honor locked telegraph direction, got ({}, {})", shots[0].vx, shots[0].vy);
     }
 }

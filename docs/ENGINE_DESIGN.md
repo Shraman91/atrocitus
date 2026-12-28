@@ -61,7 +61,7 @@ Start as clean modules inside the existing crate in Phase 2, extracting workspac
 | Core Simulation | `main.rs`, `engine/timing.rs`, `rand::rng()` | Fixed-step runner, seeded RNG, event queue, stable entity IDs |
 | Input Actions | `engine/input.rs` | Platform adapter (`crossterm`/Windows FFI) → renderer-agnostic `InputFrame` |
 | World & Terrain | `game/world.rs`, `game/world/terrain.rs`, `data/*.ron` | Data-driven region graph, dynamic `SpatialHash`, baked AO/horizon |
-| Combat & AI | `game/{combat,combat_system,frame_data,player,enemy}.rs`, `data/{combat,attacks}.ron`, `arena.rs` | Shared combat resolver, frame-data state machine, stamina/posture/deflection, AI & boss state machines |
+| Combat & AI | `game/{combat,combat_system,frame_data,boss,player,enemy}.rs`, `data/{combat,attacks,bosses}.ron`, `arena.rs` | Shared combat resolver, frame-data state machine, stamina/posture/deflection, LOS/sliding AI & modular boss framework |
 | Assets | `assets/*.rs` + `src/assets/{manifest,atlas}.rs` (Phase 6) | External PNG+RON loader with procedural fallbacks, hot reloader & shelf-packing atlas |
 | Audio | `engine/audio.rs` | Injectable `AudioSink` trait (`RodioAudio` / `NullAudio`) |
 | Persistence | `game/classes.rs`, `scenes/forest/checkpoint.rs` | Versioned atomic save store with `.bak` recovery & OS data dir |

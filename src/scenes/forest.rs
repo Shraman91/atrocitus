@@ -103,6 +103,7 @@ pub struct ForestScene {
     // Ground Item Pickups
     ground_items: Vec<GroundItem>,
     discovered_landmarks: Vec<String>,
+    locked_enemy: Option<usize>,
     post_process: PostProcessConfig,
     fx_scratch: RefCell<super::render_fx::ExplorationFxScratch>,
     arena_scratch: RefCell<arena::ArenaRenderScratch>,
@@ -203,6 +204,7 @@ impl ForestScene {
 
             ground_items,
             discovered_landmarks: Vec::new(),
+            locked_enemy: None,
             post_process: QualityPreset::High.post_process_config(),
             fx_scratch: RefCell::new(super::render_fx::ExplorationFxScratch::default()),
             arena_scratch: RefCell::new(arena::ArenaRenderScratch::new()),
@@ -305,6 +307,7 @@ impl ForestScene {
         Self::seed_ambient_particles(&mut self.particles, next_part_id, self.world.width, self.world.height);
 
         self.enemies.clear();
+        self.locked_enemy = None;
         for (i, sp) in part_cfg.enemy_spawns.iter().enumerate() {
             self.enemies.push(Enemy::new(
                 self.next_enemy_id + i,
@@ -336,6 +339,7 @@ impl ForestScene {
     fn respawn_area_enemies(&mut self) {
         if let Some(part_cfg) = self.area_config.get_part(self.current_part_id) {
             self.enemies.clear();
+            self.locked_enemy = None;
             for (i, sp) in part_cfg.enemy_spawns.iter().enumerate() {
                 self.enemies.push(Enemy::new(
                     self.next_enemy_id + i,
@@ -421,6 +425,27 @@ impl Scene for ForestScene {
 
         if input.just_pressed(VirtualKey::K) {
             return SceneTransition::Push(Box::new(SpellbookScene::new()));
+        }
+
+        // Cycle exploration combat lock-on target (Tab)
+        if input.just_pressed(VirtualKey::Tab) {
+            self.locked_enemy = crate::game::combat_system::select_lock_on_target(
+                (self.player.x, self.player.y),
+                &self.enemies,
+                self.locked_enemy,
+                160.0,
+                210.0,
+                true,
+            );
+        } else if self.locked_enemy.is_some() {
+            self.locked_enemy = crate::game::combat_system::select_lock_on_target(
+                (self.player.x, self.player.y),
+                &self.enemies,
+                self.locked_enemy,
+                160.0,
+                210.0,
+                false,
+            );
         }
 
         // Open Map (M)
@@ -1232,6 +1257,19 @@ impl ForestScene {
 
         // 7. Draw Ambient Particles
         self.particles.draw(fb, cam_x, cam_y);
+
+        if let Some(idx) = self.locked_enemy
+            && let Some(target) = self.enemies.get(idx)
+            && target.state != EnemyState::Dead
+        {
+            let tx = target.x.round() as i32 - cam_x;
+            let ty = (target.y - target.z - 26.0).round() as i32 - cam_y;
+            let reticle = Palette::TEXT_GOLD;
+            fb.set_pixel(tx, ty - 2, reticle);
+            fb.set_pixel(tx - 2, ty, reticle);
+            fb.set_pixel(tx + 2, ty, reticle);
+            fb.set_pixel(tx, ty + 2, reticle);
+        }
 
         let mut shadow_casters = self.world.get_shadow_casters();
         shadow_casters.push(self.player.get_shadow_caster());

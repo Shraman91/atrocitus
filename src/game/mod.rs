@@ -1,4 +1,5 @@
 pub mod bonfire;
+pub mod boss;
 pub mod camera;
 pub mod classes;
 pub mod combat;
