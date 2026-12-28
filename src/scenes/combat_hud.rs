@@ -88,6 +88,25 @@ pub(super) fn draw_player(ui: &mut UiCanvas, player: &Player) {
         row += 1;
     }
 
+    let stamina = player.stamina / player.max_stamina.max(1.0);
+    ui.print(2, row, "Stam", Palette::TEXT_BRIGHT, PLATE);
+    draw_meter(ui, 7, row, 17, stamina, 0.0, Color::rgb(112, 178, 96));
+    ui.print(
+        26,
+        row,
+        &format!("{:>3.0}/{:<3.0}", player.stamina, player.max_stamina),
+        Palette::TEXT_BRIGHT,
+        PLATE,
+    );
+    row += 1;
+
+    if player.posture > 0.5 {
+        let posture = player.posture / player.max_posture.max(1.0);
+        ui.print(2, row, "Post", Palette::TEXT_GOLD, PLATE);
+        draw_meter(ui, 7, row, 17, posture, 0.0, Color::rgb(218, 172, 78));
+        row += 1;
+    }
+
     let mut col = 2;
     for (label, timer, color) in [
         ("Poison", player.poison_timer, Color::rgb(167, 186, 109)),
@@ -99,7 +118,13 @@ pub(super) fn draw_player(ui: &mut UiCanvas, player: &Player) {
             col += text_width(&status) + 1;
         }
     }
-    if player.block_feedback_timer > 0.0 && !player.is_dead {
+    if player.guard_break_timer > 0.0 && !player.is_dead {
+        ui.print(col, row, " Guard Broken ", Color::rgb(240, 104, 84), PLATE);
+    } else if player.deflect_feedback_timer > 0.0 && !player.is_dead {
+        ui.print(col, row, " Deflected ", Palette::TEXT_GOLD, PLATE);
+    } else if player.guard_counter_timer > 0.0 && !player.is_dead {
+        ui.print(col, row, " Counter ", Palette::TEXT_GOLD, PLATE);
+    } else if player.block_feedback_timer > 0.0 && !player.is_dead {
         ui.print(col, row, " Guarded ", Palette::TEXT_GOLD, PLATE);
     } else if player.recovering_attack() && !player.is_dead {
         ui.print(col, row, " Recovering ", Palette::TEXT_MUTED, PLATE);

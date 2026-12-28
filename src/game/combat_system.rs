@@ -137,6 +137,8 @@ pub fn step_combat(
                     floating_texts,
                     particles,
                 );
+                let posture_dmg = (hitbox.damage as f32 * 6.5).max(8.0);
+                enemy.apply_posture_damage(posture_dmg, floating_texts, particles);
 
                 if prev_hp > 0 && enemy.hp <= 0 {
                     player.souls += enemy.souls;
@@ -215,6 +217,8 @@ pub fn step_combat(
                         floating_texts,
                         particles,
                     );
+                    let posture_dmg = (proj.damage as f32 * 4.5).max(8.0);
+                    enemy.apply_posture_damage(posture_dmg, floating_texts, particles);
                     if prev_hp > 0 && enemy.hp <= 0 {
                         player.souls += enemy.souls;
                         if config.emit_kill_feedback {
@@ -294,6 +298,9 @@ pub fn step_combat(
                             floating_texts,
                             particles,
                         );
+                        if puddle.is_acid {
+                            enemy.apply_posture_damage(6.0, floating_texts, particles);
+                        }
                         if prev_hp > 0 && enemy.hp <= 0 {
                             player.souls += enemy.souls;
                         }
@@ -319,4 +326,81 @@ pub fn step_combat(
         }
     }
     *puddles = surviving_puddles;
+}
+
+/// Selects or maintains a combat lock-on target index within range.
+/// Drops dead or out-of-range targets cleanly instead of sticking across rooms.
+pub fn select_lock_on_target(
+    player_pos: (f32, f32),
+    enemies: &[Enemy],
+    current: Option<usize>,
+    max_acquire: f32,
+    max_keep: f32,
+    cycle_next: bool,
+) -> Option<usize> {
+    let dist_sq = |e: &Enemy| {
+        let dx = e.x - player_pos.0;
+        let dy = e.y - player_pos.1;
+        dx * dx + dy * dy
+    };
+
+    if !cycle_next
+        && let Some(idx) = current
+        && let Some(e) = enemies.get(idx)
+        && e.state != EnemyState::Dead
+        && dist_sq(e) <= max_keep * max_keep
+    {
+        return Some(idx);
+    }
+
+    let max_acq_sq = max_acquire * max_acquire;
+    let mut in_range: Vec<(usize, f32)> = enemies
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.state != EnemyState::Dead)
+        .map(|(i, e)| (i, dist_sq(e)))
+        .filter(|&(_, d2)| d2 <= max_acq_sq)
+        .collect();
+    if in_range.is_empty() {
+        return None;
+    }
+    in_range.sort_by(|a, b| a.1.total_cmp(&b.1));
+    if cycle_next
+        && let Some(cur) = current
+        && let Some(pos) = in_range.iter().position(|&(i, _)| i == cur)
+    {
+        return Some(in_range[(pos + 1) % in_range.len()].0);
+    }
+    Some(in_range[0].0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::enemy::EnemyKind;
+
+    #[test]
+    fn lock_on_acquires_nearest_cycles_and_clears_on_death_or_distance() {
+        let data = CombatData::default();
+        let mut enemies = vec![
+            Enemy::new(1, EnemyKind::Skeleton, 80.0, 0.0, &data),
+            Enemy::new(2, EnemyKind::Worm, 30.0, 0.0, &data),
+            Enemy::new(3, EnemyKind::Sludge, 260.0, 0.0, &data),
+        ];
+        let first = select_lock_on_target((0.0, 0.0), &enemies, None, 160.0, 210.0, false);
+        assert_eq!(first, Some(1));
+        let cycled = select_lock_on_target((0.0, 0.0), &enemies, first, 160.0, 210.0, true);
+        assert_eq!(cycled, Some(0));
+        enemies[0].state = EnemyState::Dead;
+        assert_eq!(
+            select_lock_on_target((0.0, 0.0), &enemies, cycled, 160.0, 210.0, false),
+            Some(1)
+        );
+        // Out of keep range clears target.
+        enemies[1].x = 240.0;
+        assert_eq!(
+            select_lock_on_target((0.0, 0.0), &enemies, Some(1), 160.0, 210.0, false),
+            None
+        );
+    }
 }

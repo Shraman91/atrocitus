@@ -61,6 +61,9 @@ pub struct Enemy {
     pub flip_x: bool,
     pub hp: i32,
     pub max_hp: i32,
+    pub posture: f32,
+    pub max_posture: f32,
+    posture_decay_delay: f32,
     pub souls: u32,
     pub state: EnemyState,
     pub band: HeightBand,
@@ -113,6 +116,13 @@ impl Enemy {
             0.0
         };
 
+        let max_posture = match kind {
+            EnemyKind::Worm => 20.0,
+            EnemyKind::Fly => 25.0,
+            EnemyKind::Skeleton => 35.0,
+            EnemyKind::Sludge => 40.0,
+        };
+
         Self {
             id,
             kind,
@@ -126,6 +136,9 @@ impl Enemy {
             flip_x: false,
             hp,
             max_hp: hp,
+            posture: 0.0,
+            max_posture,
+            posture_decay_delay: 0.0,
             souls,
             state: EnemyState::Idle { timer: 0.8 + ((id % 4) as f32) * 0.4 },
             band: kind.default_band(),
@@ -269,6 +282,38 @@ impl Enemy {
         self.slow_timer = duration;
     }
 
+    /// Accumulates posture damage; breaks enemy stance into an extended stagger window at `max_posture`.
+    pub fn apply_posture_damage(
+        &mut self,
+        amount: f32,
+        floating_texts: &mut Vec<FloatingText>,
+        particles: &mut ParticleSystem,
+    ) -> bool {
+        if self.state == EnemyState::Dead || amount <= 0.0 {
+            return false;
+        }
+        self.posture += amount;
+        self.posture_decay_delay = 1.6;
+        if self.posture >= self.max_posture {
+            self.posture = 0.0;
+            self.flinch_timer = 0.95;
+            self.state = EnemyState::Flinch { timer: 0.95 };
+            self.hit_stop = self.hit_stop.max(3);
+            floating_texts.push(FloatingText::new(
+                self.x,
+                self.y - self.z - 26.0,
+                "STAGGER!",
+                Palette::TEXT_GOLD,
+                1.0,
+            ));
+            for _ in 0..8 {
+                particles.spawn_spark(self.x, self.y - self.z - 8.0, 0.0, -14.0);
+            }
+            return true;
+        }
+        false
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
@@ -293,6 +338,12 @@ impl Enemy {
             self.vx *= 0.85;
             self.vy *= 0.85;
             return;
+        }
+
+        if self.posture_decay_delay > 0.0 {
+            self.posture_decay_delay -= dt;
+        } else if self.posture > 0.0 {
+            self.posture = (self.posture - 12.0 * dt).max(0.0);
         }
 
         // Status effects: Poison DoT

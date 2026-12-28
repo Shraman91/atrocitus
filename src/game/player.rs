@@ -18,6 +18,13 @@ pub const PLAYER_RUN_SPEED: f32 = 90.0;
 pub const ROLL_DURATION: f32 = 0.38;
 pub const ROLL_COOLDOWN: f32 = 0.48;
 pub const ROLL_DISTANCE: f32 = 68.0;
+pub const PARRY_WINDOW: f32 = 0.18;
+const STAMINA_REGEN_RATE: f32 = 32.0;
+const STAMINA_REGEN_DELAY: f32 = 0.35;
+const POSTURE_DECAY_RATE: f32 = 18.0;
+const POSTURE_DECAY_DELAY: f32 = 1.2;
+const INPUT_BUFFER_WINDOW: f32 = 0.16;
+const GUARD_COUNTER_WINDOW: f32 = 1.2;
 const BLOCK_FEEDBACK_DURATION: f32 = 0.8;
 const BLOCK_IMPACT_INTERVAL: f32 = 0.22;
 
@@ -76,6 +83,19 @@ pub struct Player {
     pub souls: u32,
     pub mana: f32,
     pub max_mana: f32,
+    pub stamina: f32,
+    pub max_stamina: f32,
+    stamina_regen_delay: f32,
+    pub posture: f32,
+    pub max_posture: f32,
+    posture_regen_delay: f32,
+    pub parry_window_timer: f32,
+    pub guard_counter_timer: f32,
+    pub deflect_feedback_timer: f32,
+    pub guard_break_timer: f32,
+    pending_counter_bonus: i32,
+    roll_buffer_timer: f32,
+    attack_buffer_timer: f32,
     post_damage_iframes:f32,
     shield_reduction:f32,
     pub poison_timer: f32,
@@ -146,6 +166,19 @@ impl Player {
             souls:data.player.initial_souls,
             mana:data.player.max_mana,
             max_mana:data.player.max_mana,
+            stamina: 100.0,
+            max_stamina: 100.0,
+            stamina_regen_delay: 0.0,
+            posture: 0.0,
+            max_posture: 100.0,
+            posture_regen_delay: 0.0,
+            parry_window_timer: 0.0,
+            guard_counter_timer: 0.0,
+            deflect_feedback_timer: 0.0,
+            guard_break_timer: 0.0,
+            pending_counter_bonus: 0,
+            roll_buffer_timer: 0.0,
+            attack_buffer_timer: 0.0,
             post_damage_iframes:data.player.post_damage_iframes,
             shield_reduction:data.knight.shield_damage_reduction.clamp(0.,1.),
             poison_timer: 0.0,
@@ -265,19 +298,62 @@ impl Player {
         let dist = (dx * dx + dy * dy).sqrt().max(0.01);
         let attack_dir = (dx / dist, dy / dist);
 
-        // Check Knight Shield Block
+        // Check Knight Shield Block & Timed Deflection
         if self.is_blocking && self.equipped_class == Some(ClassKind::Knight) {
             let facing_x = self.facing_angle.cos();
             let facing_y = self.facing_angle.sin();
             // Dot product between facing and incoming attack direction
             let dot = facing_x * attack_dir.0 + facing_y * attack_dir.1;
             if dot > 0.2 {
-                // Frontal block! 80% damage reduction
+                if self.parry_window_timer > 0.0 {
+                    // Perfect deflection: zero HP & zero posture damage, opens guard counter!
+                    self.parry_window_timer = 0.0;
+                    self.deflect_feedback_timer = 0.85;
+                    self.guard_counter_timer = GUARD_COUNTER_WINDOW;
+                    self.block_feedback_timer = BLOCK_FEEDBACK_DURATION;
+                    self.hit_stop = 4;
+                    self.screen_shake.add(0.28);
+                    play(SoundCue::ShieldBlock);
+                    floating_texts.push(FloatingText::new(
+                        self.x,
+                        self.y - 24.0,
+                        "DEFLECT!",
+                        Palette::TEXT_GOLD,
+                        0.9,
+                    ));
+                    for _ in 0..10 {
+                        particles.spawn_spark(
+                            self.x + facing_x * 9.0,
+                            self.y - 12.0,
+                            -facing_x * 16.0,
+                            -facing_y * 16.0,
+                        );
+                    }
+                    return false;
+                }
+
+                // Frontal sustained block: 80% damage reduction, stamina & posture drain.
                 final_damage = ((damage as f32) * (1.-self.shield_reduction)).round() as i32;
                 blocked = true;
                 // Sustained contact is tested every tick. Replaying hit-stop here on every
                 // absorbed contact would keep the player frozen inside the enemy.
                 if self.block_feedback_timer <= BLOCK_FEEDBACK_DURATION - BLOCK_IMPACT_INTERVAL {
+                    self.spend_stamina(12.0);
+                    self.posture += 18.0;
+                    self.posture_regen_delay = POSTURE_DECAY_DELAY;
+                    if self.posture >= self.max_posture {
+                        self.posture = 0.0;
+                        self.is_blocking = false;
+                        self.guard_break_timer = 0.65;
+                        self.flinch_timer = 0.45;
+                        floating_texts.push(FloatingText::new(
+                            self.x,
+                            self.y - 24.0,
+                            "GUARD BROKEN!",
+                            Color::rgb(245, 108, 86),
+                            1.0,
+                        ));
+                    }
                     self.hit_stop = 4;
                     self.screen_shake.add(0.25);
                     self.block_feedback_timer = BLOCK_FEEDBACK_DURATION;
@@ -359,6 +435,14 @@ impl Player {
         }
     }
 
+    pub fn spend_stamina(&mut self, amount: f32) {
+        if amount <= 0.0 {
+            return;
+        }
+        self.stamina = (self.stamina - amount).max(0.0);
+        self.stamina_regen_delay = STAMINA_REGEN_DELAY;
+    }
+
     pub fn respawn_at(&mut self, bonfire_x: f32, bonfire_y: f32) {
         self.x = bonfire_x;
         self.y = bonfire_y + 16.0;
@@ -367,6 +451,17 @@ impl Player {
         self.hp = self.max_hp;
         self.health_trail = self.hp as f32;
         self.mana = self.max_mana;
+        self.stamina = self.max_stamina;
+        self.stamina_regen_delay = 0.0;
+        self.posture = 0.0;
+        self.posture_regen_delay = 0.0;
+        self.parry_window_timer = 0.0;
+        self.guard_counter_timer = 0.0;
+        self.deflect_feedback_timer = 0.0;
+        self.guard_break_timer = 0.0;
+        self.pending_counter_bonus = 0;
+        self.roll_buffer_timer = 0.0;
+        self.attack_buffer_timer = 0.0;
         self.poison_timer = 0.0;
         self.acid_timer = 0.0;
         self.i_frames_timer = 1.0;
@@ -508,6 +603,40 @@ impl Player {
         self.health_trail = (self.health_trail - dt * self.max_hp as f32 * 0.55)
             .max(self.hp as f32);
         self.block_feedback_timer = (self.block_feedback_timer - dt).max(0.0);
+        self.parry_window_timer = (self.parry_window_timer - dt).max(0.0);
+        self.guard_counter_timer = (self.guard_counter_timer - dt).max(0.0);
+        self.deflect_feedback_timer = (self.deflect_feedback_timer - dt).max(0.0);
+        self.guard_break_timer = (self.guard_break_timer - dt).max(0.0);
+
+        if self.stamina_regen_delay > 0.0 {
+            self.stamina_regen_delay = (self.stamina_regen_delay - dt).max(0.0);
+        } else if self.stamina < self.max_stamina {
+            let rate = if self.is_blocking {
+                STAMINA_REGEN_RATE * 0.45
+            } else {
+                STAMINA_REGEN_RATE
+            };
+            self.stamina = (self.stamina + rate * dt).min(self.max_stamina);
+        }
+
+        if self.posture_regen_delay > 0.0 {
+            self.posture_regen_delay = (self.posture_regen_delay - dt).max(0.0);
+        } else if self.posture > 0.0 {
+            self.posture = (self.posture - POSTURE_DECAY_RATE * dt).max(0.0);
+        }
+
+        if self.roll_buffer_timer > 0.0 {
+            self.roll_buffer_timer = (self.roll_buffer_timer - dt).max(0.0);
+            if self.roll_buffer_timer <= 0.0 {
+                self.roll_buffered = false;
+            }
+        }
+        if self.attack_buffer_timer > 0.0 {
+            self.attack_buffer_timer = (self.attack_buffer_timer - dt).max(0.0);
+            if self.attack_buffer_timer <= 0.0 {
+                self.attack_buffered = false;
+            }
+        }
         // Hit-stop frames freeze player action
         if self.hit_stop > 0 {
             self.hit_stop -= 1;
@@ -601,6 +730,7 @@ impl Player {
             self.roll_cooldown -= dt;
             if self.roll_cooldown <= 0.15 && input.just_pressed(VirtualKey::Space) {
                 self.roll_buffered = true;
+                self.roll_buffer_timer = INPUT_BUFFER_WINDOW;
             }
         }
 
@@ -654,15 +784,20 @@ impl Player {
         };
         let aim_dist = aim_dist_sq.sqrt().max(0.01);
 
-        // Knight Shield Block (Hold RMB)
-        if self.equipped_class == Some(ClassKind::Knight) {
+        // Knight Shield Block (Hold RMB) — raising guard opens the timed parry window.
+        let was_blocking = self.is_blocking;
+        if self.equipped_class == Some(ClassKind::Knight) && self.guard_break_timer <= 0.0 {
             self.is_blocking = input.mouse_right_held && !self.is_rolling && !self.is_attacking
                 && self.attack_recovery <= 0.0;
         } else {
             self.is_blocking = false;
         }
+        if self.is_blocking && !was_blocking {
+            self.parry_window_timer = PARRY_WINDOW;
+        }
         if self.is_blocking {
             self.attack_buffered = false;
+            self.attack_buffer_timer = 0.0;
         }
 
         // Mage Nova Charging
@@ -819,15 +954,44 @@ impl Player {
                 let progress = 1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0);
                 if (0.68..=0.94).contains(&progress) && !self.hit_enemies_this_attack.is_empty() {
                     self.attack_buffered = true;
+                    self.attack_buffer_timer = INPUT_BUFFER_WINDOW;
                 }
             } else if self.attack_recovery <= 0.0 && !self.is_rolling && !self.is_blocking {
                 self.attack_buffered = true;
+                self.attack_buffer_timer = INPUT_BUFFER_WINDOW;
             }
         }
 
+        let min_attack_stamina = match self.equipped_class {
+            Some(ClassKind::Mage) => 0.0,
+            _ => 5.0,
+        };
         if self.attack_buffered && !self.is_attacking && !self.is_rolling && !self.is_blocking
-            && !self.is_charging_nova && self.attack_recovery <= 0.0 {
+            && !self.is_charging_nova && self.attack_recovery <= 0.0
+            && self.stamina >= min_attack_stamina
+        {
             self.attack_buffered = false;
+            self.attack_buffer_timer = 0.0;
+            let attack_stamina_cost = match self.equipped_class {
+                Some(ClassKind::Mage) => 0.0,
+                Some(ClassKind::Alchemist) => 6.0,
+                Some(ClassKind::Assassin) => 8.0,
+                _ => 10.0,
+            };
+            self.spend_stamina(attack_stamina_cost);
+            self.pending_counter_bonus = if self.guard_counter_timer > 0.0 {
+                self.guard_counter_timer = 0.0;
+                floating_texts.push(FloatingText::new(
+                    self.x,
+                    self.y - 24.0,
+                    "COUNTER!",
+                    Palette::TEXT_GOLD,
+                    0.8,
+                ));
+                2
+            } else {
+                0
+            };
             self.hit_enemies_this_attack.clear();
             self.attack_angle = aim_angle;
             self.melee_arc = None;
@@ -1024,6 +1188,12 @@ impl Player {
                         });
                     }
                 }
+                if self.pending_counter_bonus > 0 {
+                    if let Some(hb) = hitboxes.last_mut() {
+                        hb.damage += self.pending_counter_bonus;
+                    }
+                    self.pending_counter_bonus = 0;
+                }
             }
 
             if self.attack_timer <= 0.0 {
@@ -1046,12 +1216,16 @@ impl Player {
         // Trigger Dodge Roll (Space only)
         let wants_roll = (input.just_pressed(VirtualKey::Space) || self.roll_buffered)
             && self.roll_cooldown <= 0.0
-            && !self.is_attacking;
+            && !self.is_attacking
+            && self.stamina >= 10.0;
 
         if wants_roll {
             play(SoundCue::Dodge);
+            self.spend_stamina(20.0);
             self.roll_buffered = false;
+            self.roll_buffer_timer = 0.0;
             self.attack_buffered = false;
+            self.attack_buffer_timer = 0.0;
             self.combo_step = 0;
             self.is_rolling = true;
             self.roll_timer = ROLL_DURATION;
@@ -1577,5 +1751,60 @@ mod tests {
             "3D roll must follow camera-relative W instead of mouse cursor, got {:?}",
             view_player.roll_dir
         );
+    }
+
+    #[test]
+    fn timed_parry_deflects_and_sustained_block_breaks_posture() {
+        let data = CombatData::default();
+        let mut p = Player::with_stats(100.0, 100.0, &data);
+        p.set_class(Some(ClassKind::Knight));
+        p.facing_angle = 0.0; // East
+        p.is_blocking = true;
+        p.parry_window_timer = PARRY_WINDOW;
+        let mut text = Vec::new();
+        let mut particles = ParticleSystem::new(16);
+
+        // Inside parry window: zero HP damage, zero posture damage, grants counter window.
+        p.take_damage(5, (140.0, 100.0), HeightBand::Mid, None, &mut text, &mut particles);
+        assert_eq!(p.hp, p.max_hp);
+        assert_eq!(p.posture, 0.0);
+        assert!(p.guard_counter_timer > 0.0);
+
+        // Sustained blocking past parry window reduces damage by 80% and builds posture until break.
+        p.parry_window_timer = 0.0;
+        p.posture = 90.0;
+        p.block_feedback_timer = 0.0;
+        p.take_damage(5, (140.0, 100.0), HeightBand::Mid, None, &mut text, &mut particles);
+        assert_eq!(p.hp, p.max_hp - 1);
+        assert!(!p.is_blocking, "guard break must lower shield");
+        assert!(p.guard_break_timer > 0.0);
+    }
+
+    #[test]
+    fn stamina_spends_regens_and_mage_casts_cost_zero_stamina() {
+        let data = CombatData::default();
+        let world = World::build(240, 160);
+        let (mut shots, mut puddles, mut hits, mut text) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut particles = ParticleSystem::new(16);
+
+        let mut mage = Player::with_stats(120.0, 80.0, &data);
+        mage.set_class(Some(ClassKind::Mage));
+        let mut click = InputState::new();
+        click.mouse_left_just_pressed = true;
+        mage.update(1.0 / 60.0, &click, (180.0, 80.0), &world, &mut shots, &mut puddles, &mut hits, &mut text, &mut particles, &data);
+        assert_eq!(mage.stamina, mage.max_stamina, "Mage casting must cost zero stamina");
+
+        let mut knight = Player::with_stats(120.0, 80.0, &data);
+        knight.set_class(Some(ClassKind::Knight));
+        let mut roll = InputState::new();
+        roll.press_key_for_test(VirtualKey::Space);
+        knight.update(1.0 / 60.0, &roll, (180.0, 80.0), &world, &mut shots, &mut puddles, &mut hits, &mut text, &mut particles, &data);
+        assert!((knight.stamina - 80.0).abs() < 0.01, "roll must spend 20 stamina");
+
+        let idle = InputState::new();
+        for _ in 0..90 {
+            knight.update(1.0 / 60.0, &idle, (180.0, 80.0), &world, &mut shots, &mut puddles, &mut hits, &mut text, &mut particles, &data);
+        }
+        assert!(knight.stamina > 99.0, "stamina must recover cleanly after regen delay");
     }
 }
