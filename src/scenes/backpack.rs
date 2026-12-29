@@ -31,7 +31,9 @@ impl BackpackScene {
 }
 
 impl Scene for BackpackScene {
-    fn pack_feedback(&mut self, msg: &'static str, inventory: Inventory) {
+    fn pack_feedback(&mut self, feedback: crate::game::trade::PackFeedback) {
+        let msg = feedback.message;
+        let inventory = feedback.inventory;
         self.feedback = Some(msg);
         self.inventory = inventory;
     }
@@ -46,7 +48,7 @@ impl Scene for BackpackScene {
         input: &InputState,
         _bank: &SpriteBank,
     ) -> SceneTransition {
-        if input.just_pressed(VirtualKey::Escape) || input.just_pressed(VirtualKey::B) {
+        if input.just_pressed(VirtualKey::Escape) || input.action_pressed(crate::game::settings::Action::Backpack) {
             return SceneTransition::Pop;
         }
 

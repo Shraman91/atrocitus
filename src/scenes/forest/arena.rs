@@ -359,7 +359,7 @@ impl ForestScene {
         let (s, c) = yaw.sin_cos();
         let top_x = self.camera.x + self.camera.screen_w * 0.5;
         let top_y = self.camera.y + self.camera.screen_h * 0.5;
-        let (shake_ox, shake_oy) = self.player.screen_shake.get_offset(self.time);
+        let (shake_ox, shake_oy) = self.player.shake_offset(self.time);
 
         // Player-oriented pivot looks slightly ahead along the camera forward direction.
         let look_ahead = 22.0;

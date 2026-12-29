@@ -66,7 +66,7 @@ impl Scene for ClassSelectScene {
         if self.confirm_modal {
             if input.just_pressed(VirtualKey::Enter)
                 || input.just_pressed(VirtualKey::Space)
-                || input.just_pressed(VirtualKey::E)
+                || input.action_pressed(crate::game::settings::Action::Interact)
                 || input.mouse_left_just_pressed
             {
                 let chosen = self.classes[self.selected_idx].kind();
@@ -112,7 +112,9 @@ impl Scene for ClassSelectScene {
 
         for i in 0..num_cards {
             let cx = start_col + i * (card_w + card_gap);
-            if mx >= cx && mx < cx + card_w && my >= start_row && my < start_row + card_h {
+            if (input.mouse_moved || input.mouse_left_just_pressed)
+                && mx >= cx && mx < cx + card_w && my >= start_row && my < start_row + card_h
+            {
                 self.selected_idx = i;
                 if input.mouse_left_just_pressed {
                     self.confirm_modal = true;
@@ -282,5 +284,27 @@ impl Scene for ClassSelectScene {
             ui.print_centered(my + 2, &format!("AWAKEN AS {}?", cur.name), Palette::TEXT_GOLD, bg);
             ui.print_centered(my + 4, "[ENTER / CLICK] CONFIRM    [ESC] CANCEL", Palette::TEXT_BRIGHT, bg);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stationary_mouse_does_not_override_keyboard_class_selection() {
+        let bank = SpriteBank::build();
+        let mut scene = ClassSelectScene::new();
+        scene.selected_idx = 0;
+        let mut input = InputState::new();
+        input.mouse_cell = (10, 7);
+        input.press_key_for_test(VirtualKey::Right);
+        scene.update(0.0, &input, &bank);
+        assert_eq!(scene.selected_idx, 1);
+
+        input.consume_edges();
+        input.mouse_moved = true;
+        scene.update(0.0, &input, &bank);
+        assert_eq!(scene.selected_idx, 0);
     }
 }

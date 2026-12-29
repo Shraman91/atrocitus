@@ -197,6 +197,7 @@ impl Npc {
         py: f32,
         mx: f32,
         my: f32,
+        key: &str,
     ) {
         let in_range = self.is_player_in_range(px, py);
         let hovered = self.is_mouse_hovered(mx, my);
@@ -205,14 +206,16 @@ impl Npc {
             let scr_x = (self.x - cam_x as f32).round() as i32;
             let scr_y = (self.y - cam_y as f32).round() as i32;
 
-            let prompt = self.action_prompt();
-            let prompt_w = TextRenderer::measure_width(prompt, FontSize::Tiny3x5);
+            let prompt =
+                self.action_prompt()
+                    .replacen("[E / Click]", &format!("[{key} / Click]"), 1);
+            let prompt_w = TextRenderer::measure_width(&prompt, FontSize::Tiny3x5);
             let bx = scr_x - prompt_w / 2;
             let by = scr_y - 36;
 
             fb.draw_rect(bx - 3, by - 2, prompt_w + 6, 9, Palette::UI_PANEL_BG, true);
             fb.draw_rect(bx - 3, by - 2, prompt_w + 6, 9, self.accent_color(), false);
-            TextRenderer::draw_text(fb, bx, by, prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
+            TextRenderer::draw_text(fb, bx, by, &prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
 
             // Nameplate above prompt if hovered
             if hovered {

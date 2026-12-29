@@ -17,6 +17,7 @@ pub struct DialogueScene {
     chars_revealed: usize,
     time: f32,
     letterbox_anim: f32,
+    reduced_motion: bool,
 }
 
 impl Default for DialogueScene {
@@ -40,11 +41,16 @@ impl DialogueScene {
             chars_revealed: 0,
             time: 0.0,
             letterbox_anim: 0.0,
+            reduced_motion: false,
         }
     }
 }
 
 impl Scene for DialogueScene {
+    fn set_user_settings(&mut self, settings: &crate::game::settings::UserSettings) {
+        self.reduced_motion = settings.accessibility.reduced_motion;
+    }
+
     fn update(
         &mut self,
         dt: f32,
@@ -52,7 +58,9 @@ impl Scene for DialogueScene {
         _bank: &SpriteBank,
     ) -> SceneTransition {
         self.time += dt;
-        if self.letterbox_anim < 1.0 {
+        if self.reduced_motion {
+            self.letterbox_anim = 1.0;
+        } else if self.letterbox_anim < 1.0 {
             self.letterbox_anim = (self.letterbox_anim + dt * 3.0).min(1.0);
         }
 
@@ -64,7 +72,7 @@ impl Scene for DialogueScene {
 
         let wants_advance = input.just_pressed(VirtualKey::Space)
             || input.just_pressed(VirtualKey::Enter)
-            || input.just_pressed(VirtualKey::E)
+            || input.action_pressed(crate::game::settings::Action::Interact)
             || input.mouse_left_just_pressed;
 
         if input.just_pressed(VirtualKey::Escape) {

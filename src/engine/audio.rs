@@ -1,9 +1,13 @@
 use rodio::buffer::SamplesBuffer;
 use rodio::mixer::Mixer;
-use rodio::{DeviceSinkBuilder, MixerDeviceSink, nz};
+use rodio::{DeviceSinkBuilder, MixerDeviceSink, Source, nz};
+use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 use std::num::NonZeroU32;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    Mutex, OnceLock, RwLock,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 
 // Start, duration, start/end pitch, noise mix, and gain.
@@ -28,10 +32,72 @@ pub enum SoundCue {
     GreatwoodSweep,
     SacRupture,
     GreatwoodFalls,
+    Footstep,
+    MenuClick,
+    Deflect,
+    GuardBreak,
+    BlightWhisper,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioCategory {
+    Sfx,
+    Ambience,
+    Ui,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioSettings {
+    pub master: f32,
+    pub sfx: f32,
+    pub ambience: f32,
+    pub ui: f32,
+    pub muted: bool,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        Self::FULL_VOLUME
+    }
+}
+
+impl AudioSettings {
+    const FULL_VOLUME: Self = Self {
+        master: 1.0,
+        sfx: 1.0,
+        ambience: 1.0,
+        ui: 1.0,
+        muted: false,
+    };
+
+    pub fn normalized(self) -> Self {
+        let clamp = |value| crate::game::settings::unit_interval(value, 1.0);
+        Self {
+            master: clamp(self.master),
+            sfx: clamp(self.sfx),
+            ambience: clamp(self.ambience),
+            ui: clamp(self.ui),
+            muted: self.muted,
+        }
+    }
+
+    pub fn gain(self, category: AudioCategory) -> f32 {
+        let settings = self.normalized();
+        if settings.muted {
+            return 0.0;
+        }
+        settings.master
+            * match category {
+                AudioCategory::Sfx => settings.sfx,
+                AudioCategory::Ambience => settings.ambience,
+                AudioCategory::Ui => settings.ui,
+            }
+    }
 }
 
 impl SoundCue {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 22] = [
         Self::WeaponSwing,
         Self::SpellCast,
         Self::Flintlock,
@@ -49,7 +115,23 @@ impl SoundCue {
         Self::GreatwoodSweep,
         Self::SacRupture,
         Self::GreatwoodFalls,
+        Self::Footstep,
+        Self::MenuClick,
+        Self::Deflect,
+        Self::GuardBreak,
+        Self::BlightWhisper,
     ];
+
+    pub fn category(self) -> AudioCategory {
+        match self {
+            Self::MenuClick | Self::Loot | Self::BonfireRest => AudioCategory::Ui,
+            Self::GreatwoodAwakens
+            | Self::GreatwoodWindsUp
+            | Self::GreatwoodFalls
+            | Self::BlightWhisper => AudioCategory::Ambience,
+            _ => AudioCategory::Sfx,
+        }
+    }
 
     fn render(self) -> SamplesBuffer {
         let notes: &[SoundLayer] = match self {
@@ -106,6 +188,11 @@ impl SoundCue {
                 (0.44, 0.88, 220., 220., 0., 0.11),
                 (0.61, 0.91, 294., 294., 0., 0.10),
             ],
+            Self::Footstep => &[(0.0, 0.09, 172.0, 48.0, 0.65, 0.16)],
+            Self::MenuClick => &[(0.0, 0.055, 490.0, 280.0, 0.18, 0.10)],
+            Self::Deflect => &[(0.0, 0.19, 1_280.0, 610.0, 0.18, 0.17)],
+            Self::GuardBreak => &[(0.0, 0.22, 260.0, 52.0, 0.70, 0.22)],
+            Self::BlightWhisper => &[(0.0, 0.72, 118.0, 80.0, 0.84, 0.19)],
         };
         const RATE: NonZeroU32 = nz!(24_000);
         let rate = RATE.get() as f32;
@@ -149,6 +236,14 @@ struct Audio {
 
 static AUDIO: OnceLock<Audio> = OnceLock::new();
 static SINK: OnceLock<fn(SoundCue)> = OnceLock::new();
+static SETTINGS: RwLock<AudioSettings> = RwLock::new(AudioSettings::FULL_VOLUME);
+static FORCED_MUTE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_settings(settings: AudioSettings) {
+    if let Ok(mut current) = SETTINGS.write() {
+        *current = settings.normalized();
+    }
+}
 
 /// The caller owns the device for the lifetime of the game. Missing devices are silent.
 pub fn initialize() -> Option<MixerDeviceSink> {
@@ -157,14 +252,15 @@ pub fn initialize() -> Option<MixerDeviceSink> {
 
 /// Initializes audio output unless explicitly muted via CLI or `ATROCITUS_MUTE`.
 pub fn initialize_with_mute(muted: bool) -> Option<MixerDeviceSink> {
-    if muted || std::env::var_os("ATROCITUS_MUTE").is_some() {
-        return None;
-    }
-    let mut device = DeviceSinkBuilder::from_default_device()
-        .ok()?
-        .with_error_callback(|_| {})
-        .open_sink_or_fallback()
-        .ok()?;
+    let muted = muted || std::env::var_os("ATROCITUS_MUTE").is_some();
+    FORCED_MUTE.store(muted, Ordering::Relaxed);
+    let mut device = open_if_enabled(muted, || {
+        DeviceSinkBuilder::from_default_device()
+            .ok()?
+            .with_error_callback(|_| {})
+            .open_sink_or_fallback()
+            .ok()
+    })?;
     device.log_on_drop(false);
     AUDIO
         .set(Audio {
@@ -176,10 +272,26 @@ pub fn initialize_with_mute(muted: bool) -> Option<MixerDeviceSink> {
     Some(device)
 }
 
+fn open_if_enabled(
+    muted: bool,
+    open: impl FnOnce() -> Option<MixerDeviceSink>,
+) -> Option<MixerDeviceSink> {
+    if muted { None } else { open() }
+}
+
 pub fn set_sink(sink: fn(SoundCue)) -> Result<(), fn(SoundCue)> {
     SINK.set(sink)
 }
 pub fn play(cue: SoundCue) {
+    if FORCED_MUTE.load(Ordering::Relaxed) {
+        return;
+    }
+    let gain = SETTINGS
+        .read()
+        .map_or(0.0, |settings| settings.gain(cue.category()));
+    if gain <= 0.0 {
+        return;
+    }
     if let Some(sink) = SINK.get() {
         sink(cue);
         return;
@@ -196,7 +308,7 @@ pub fn play(cue: SoundCue) {
     }
     last[index] = Some(now);
     drop(last);
-    audio.mixer.add(audio.clips[index].clone());
+    audio.mixer.add(audio.clips[index].clone().amplify(gain));
 }
 
 #[cfg(test)]
@@ -214,5 +326,27 @@ mod tests {
             assert_eq!(samples[0], 0.);
             assert!(samples.last().unwrap().abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn category_volume_is_clamped_and_respects_mute() {
+        let mut settings = AudioSettings {
+            master: 0.5,
+            sfx: 6.0,
+            ambience: -0.2,
+            ui: 0.4,
+            muted: false,
+        };
+        assert_eq!(settings.gain(SoundCue::WeaponSwing.category()), 0.5);
+        assert_eq!(settings.gain(SoundCue::BlightWhisper.category()), 0.0);
+        assert_eq!(settings.gain(SoundCue::BonfireRest.category()), 0.2);
+        settings.muted = true;
+        assert_eq!(settings.gain(SoundCue::WeaponSwing.category()), 0.0);
+    }
+
+    #[test]
+    fn a_muted_or_missing_device_keeps_startup_silent() {
+        assert!(open_if_enabled(true, || panic!("muted startup tried to open audio")).is_none());
+        assert!(open_if_enabled(false, || None).is_none());
     }
 }

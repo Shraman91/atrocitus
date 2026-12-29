@@ -3,7 +3,10 @@ mod arena_view;
 mod checkpoint;
 use arena::{Encounter, Phase};
 use super::backpack::BackpackScene;
+use super::blight_rite::BlightRiteScene;
 use super::map::MapScene;
+use super::progression::ProgressionScene;
+use super::settings::SettingsScene;
 use super::spellbook::SpellbookScene;
 use super::title::TitleScene;
 use super::{Scene, SceneTransition};
@@ -25,14 +28,19 @@ use crate::game::combat::{
     Bloodstain, CombatData, FloatingText, HazardPuddle, HeightBand, Hitbox,
     SpatialHash, StatusEffectKind,
 };
+use crate::game::corruption::CorruptionState;
 use crate::game::enemy::{Enemy, EnemyKind, EnemyState};
 use crate::game::inventory::{GroundItem, Inventory};
 use crate::game::map::MapGrid;
+use crate::game::narrative::{EndingKind, GREATWOOD_SLAIN, KEEP_ENDING};
 use crate::game::particles::ParticleSystem;
 use crate::game::player::Player;
+use crate::game::settings::{Action, KeyBindings, UserSettings};
+use crate::game::trade::PackFeedback;
 use crate::game::world::{
     ForestAreaConfig, ForestPartConfig, ForestPartId, PropType, World,
 };
+use crate::game::world_graph::{ASHEN_COLOSSEUM, WorldGraph, WorldState};
 use crate::ui::canvas::PanelStyle;
 use crate::ui::layout::Rect;
 use crate::ui::UiCanvas;
@@ -42,6 +50,10 @@ const FOG_GATE_HALF_W: i32 = 19; // bank.fog_wall_gate width is 38
 const FOG_GATE_BASE_Y: i32 = 35; // bottom row of pillar bases (height 36)
 const FOG_GATE_INNER_LEFT: i32 = 5;
 const FOG_GATE_INNER_RIGHT: i32 = 32;
+const PAUSE_ITEMS: [&str; 6] = [
+    "Resume Game", "Toggle Controls HUD", "Attributes", "Settings",
+    "Return to Ashen Colosseum", "Exit to Title Menu",
+];
 
 fn fog_gate_inner_top(lx: i32) -> i32 {
     // Matches generate_fog_wall_gate() lintel underside pixel-for-pixel.
@@ -50,6 +62,9 @@ fn fog_gate_inner_top(lx: i32) -> i32 {
 
 pub struct ForestScene {
     area_config: ForestAreaConfig,
+    world_graph: WorldGraph,
+    world_state: WorldState,
+    bindings: KeyBindings,
     current_part_id: ForestPartId,
     boss: Encounter,
     visited: Vec<(ForestPartId, MapGrid, Vec<GroundItem>)>,
@@ -113,6 +128,8 @@ pub struct ForestScene {
 impl ForestScene {
     pub fn new(chosen_class: Option<ClassKind>, start_part: ForestPartId, carried_souls: u32) -> Self {
         let area_config = ForestAreaConfig::load();
+        let mut world_state = WorldState::default();
+        world_state.discover(start_part.region_id());
         let part_cfg = area_config
             .get_part(start_part)
             .cloned()
@@ -156,6 +173,9 @@ impl ForestScene {
         let spatial_hash = SpatialHash::with_bounds(world.width as f32, world.height as f32);
         Self {
             area_config,
+            world_graph: WorldGraph::load(),
+            world_state,
+            bindings: KeyBindings::default(),
             current_part_id: start_part,
             boss: Encounter::new(combat_data.greatwood),
             visited: Vec::new(),
@@ -262,6 +282,7 @@ impl ForestScene {
     pub fn switch_to_part(&mut self, next_part_id: ForestPartId, spawn_pos: (f32, f32)) {
         let previous = self.current_part_id;
         self.current_part_id = next_part_id;
+        self.world_state.discover(next_part_id.region_id());
         let part_cfg = self
             .area_config
             .get_part(next_part_id)
@@ -336,6 +357,61 @@ impl ForestScene {
         self.arena_aim_hold = 0.0;
     }
 
+    pub(super) fn discover_hub(&mut self) {
+        self.world_state.discover(ASHEN_COLOSSEUM);
+    }
+
+    fn gateway_available(&self, to: &str) -> Result<(), &'static str> {
+        self.world_graph.traverse(
+            self.current_part_id.region_id(),
+            to,
+            &self.world_state,
+            &self.player.corruption(),
+        )
+    }
+
+    fn queue_traversal(&mut self, target: ForestPartId, spawn: (f32, f32)) {
+        self.traversal_timer = 0.6;
+        self.traversal_target = Some(target);
+        self.traversal_spawn = spawn;
+    }
+
+    fn traversal_flash_alpha(&self) -> u8 {
+        if self.traversal_timer <= 0.0 {
+            return 0;
+        }
+        let progress = (1.0 - self.traversal_timer / 0.6).clamp(0.0, 1.0);
+        let alpha = progress.min(1.0 - progress) * 440.0;
+        (alpha * self.player.accessibility().flash_scale()).round() as u8
+    }
+
+    fn moonroot_passage(&self, part: &ForestPartConfig) -> Option<(f32, f32)> {
+        let chapel = ForestPartId::Chapel.region_id();
+        let gate = self.world_graph.gateway(part.id.region_id(), chapel)?;
+        if part.id != ForestPartId::DeepForest
+            || !gate.shortcut
+            || !gate.is_visible(&self.player.corruption())
+        {
+            return None;
+        }
+        part.landmarks.iter().find(|site| site.name == "Moonroot Pools").map(|site| site.position)
+    }
+
+    fn can_open_rite(&self) -> bool {
+        !self.player.is_dead
+            && !self.boss.active()
+            && self.traversal_timer <= 0.0
+            && self.bonfire.as_ref().is_some_and(|bonfire| {
+                bonfire.is_player_in_range(self.player.x, self.player.y)
+            })
+    }
+
+    fn near_moonroot_passage(&self, part: &ForestPartConfig) -> bool {
+        !self.player.is_dead && self.moonroot_passage(part).is_some_and(|(x, y)| {
+            (self.player.x - x).hypot(self.player.y - y) < 22.0
+        })
+    }
+
     fn respawn_area_enemies(&mut self) {
         if let Some(part_cfg) = self.area_config.get_part(self.current_part_id) {
             self.enemies.clear();
@@ -355,17 +431,30 @@ impl ForestScene {
 }
 
 impl Scene for ForestScene {
+    fn set_user_settings(&mut self, settings: &UserSettings) {
+        self.player.set_accessibility(settings.accessibility);
+        self.bindings.clone_from(&settings.bindings);
+    }
+
+    fn apply_blight_rite(&mut self, world: WorldState, corruption: CorruptionState) {
+        self.save_blight_rite(world, corruption);
+    }
+
+    fn corruption_intensity(&self) -> Option<f32> {
+        Some(self.player.corruption().shader_intensity())
+    }
+
     fn pack_action(
         &mut self,
         action: crate::game::trade::PackAction,
-    ) -> Option<(&'static str, Inventory)> {
+    ) -> Option<PackFeedback> {
         let message = self.inventory.act(
             action,
             &mut self.player,
             &mut self.projectiles,
             &mut self.hitboxes,
         );
-        Some((message, self.inventory.clone()))
+        Some(PackFeedback::new(message, &self.inventory, &self.player))
     }
     fn on_resize(&mut self, w: usize, h: usize) {
         self.camera.resize(w as f32, h as f32);
@@ -388,13 +477,15 @@ impl Scene for ForestScene {
                 self.pause_selected = self.pause_selected.saturating_sub(1);
             }
             if input.just_pressed(VirtualKey::S) || input.just_pressed(VirtualKey::Down) {
-                self.pause_selected = (self.pause_selected + 1).min(3);
+                self.pause_selected = (self.pause_selected + 1).min(PAUSE_ITEMS.len() - 1);
             }
             if input.just_pressed(VirtualKey::Enter) || input.just_pressed(VirtualKey::Space) {
                 match self.pause_selected {
                     0 => self.is_paused = false,
                     1 => self.show_controls = !self.show_controls,
-                    2 => {
+                    2 => return SceneTransition::Push(Box::new(ProgressionScene::new(&self.player))),
+                    3 => return SceneTransition::Push(Box::new(SettingsScene::default())),
+                    4 => {
                         // Return to Ashen Colosseum hub
                         if !self.checkpoint(false) {
                             self.is_paused = false;
@@ -405,7 +496,7 @@ impl Scene for ForestScene {
                         lobby.player.set_class(self.player.equipped_class);
                         return SceneTransition::Switch(Box::new(lobby));
                     }
-                    3 => {
+                    5 => {
                         if !self.checkpoint(true) {
                             self.is_paused = false;
                             return SceneTransition::None;
@@ -418,17 +509,24 @@ impl Scene for ForestScene {
             return SceneTransition::None;
         }
 
+        if input.action_pressed(Action::Rite) && self.can_open_rite() {
+            return SceneTransition::Push(Box::new(BlightRiteScene::new(
+                self.world_state.clone(),
+                self.player.corruption(),
+            )));
+        }
+
         // Hotkeys for Inventory (B), Spells (K), Map (M)
-        if input.just_pressed(VirtualKey::B) {
+        if input.action_pressed(Action::Backpack) {
             return SceneTransition::Push(Box::new(BackpackScene::new(self.inventory.clone())));
         }
 
-        if input.just_pressed(VirtualKey::K) {
+        if input.action_pressed(Action::Spellbook) {
             return SceneTransition::Push(Box::new(SpellbookScene::new()));
         }
 
         // Cycle exploration combat lock-on target (Tab)
-        if input.just_pressed(VirtualKey::Tab) {
+        if input.action_pressed(Action::LockOn) {
             self.locked_enemy = crate::game::combat_system::select_lock_on_target(
                 (self.player.x, self.player.y),
                 &self.enemies,
@@ -449,7 +547,7 @@ impl Scene for ForestScene {
         }
 
         // Open Map (M)
-        if input.just_pressed(VirtualKey::M) {
+        if input.action_pressed(Action::Map) {
             let part_cfg = self
                 .area_config
                 .get_part(self.current_part_id)
@@ -470,6 +568,9 @@ impl Scene for ForestScene {
                 part_cfg.stage_center.is_none() || self.boss.phase == Phase::Fallen
             }) {
                 markers.push(("◇", gate, Palette::GOLD_TRIM));
+            }
+            if let Some(passage) = self.moonroot_passage(&part_cfg) {
+                markers.push(("◈", passage, Color::rgb(202, 162, 229)));
             }
             let map = MapScene::new(
                 format!("{} - MAP", part_cfg.name.to_uppercase()),
@@ -605,7 +706,7 @@ impl Scene for ForestScene {
             }
 
             if let Some((cx, cy, is_enemy)) = nearest_corpse {
-                if input.is_held(VirtualKey::E) {
+                if input.action_held(Action::Interact) {
                     self.player.corpse_channel_timer += dt;
                     for _ in 0..2 {
                         self.particles.spawn_spark(cx, cy, 0.0, -10.0);
@@ -673,6 +774,9 @@ impl Scene for ForestScene {
             }
             let reward = self.combat_data.greatwood.soul_reward;
             self.player.souls = self.player.souls.saturating_add(reward);
+            self.world_state.unlock(GREATWOOD_SLAIN);
+            let ending = EndingKind::resolve(&self.world_state, self.player.corruption().tier());
+            self.world_state.advance_quest(KEEP_ENDING, ending.stage());
             self.victory_banner_timer = TextRenderer::ANNOUNCEMENT_DURATION;
             if self.checkpoint(true) {
                 self.traversal_prompt_text = format!("+{reward} SOULS");
@@ -689,7 +793,9 @@ impl Scene for ForestScene {
                     self.player.souls = 0;
                 }
             }
-            if self.player.death_timer >= 2.5 {
+            if self.player.death_timer >= 2.5
+                || (self.player.death_timer >= 0.4 && input.just_pressed(VirtualKey::Enter))
+            {
                 let respawn_pos = self.bonfire.as_ref().map(|b| (b.x, b.y)).unwrap_or((
                     self.world.width as f32 * 0.5,
                     self.world.height as f32 * 0.7,
@@ -767,7 +873,7 @@ impl Scene for ForestScene {
             let was_resting = bonfire.is_resting;
             bonfire.update(dt, self.player.x, self.player.y, input, &mut self.particles);
             if !was_resting && bonfire.is_resting {
-                self.player.hp = self.player.max_hp;
+                self.player.hp = self.player.effective_max_hp();
                 self.player.mana = self.player.max_mana;
                 self.checkpoint(true);
                 self.player.poison_timer = 0.0;
@@ -793,7 +899,8 @@ impl Scene for ForestScene {
         let mx = mouse_world.0;
         let my = mouse_world.1;
         let clicked = input.mouse_left_just_pressed;
-        let pressed_e = input.just_pressed(VirtualKey::E);
+        let pressed_e = input.action_pressed(Action::Interact);
+        let interact_key = self.bindings.key(Action::Interact).label();
 
         // Ground Item Pickups
         let p_pos = (self.player.x, self.player.y);
@@ -809,7 +916,7 @@ impl Scene for ForestScene {
             if dist_sq < 24.0 * 24.0 && !self.player.is_dead {
                 let mouse_hover = (mx - item.x).abs() < 16.0 && (my - item.y).abs() < 16.0;
                 self.traversal_prompt_timer = 0.2;
-                self.traversal_prompt_text = format!("[Click / E] Loot: {} (x{})", item.item.name, item.item.count);
+                self.traversal_prompt_text = format!("[Click / {interact_key}] Loot: {} (x{})", item.item.name, item.item.count);
 
                 if pressed_e || (clicked && mouse_hover) {
                     if !self.inventory.add_item(item.item.clone()) {
@@ -834,42 +941,38 @@ impl Scene for ForestScene {
             }
         }
 
-        // Northern Fog Wall (advance to next part)
-        if let Some(fog) = &part_cfg.fog_wall {
+        // The forest config supplies gate placement and spawn points, and the graph supplies access.
+        for fog in part_cfg.fog_wall.iter().chain(&part_cfg.return_fog_wall) {
+            if !self.world_graph.gateway(self.current_part_id.region_id(), fog.target_part.region_id())
+                .is_some_and(|edge| edge.is_visible(&self.player.corruption()))
+            {
+                continue;
+            }
             let dx = (self.player.x - fog.x).abs();
             let dy = (self.player.y - fog.y).abs();
             let in_range = dx < (fog.width * 0.5 + 10.0) && dy < 22.0;
             let mouse_hover = (mx - fog.x).abs() < (fog.width * 0.5 + 8.0) && (my - fog.y).abs() < 18.0;
 
-            if in_range {
+            if in_range && !self.player.is_dead {
                 self.traversal_prompt_timer = 0.2;
-                self.traversal_prompt_text = format!("[Click / E] {}", fog.prompt);
-
-                if (pressed_e || (clicked && mouse_hover)) && fog.target_part != self.current_part_id {
-                    self.traversal_timer = 0.6;
-                    self.traversal_target = Some(fog.target_part);
-                    self.traversal_spawn = fog.target_spawn;
+                match self.gateway_available(fog.target_part.region_id()) {
+                    Ok(()) => {
+                        self.traversal_prompt_text = format!("[Click / {interact_key}] {}", fog.prompt);
+                        if pressed_e || (clicked && mouse_hover) {
+                            self.queue_traversal(fog.target_part, fog.target_spawn);
+                        }
+                    }
+                    Err(reason) => self.traversal_prompt_text = reason.into(),
                 }
             }
         }
 
-        // Southern Return Fog Wall (backtrack to previous part)
-        if let Some(return_fog) = &part_cfg.return_fog_wall {
-            let dx = (self.player.x - return_fog.x).abs();
-            let dy = (self.player.y - return_fog.y).abs();
-            let in_range = dx < (return_fog.width * 0.5 + 10.0) && dy < 22.0;
-            let mouse_hover = (mx - return_fog.x).abs() < (return_fog.width * 0.5 + 8.0) && (my - return_fog.y).abs() < 18.0;
-
-            if in_range {
-                self.traversal_prompt_timer = 0.2;
-                self.traversal_prompt_text = format!("[Click / E] {}", return_fog.prompt);
-
-                if pressed_e || (clicked && mouse_hover) {
-                    self.traversal_timer = 0.6;
-                    self.traversal_target = Some(return_fog.target_part);
-                    self.traversal_spawn = return_fog.target_spawn;
-                }
-            }
+        if input.action_pressed(Action::Rite)
+            && self.near_moonroot_passage(&part_cfg)
+            && let Some(chapel) = self.area_config.get_part(ForestPartId::Chapel)
+            && self.gateway_available(chapel.id.region_id()).is_ok()
+        {
+            self.queue_traversal(chapel.id, chapel.player_spawn);
         }
 
         // Return to Ashen Colosseum Gate (in Chapel)
@@ -884,18 +987,21 @@ impl Scene for ForestScene {
             let in_range = dx < 24.0 && dy < 20.0;
             let mouse_hover = (mx - col_gate.0).abs() < 22.0 && (my - col_gate.1).abs() < 18.0;
 
-            if in_range {
+            if in_range && !self.player.is_dead {
                 self.traversal_prompt_timer = 0.2;
-                self.traversal_prompt_text = "[Click / E] Return to The Ashen Colosseum".to_string();
-
-                if pressed_e || (clicked && mouse_hover) {
-                    if !self.checkpoint(false) {
-                        return SceneTransition::None;
+                if let Err(reason) = self.gateway_available(ASHEN_COLOSSEUM) {
+                    self.traversal_prompt_text = reason.into();
+                } else {
+                    self.traversal_prompt_text = format!("[Click / {interact_key}] Return to The Ashen Colosseum");
+                    if pressed_e || (clicked && mouse_hover) {
+                        if !self.checkpoint(false) {
+                            return SceneTransition::None;
+                        }
+                        let mut lobby = super::lobby::LobbyScene::new(World::build(240, 160));
+                        lobby.player.souls = self.player.souls;
+                        lobby.player.set_class(self.player.equipped_class);
+                        return SceneTransition::Switch(Box::new(lobby));
                     }
-                    let mut lobby = super::lobby::LobbyScene::new(World::build(240, 160));
-                    lobby.player.souls = self.player.souls;
-                    lobby.player.set_class(self.player.equipped_class);
-                    return SceneTransition::Switch(Box::new(lobby));
                 }
             }
         }
@@ -938,14 +1044,18 @@ impl Scene for ForestScene {
         }
 
         self.particles.update(dt);
-        let (shake_ox, shake_oy) = self.player.screen_shake.get_offset(self.time);
+        let (shake_ox, shake_oy) = self.player.shake_offset(self.time);
         self.camera.follow(self.player.x + shake_ox, self.player.y + shake_oy);
         self.camera.update(dt);
 
         if self.area_banner_timer > 0.0 {
             self.area_banner_timer -= dt;
         }
-        self.victory_banner_timer = (self.victory_banner_timer - dt).max(0.0);
+        self.victory_banner_timer = if input.just_pressed(VirtualKey::Enter) {
+            0.0
+        } else {
+            (self.victory_banner_timer - dt).max(0.0)
+        };
         if self.controls_hint_timer > 0.0 {
             self.controls_hint_timer -= dt;
         }
@@ -1094,6 +1204,15 @@ impl ForestScene {
         // 3. Draw Bonfire (UI prompt drawn after detail resolve so text stays crisp)
         if let Some(bonfire) = &self.bonfire {
             bonfire.draw(fb, bank, cam_x, cam_y);
+        }
+        if let Some((x, y)) = self.moonroot_passage(part_cfg) {
+            let x = x.round() as i32 - cam_x;
+            let y = y.round() as i32 - cam_y;
+            let violet = Color::rgb(164, 111, 209);
+            fb.draw_line(x - 6, y, x, y - 4, violet);
+            fb.draw_line(x, y - 4, x + 6, y, violet);
+            fb.draw_line(x + 6, y, x, y + 4, violet);
+            fb.draw_line(x, y + 4, x - 6, y, violet);
         }
 
         // 4. Draw Hazard Puddles
@@ -1269,6 +1388,10 @@ impl ForestScene {
             fb.set_pixel(tx - 2, ty, reticle);
             fb.set_pixel(tx + 2, ty, reticle);
             fb.set_pixel(tx, ty + 2, reticle);
+            if self.player.accessibility().colorblind_signals {
+                fb.draw_line(tx - 3, ty, tx + 3, ty, reticle);
+                fb.draw_line(tx, ty - 3, tx, ty + 3, reticle);
+            }
         }
 
         let mut shadow_casters = self.world.get_shadow_casters();
@@ -1281,16 +1404,6 @@ impl ForestScene {
 
         // 8. Promote crisp unlit scene into 2x2 quadrant detail buffer, then run shared FX.
         glows.retain(|(index, col)| fb.pixels[*index] == *col);
-        let whiteout_alpha = if self.traversal_timer > 0.0 {
-            let progress = 1.0 - (self.traversal_timer / 0.6);
-            if progress < 0.5 {
-                (progress * 2.0 * 220.0) as u8
-            } else {
-                ((1.0 - progress) * 2.0 * 220.0) as u8
-            }
-        } else {
-            0
-        };
         super::render_fx::apply_exploration_2x_fx(
             fb,
             super::render_fx::ExplorationFxParams {
@@ -1303,7 +1416,7 @@ impl ForestScene {
                 cam_y,
                 time: self.time,
                 drifting_fog: false,
-                traversal_whiteout_alpha: whiteout_alpha,
+                traversal_whiteout_alpha: self.traversal_flash_alpha(),
                 vignette_strength: 0.38,
                 config: self.post_process,
             },
@@ -1312,7 +1425,7 @@ impl ForestScene {
 
         // 9. Crisp Logical Overlays (Bonfire Prompt, Floating Texts, Debug Hitboxes)
         if let Some(bonfire) = &self.bonfire {
-            bonfire.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y);
+            bonfire.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y, &self.bindings.key(Action::Interact).label());
         }
         for ft in &self.floating_texts {
             ft.draw(fb, cam_x, cam_y);
@@ -1414,7 +1527,9 @@ impl ForestScene {
             ui.print_centered(3, sub, Palette::TEXT_MUTED, hud_bg);
         }
 
-        super::combat_hud::draw_player(ui, &self.player);
+        let key = |action| self.bindings.key(action).label();
+        super::combat_hud::draw_player(ui, &self.player, &key(Action::TogglePace));
+        super::combat_hud::draw_durability(ui, self.inventory.forge);
 
         // Retrieved Souls Banner
         if self.retrieved_souls_banner_timer > 0.0 {
@@ -1425,11 +1540,26 @@ impl ForestScene {
 
         if self.player.is_dead {
             super::combat_hud::draw_death_notice(ui, self.player.death_timer);
+        } else if self.victory_banner_timer > 0.0
+            && let Some(ending) = self.world_state.quest_stage(KEEP_ENDING).and_then(EndingKind::from_stage)
+        {
+            ui.print_centered(rows / 2 + 6, ending.title(), Palette::TEXT_GOLD, hud_bg);
+            ui.print_centered(rows / 2 + 7, ending.epilogue(), Palette::TEXT_BRIGHT, hud_bg);
+            ui.print_centered(rows / 2 + 9, "[Enter] Continue", Palette::TEXT_GOLD, hud_bg);
+        }
+
+        if self.can_open_rite() {
+            ui.print_centered(rows.saturating_sub(6), &format!("[{}] Bonfire rite", key(Action::Rite)), Palette::TEXT_GOLD, hud_bg);
+        } else if self.near_moonroot_passage(part_cfg) {
+            let prompt = self.gateway_available(ForestPartId::Chapel.region_id())
+                .err()
+                .map_or_else(|| format!("[{}] Take the Moonroot passage to the Chapel", key(Action::Rite)), str::to_owned);
+            ui.print_centered(rows.saturating_sub(6), &prompt, Palette::TEXT_GOLD, hud_bg);
         }
 
         // Traversal / Interaction Prompt
         if self.traversal_prompt_timer > 0.0 {
-            let px = (cols.saturating_sub(self.traversal_prompt_text.len())) / 2;
+            let px = (cols.saturating_sub(crate::ui::text_width(&self.traversal_prompt_text))) / 2;
             let py = rows.saturating_sub(5);
             ui.print(
                 px,
@@ -1442,30 +1572,33 @@ impl ForestScene {
 
         // Bottom Controls Hint Bar
         if self.show_controls {
+            let movement = self.bindings.movement_label();
             let hint = if self.boss.active() {
+                let turn = format!("{}/{}", key(Action::MoveLeft), key(Action::MoveRight));
                 if self.boss.exposed() {
-                    "Strike the exposed heart  ·  Mouse / A-D turn  ·  Watch for double root, stomp & sweep  ·  [F1] Hide"
+                    format!("Strike the exposed heart  ·  Mouse / {turn} turn  ·  Watch for double root, stomp & sweep  ·  [F1] Hide")
                 } else {
-                    "Break the 3 sacs  ·  Mouse / A-D turn  ·  Dodge stomp & hand sweep (Space)  ·  [F1] Hide"
+                    format!("Break the 3 sacs  ·  Mouse / {turn} turn  ·  Dodge stomp & hand sweep ({})  ·  [F1] Hide", key(Action::Roll))
                 }
             } else if self.controls_hint_timer > 0.0 {
                 match self.player.equipped_class {
                     Some(ClassKind::Knight) => {
-                        "Hold RMB facing the attacker to block. Space rolls through the blow. [F1] Hide"
+                        format!("Hold RMB facing the attacker to block. {} rolls through the blow. [F1] Hide", key(Action::Roll))
                     }
                     Some(ClassKind::Hunter) => {
-                        "Aim at a flying foe and press RMB to fire a high shot. [F1] Hide"
+                        "Aim at a flying foe and press RMB to fire a high shot. [F1] Hide".into()
                     }
                     Some(ClassKind::Mage) => {
-                        "Hold E near a corpse to siphon mana. Space rolls away from danger. [F1] Hide"
+                        format!("Hold {} near a corpse to siphon mana. {} rolls away from danger. [F1] Hide", key(Action::Interact), key(Action::Roll))
                     }
-                    _ => "Move with WASD and press Space to dodge. [F1] Hide",
+                    _ => format!("Move with {movement} and press {} to dodge. [F1] Hide", key(Action::Roll)),
                 }
             } else {
-                "[WASD] Move  [R] Walk/Run  [Shift] Swap Pace  [Mouse] Aim  [LMB] Attack  [RMB] Skill  [Space] Roll  [E] Interact  [M] Map  [B] Pack  [Esc] Pause"
+                format!("[{movement}] Move  [{}] Walk/Run  [{}] Swap Pace  [Mouse] Aim  [LMB] Attack  [RMB] Skill  [{}] Roll  [{}] Interact  [{}] Map  [{}] Pack  [Esc] Pause",
+                    key(Action::TogglePace), key(Action::Sprint), key(Action::Roll), key(Action::Interact), key(Action::Map), key(Action::Backpack))
             };
             let cy = rows.saturating_sub(2);
-            for (offset, line) in crate::ui::word_wrap(hint, cols.saturating_sub(4)).iter().enumerate() {
+            for (offset, line) in crate::ui::word_wrap(&hint, cols.saturating_sub(4)).iter().enumerate() {
                 ui.print(2, cy + offset, line, Palette::TEXT_MUTED, None);
             }
         }
@@ -1476,20 +1609,14 @@ impl ForestScene {
         }
         if self.is_paused {
             let pw = 42;
-            let ph = 12;
+            let ph = 16;
             let px = (cols.saturating_sub(pw)) / 2;
             let py = (rows.saturating_sub(ph)) / 2;
 
             let panel_rect = Rect::new(px as i32, py as i32, pw as i32, ph as i32);
             ui.draw_panel(panel_rect, "PAUSED - ATROCITUS", PanelStyle::double());
 
-            let opts = [
-                "Resume Game",
-                "Toggle Controls HUD",
-                "Return to Ashen Colosseum",
-                "Exit to Title Menu",
-            ];
-            for (i, opt) in opts.iter().enumerate() {
+            for (i, opt) in PAUSE_ITEMS.iter().enumerate() {
                 let is_sel = i == self.pause_selected;
                 let text = if is_sel {
                     format!(" > {} < ", opt)
@@ -1527,6 +1654,66 @@ impl ForestScene {
 #[cfg(test)]
 mod exploration_tests {
     use super::*;
+
+    #[test]
+    fn accessibility_scales_exploration_flash_and_shake_and_labels_status() {
+        let mut scene = ForestScene::new(None, ForestPartId::Chapel, 0);
+        scene.traversal_timer = 0.3;
+        scene.player.screen_shake.add(1.0);
+        scene.player.poison_timer = 1.0;
+        scene.player.acid_timer = 1.0;
+        let mut settings = UserSettings::default();
+        settings.accessibility.screen_shake_scale = 0.25;
+        settings.accessibility.flash_intensity = 0.5;
+        settings.accessibility.colorblind_signals = true;
+        settings.accessibility.wide_hud = true;
+        scene.set_user_settings(&settings);
+        assert_eq!(scene.traversal_flash_alpha(), 110);
+        assert_eq!(scene.player.shake_offset(0.0), (0.0, 1.5));
+        let mut ui = UiCanvas::new(120, 40);
+        super::super::combat_hud::draw_player(&mut ui, &scene.player, "R");
+        let status: String = ui.cells[480..600].iter().map(|cell| cell.map_or(' ', |cell| cell.ch)).collect();
+        assert!(status.contains("[P] Poison"));
+        assert!(status.contains("[A] Acid"));
+        assert_eq!(ui.get_cell(37, 2).unwrap().ch, '╴');
+
+        settings.accessibility.reduced_motion = true;
+        scene.set_user_settings(&settings);
+        assert_eq!(scene.traversal_flash_alpha(), 0);
+        assert_eq!(scene.player.shake_offset(0.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn moonroot_shortcut_needs_blight_and_the_compact_before_traversing() {
+        let bank = SpriteBank::build();
+        let mut scene = ForestScene::new(None, ForestPartId::DeepForest, 0);
+        scene.enemies.clear();
+        let part = scene.area_config.get_part(ForestPartId::DeepForest).unwrap().clone();
+        let landmark = part.landmarks.iter().find(|landmark| landmark.name == "Moonroot Pools").unwrap();
+        (scene.player.x, scene.player.y) = landmark.position;
+        let mut interact = InputState::new();
+        interact.press_key_for_test(VirtualKey::Char('v'));
+        scene.update(1.0 / 60.0, &interact, &bank);
+        assert!(scene.moonroot_passage(&part).is_none());
+        assert!(scene.traversal_target.is_none());
+
+        let mut corruption = CorruptionState::default();
+        corruption.gain(50.0);
+        scene.player.set_corruption(corruption);
+        scene.update(1.0 / 60.0, &interact, &bank);
+        assert!(scene.moonroot_passage(&part).is_some());
+        assert!(scene.traversal_target.is_none());
+        scene.world_state.unlock("vesper_compact");
+
+        scene.update(1.0 / 60.0, &interact, &bank);
+        assert_eq!(scene.traversal_target, Some(ForestPartId::Chapel));
+        for _ in 0..40 {
+            scene.update(1.0 / 60.0, &InputState::new(), &bank);
+        }
+        assert_eq!(scene.current_part_id, ForestPartId::Chapel);
+        assert!(scene.world_state.discovered_regions.iter().any(|region| region == "desecrated_chapel"));
+        assert!(scene.ground_items.iter().all(|item| !item.collected));
+    }
 
     #[test]
     fn a_hidden_fog_door_only_traverses_on_approach() {

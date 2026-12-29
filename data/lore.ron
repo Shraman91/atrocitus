@@ -1,0 +1,62 @@
+(
+    entries: [
+        (
+            id: "banked_coal",
+            title: "The Banked Coal",
+            text: "The keeper left two bowls beside the flame. One held coal for the living. The other held ash for anyone who wanted their name back.",
+            hidden_corruption_text: Some("*Beneath the ash, a second hand has written:* Bring the debt below the pools, where no keeper can follow."),
+            min_corruption: 50.0,
+        ),
+        (
+            id: "moonroot_debt",
+            title: "The Moonroot Debt",
+            text: "The bell at Moonroot tolls for travelers who paid in memories. The keeper marked each payment with a cut across the lip of the bowl.",
+            hidden_corruption_text: Some("~The Vesper Compact~. Speak the names the roots remember. At Moonroot Pools a stair will open back to the Chapel."),
+            min_corruption: 50.0,
+        ),
+        (
+            id: "eclipse_oath",
+            title: "The Unlit Watch",
+            text: "The late watch put out every lantern before the storm. By morning, those who had stayed behind could see the ridge without them.",
+            hidden_corruption_text: Some("*The final line is polished clean by thumbs:* Take the watch into your own blood. Let the flame go out when the Greatwood falls."),
+            min_corruption: 75.0,
+        ),
+    ],
+    dialogue: [
+        (
+            id: "rite",
+            lore_id: "banked_coal",
+            choices: [
+                (label: "Take coal into your blood (+25 Blight)", effects: [AddCorruption(25.0)]),
+                (label: "Wash your hands in ash (-25 Blight)", effects: [PurgeCorruption(25.0)]),
+                (label: "Read the bowl's inscription", next_node: Some("compact")),
+            ],
+        ),
+        (
+            id: "compact",
+            lore_id: "moonroot_debt",
+            choices: [
+                (
+                    label: "Speak the Vesper Compact",
+                    min_corruption: 50.0,
+                    effects: [SetFlag("vesper_compact"), AdvanceQuest(quest: "moonroot_debt", stage: "sworn")],
+                ),
+                (label: "Read the oath of the late watch", required_flag: Some("vesper_compact"), next_node: Some("watch")),
+                (label: "Return to the bowls", next_node: Some("rite")),
+            ],
+        ),
+        (
+            id: "watch",
+            lore_id: "eclipse_oath",
+            choices: [
+                (
+                    label: "Swear to let the flame die",
+                    required_flag: Some("vesper_compact"),
+                    min_corruption: 75.0,
+                    effects: [SetFlag("eclipse_oath")],
+                ),
+                (label: "Return to the inscription", next_node: Some("compact")),
+            ],
+        ),
+    ],
+)

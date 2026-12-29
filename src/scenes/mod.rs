@@ -10,6 +10,7 @@ use crate::ui::UiCanvas;
 pub mod adventurer_dialogue;
 pub mod backpack;
 pub mod blacksmith;
+mod blight_rite;
 pub mod class_select;
 pub mod dialogue;
 pub mod dialogue_ui;
@@ -18,17 +19,25 @@ pub mod loading;
 pub mod lobby;
 pub mod forest;
 pub mod map;
+mod progression;
 mod render_fx;
+mod settings;
 pub mod spellbook;
 pub mod title;
 pub mod witch_shop;
 
 pub use title::TitleScene;
 
-use crate::game::{inventory::Inventory, trade::PackAction};
+use crate::game::{
+    corruption::CorruptionState, settings::UserSettings, trade::{PackAction, PackFeedback},
+    world_graph::WorldState,
+};
+use crate::engine::audio::{self, SoundCue};
 
 pub enum SceneTransition {
     Pack(PackAction),
+    BlightRite { world: WorldState, corruption: CorruptionState },
+    ApplySettings(UserSettings),
     None,
     Switch(Box<dyn Scene>),
     Push(Box<dyn Scene>),
@@ -39,10 +48,12 @@ pub enum SceneTransition {
 
 pub trait Scene {
     fn on_resume(&mut self) {}
-    fn pack_action(&mut self, _action: PackAction) -> Option<(&'static str, Inventory)> {
+    fn pack_action(&mut self, _action: PackAction) -> Option<PackFeedback> {
         None
     }
-    fn pack_feedback(&mut self, _message: &'static str, _inventory: Inventory) {}
+    fn pack_feedback(&mut self, _result: PackFeedback) {}
+    fn apply_blight_rite(&mut self, _world: WorldState, _corruption: CorruptionState) {}
+    fn corruption_intensity(&self) -> Option<f32> { None }
 
     fn update(
         &mut self,
@@ -56,6 +67,7 @@ pub trait Scene {
     fn on_resize(&mut self, _w: usize, _h: usize) {}
 
     fn set_post_process_config(&mut self, _config: PostProcessConfig) {}
+    fn set_user_settings(&mut self, _settings: &UserSettings) {}
 }
 
 enum FadeState {
@@ -75,23 +87,55 @@ pub struct SceneManager {
     scenes: Vec<Box<dyn Scene>>,
     viewport: (usize, usize),
     post_process: PostProcessConfig,
+    user_settings: UserSettings,
     fade_state: FadeState,
     pub is_quitting: bool,
 }
 
 impl SceneManager {
-    pub fn new(mut initial_scene: Box<dyn Scene>) -> Self {
+    pub fn new(initial_scene: Box<dyn Scene>) -> Self {
+        Self::with_settings(initial_scene, UserSettings::default())
+    }
+
+    pub fn with_settings(mut initial_scene: Box<dyn Scene>, mut user_settings: UserSettings) -> Self {
         let post_process = QualityPreset::High.post_process_config();
+        user_settings.normalize();
+        audio::set_settings(user_settings.audio);
         initial_scene.set_post_process_config(post_process);
+        initial_scene.set_user_settings(&user_settings);
+        let fade_state = if user_settings.accessibility.reduced_motion {
+            FadeState::None
+        } else {
+            FadeState::FadingIn { timer: 0.8, duration: 0.8 }
+        };
         Self {
             scenes: vec![initial_scene],
             viewport: (120, 80),
             post_process,
-            fade_state: FadeState::FadingIn {
-                timer: 0.8,
-                duration: 0.8,
-            },
+            user_settings,
+            fade_state,
             is_quitting: false,
+        }
+    }
+
+    pub fn user_settings(&self) -> &UserSettings {
+        &self.user_settings
+    }
+
+    fn configure_scene(&self, scene: &mut dyn Scene) {
+        scene.on_resize(self.viewport.0, self.viewport.1);
+        scene.set_post_process_config(self.post_process);
+        scene.set_user_settings(&self.user_settings);
+    }
+
+    fn apply_settings(&mut self, settings: UserSettings) {
+        self.user_settings = settings;
+        audio::set_settings(self.user_settings.audio);
+        if self.user_settings.accessibility.reduced_motion {
+            self.fade_state = FadeState::None;
+        }
+        for scene in &mut self.scenes {
+            scene.set_user_settings(&self.user_settings);
         }
     }
 
@@ -135,6 +179,9 @@ impl SceneManager {
 
         if let Some(active_scene) = self.scenes.last_mut() {
             let transition = active_scene.update(dt, input, bank);
+            if !matches!(transition, SceneTransition::None) {
+                audio::play(SoundCue::MenuClick);
+            }
             match transition {
                 SceneTransition::Pack(action) => {
                     if let Some((overlay, parents)) = self.scenes.split_last_mut()
@@ -142,33 +189,43 @@ impl SceneManager {
                             .last_mut()
                             .and_then(|parent| parent.pack_action(action))
                     {
-                        overlay.pack_feedback(result.0, result.1);
+                        overlay.pack_feedback(result);
                     }
                 }
                 SceneTransition::None => {}
                 SceneTransition::Switch(mut new_scene) => {
-                    new_scene.on_resize(self.viewport.0, self.viewport.1);
-                    new_scene.set_post_process_config(self.post_process);
-                    self.fade_state = FadeState::FadingOut {
-                        target: new_scene,
-                        timer: 0.4,
-                        duration: 0.4,
-                    };
+                    self.configure_scene(&mut *new_scene);
+                    if self.user_settings.accessibility.reduced_motion {
+                        if let Some(top) = self.scenes.last_mut() {
+                            *top = new_scene;
+                        }
+                    } else {
+                        self.fade_state = FadeState::FadingOut {
+                            target: new_scene,
+                            timer: 0.4,
+                            duration: 0.4,
+                        };
+                    }
                 }
                 SceneTransition::Push(mut new_scene) => {
-                    new_scene.on_resize(self.viewport.0, self.viewport.1);
-                    new_scene.set_post_process_config(self.post_process);
+                    self.configure_scene(&mut *new_scene);
                     self.scenes.push(new_scene);
                 }
                 SceneTransition::Swap(mut new_scene) => {
-                    new_scene.on_resize(self.viewport.0, self.viewport.1);
-                    new_scene.set_post_process_config(self.post_process);
+                    self.configure_scene(&mut *new_scene);
                     if let Some(top) = self.scenes.last_mut() {
                         *top = new_scene;
                     }
                 }
-                SceneTransition::Pop => {
+                SceneTransition::Pop | SceneTransition::BlightRite { .. } | SceneTransition::ApplySettings(_) => {
                     self.scenes.pop();
+                    if let SceneTransition::ApplySettings(settings) = transition {
+                        self.apply_settings(settings);
+                    } else if let SceneTransition::BlightRite { world, corruption } = transition
+                        && let Some(scene) = self.scenes.last_mut()
+                    {
+                        scene.apply_blight_rite(world, corruption);
+                    }
                     if let Some(scene) = self.scenes.last_mut() {
                         scene.on_resume();
                     }
@@ -185,6 +242,15 @@ impl SceneManager {
         }
     }
 
+    pub fn corruption_intensity(&self) -> f32 {
+        self.scenes
+            .iter()
+            .rev()
+            .take(2)
+            .find_map(|scene| scene.corruption_intensity())
+            .unwrap_or(0.0)
+    }
+
     pub fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, bank: &SpriteBank) {
         // Render stacked scenes if top scene is an overlay
         if self.scenes.len() > 1 {
@@ -197,6 +263,19 @@ impl SceneManager {
             active_scene.render(fb, ui, bank);
         }
 
+        let corruption = self.corruption_intensity();
+        if corruption >= 0.25 {
+            PostProcessor::apply_fade(fb, Color::rgb(82, 33, 126), corruption * 0.10);
+        }
+
+        if self.user_settings.accessibility.high_contrast {
+            for cell in ui.cells.iter_mut().flatten() {
+                cell.fg = cell.fg.lerp(Color::WHITE, 0.60);
+                cell.bg = cell.bg.map(|background| background.scale(0.36));
+                cell.dim = false;
+            }
+        }
+
         // Apply fade overlay
         match &self.fade_state {
             FadeState::FadingOut {
@@ -205,11 +284,11 @@ impl SceneManager {
                 ..
             } => {
                 let alpha = (1.0 - (timer / duration)).clamp(0.0, 1.0);
-                PostProcessor::apply_fade(fb, Color::BLACK, alpha);
+                PostProcessor::apply_fade(fb, Color::BLACK, alpha * self.user_settings.accessibility.flash_scale());
             }
             FadeState::FadingIn { timer, duration } => {
                 let alpha = (timer / duration).clamp(0.0, 1.0);
-                PostProcessor::apply_fade(fb, Color::BLACK, alpha);
+                PostProcessor::apply_fade(fb, Color::BLACK, alpha * self.user_settings.accessibility.flash_scale());
             }
             FadeState::None => {}
         }

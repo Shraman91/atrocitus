@@ -1,6 +1,6 @@
 use crate::assets::palette::Palette;
 use crate::engine::color::Color;
-use crate::game::{classes::ClassKind, player::Player};
+use crate::game::{classes::ClassKind, inventory::ForgeState, player::Player};
 use crate::ui::{text_width, UiCanvas, UiCell};
 
 pub(super) const PLATE: Option<Color> = Some(Color::rgb(17, 16, 19));
@@ -20,10 +20,11 @@ pub(super) fn draw_death_notice(ui: &mut UiCanvas, elapsed: f32) {
         bg,
     );
     ui.print_centered(row, "  Y O U  D I E D  ", ink, bg);
-    ui.print_centered(row + 2, "Returning to bonfire", Palette::TEXT_MUTED, PLATE);
+    let prompt = if elapsed >= 0.4 { "[Enter] Return to bonfire" } else { "Returning to bonfire" };
+    ui.print_centered(row + 2, prompt, Palette::TEXT_MUTED, PLATE);
 }
 
-pub(super) fn draw_player(ui: &mut UiCanvas, player: &Player) {
+pub(super) fn draw_player(ui: &mut UiCanvas, player: &Player, pace_key: &str) {
     let (name, accent) = player
         .equipped_class
         .map_or(("Unbound Wanderer", Palette::TEXT_MUTED), |class| {
@@ -31,7 +32,7 @@ pub(super) fn draw_player(ui: &mut UiCanvas, player: &Player) {
         });
     ui.print_bold(2, 1, name, BRASS.lerp(accent, 0.35), PLATE);
 
-    let pace = format!("[R] {}", player.move_mode.label());
+    let pace = format!("[{pace_key}] {}", player.move_mode.label());
     ui.print(
         ui.cols.saturating_sub(text_width(&pace) + 2),
         2,
@@ -48,27 +49,32 @@ pub(super) fn draw_player(ui: &mut UiCanvas, player: &Player) {
         PLATE,
     );
 
-    let max_hp = player.max_hp.max(1) as f32;
+    let effective_max_hp = player.effective_max_hp();
+    let max_hp = effective_max_hp as f32;
     let health = player.hp as f32 / max_hp;
     let low_health = health <= 0.3;
+    let accessibility = player.accessibility();
+    let extra_width = if accessibility.wide_hud { 7 } else { 0 };
+    let small_width = 17 + extra_width;
     let crimson = Color::rgb(172, 45, 58).lerp(
         Color::rgb(248, 107, 87),
         if low_health { 0.62 } else { 0.22 },
     );
-    ui.print(2, 2, "HP", Palette::TEXT_BRIGHT, PLATE);
+    let hp_label = if accessibility.colorblind_signals && low_health { "HP!" } else { "HP" };
+    ui.print(2, 2, hp_label, Palette::TEXT_BRIGHT, PLATE);
     draw_meter(
         ui,
         7,
         2,
-        HP_WIDTH,
+        HP_WIDTH + extra_width,
         health,
         player.health_trail() / max_hp,
         crimson,
     );
     ui.print(
-        32,
+        32 + extra_width,
         2,
-        &format!("{:>3}/{:<3}", player.hp, player.max_hp),
+        &format!("{:>3}/{:<3}", player.hp, effective_max_hp),
         Palette::TEXT_BRIGHT,
         PLATE,
     );
@@ -77,9 +83,9 @@ pub(super) fn draw_player(ui: &mut UiCanvas, player: &Player) {
     if player.equipped_class == Some(ClassKind::Mage) {
         let mana = player.mana / player.max_mana.max(1.0);
         ui.print(2, row, "Mana", Palette::TEXT_BRIGHT, PLATE);
-        draw_meter(ui, 7, row, 17, mana, 0.0, Color::rgb(83, 157, 202));
+        draw_meter(ui, 7, row, small_width, mana, 0.0, Color::rgb(83, 157, 202));
         ui.print(
-            26,
+            26 + extra_width,
             row,
             &format!("{:>3.0}/{:<3.0}", player.mana, player.max_mana),
             Palette::TEXT_BRIGHT,
@@ -90,9 +96,9 @@ pub(super) fn draw_player(ui: &mut UiCanvas, player: &Player) {
 
     let stamina = player.stamina / player.max_stamina.max(1.0);
     ui.print(2, row, "Stam", Palette::TEXT_BRIGHT, PLATE);
-    draw_meter(ui, 7, row, 17, stamina, 0.0, Color::rgb(112, 178, 96));
+    draw_meter(ui, 7, row, small_width, stamina, 0.0, Color::rgb(112, 178, 96));
     ui.print(
-        26,
+        26 + extra_width,
         row,
         &format!("{:>3.0}/{:<3.0}", player.stamina, player.max_stamina),
         Palette::TEXT_BRIGHT,
@@ -103,17 +109,18 @@ pub(super) fn draw_player(ui: &mut UiCanvas, player: &Player) {
     if player.posture > 0.5 {
         let posture = player.posture / player.max_posture.max(1.0);
         ui.print(2, row, "Post", Palette::TEXT_GOLD, PLATE);
-        draw_meter(ui, 7, row, 17, posture, 0.0, Color::rgb(218, 172, 78));
+        draw_meter(ui, 7, row, small_width, posture, 0.0, Color::rgb(218, 172, 78));
         row += 1;
     }
 
     let mut col = 2;
-    for (label, timer, color) in [
-        ("Poison", player.poison_timer, Color::rgb(167, 186, 109)),
-        ("Acid", player.acid_timer, Color::rgb(224, 155, 96)),
+    for (marker, label, timer, color) in [
+        ("[P] ", "Poison", player.poison_timer, Color::rgb(167, 186, 109)),
+        ("[A] ", "Acid", player.acid_timer, Color::rgb(224, 155, 96)),
     ] {
         if timer > 0.0 {
-            let status = format!(" {label} {timer:.1}s ");
+            let marker = if accessibility.colorblind_signals { marker } else { "" };
+            let status = format!(" {marker}{label} {timer:.1}s ");
             ui.print(col, row, &status, color, PLATE);
             col += text_width(&status) + 1;
         }
@@ -129,6 +136,31 @@ pub(super) fn draw_player(ui: &mut UiCanvas, player: &Player) {
     } else if player.recovering_attack() && !player.is_dead {
         ui.print(col, row, " Recovering ", Palette::TEXT_MUTED, PLATE);
     }
+    let corruption = player.corruption();
+    if corruption.level() > 0.0 {
+        ui.print(
+            2,
+            row + 1,
+            &format!(" Blight {:.1} · {} ", corruption.level(), corruption.tier().label()),
+            Color::rgb(202, 162, 229),
+            PLATE,
+        );
+    }
+}
+
+pub(super) fn draw_durability(ui: &mut UiCanvas, forge: ForgeState) {
+    let durability = forge.durability();
+    if durability > 25 {
+        return;
+    }
+    let text = if durability == 0 {
+        "Gear worn out · repair at forge".into()
+    } else {
+        format!("Gear {durability}% · repair at forge")
+    };
+    ui.print(
+        ui.cols.saturating_sub(text_width(&text) + 2), 3, &text, Palette::TEXT_GOLD, PLATE,
+    );
 }
 
 pub(super) fn draw_meter(

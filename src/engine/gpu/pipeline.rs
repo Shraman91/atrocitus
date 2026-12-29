@@ -438,6 +438,7 @@ impl GpuPipeline {
         fx: PostProcessConfig,
         crt_strength: f32,
         time_secs: f32,
+        corruption_intensity: f32,
     ) {
         // Upload crisp 2x2 detail framebuffer when active, otherwise logical framebuffer.
         let src = fb.detail().unwrap_or(fb);
@@ -475,7 +476,7 @@ impl GpuPipeline {
             viewport_rect: viewport.normalized(win_w, win_h),
             texel_and_grid: [1.0 / sw as f32, 1.0 / sh as f32, ui.cols as f32, ui.rows as f32],
             fx_params: [0.74, bloom_strength, fx.vignette_strength * 0.45, crt_strength],
-            mood_params: [time_secs, 0.0, 0.0, viewport.scale],
+            mood_params: [time_secs, 0.0, corruption_intensity, viewport.scale],
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
 

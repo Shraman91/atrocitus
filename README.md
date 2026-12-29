@@ -24,6 +24,12 @@ Resting, defeating the Greatwood, and leaving the forest through the pause menu 
 
 Use **B** to open the backpack and **Enter** to use the selected consumable. Witch purchases go directly into the backpack. Forge work consumes the displayed materials and souls. Attacking wears gear down, and repairs restore its reinforcement bonuses. **F1** toggles the forest controls and class hints.
 
+Open **Attributes** from the pause menu to spend souls on Vitality, Endurance, Might, Arcane, and Resolve. Each attribute has five ranks. The first rank costs 120 souls, and each later rank costs 80 more. At the forge, use the **Craft** tab to turn materials into consumables.
+
+Use **Left / Right** on the title menu to choose a save slot before selecting **New Game** or **Continue**. An existing local journey remains in slot 1. New saves and shared settings use the Atrocitus application data directory under `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, or `$XDG_DATA_HOME` (normally `~/.local/share`) on Linux.
+
+Open **Settings** from the title or pause menu. Use **Tab** to move between Audio, Display, and Controls, then select **Save settings** to apply your changes. **Escape** cancels edits and remains available for menu navigation. Display settings include reduced motion, shake and flash strength, high contrast, status symbols, and wider HUD meters.
+
 ### Tuning the encounter
 
 - `data/areas/forest.ron` defines the room sequence, trails, landmarks, stage center, stone dais, gates, torches, props and loot.

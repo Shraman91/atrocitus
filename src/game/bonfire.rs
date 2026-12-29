@@ -4,9 +4,10 @@ use crate::assets::palette::Palette;
 use crate::assets::sprites::SpriteBank;
 use crate::engine::audio::{SoundCue, play};
 use crate::engine::framebuffer::Framebuffer;
-use crate::engine::input::{InputState, VirtualKey};
+use crate::engine::input::InputState;
 use crate::engine::lighting::{PointLight, ShadowCaster};
 use crate::engine::text::{FontSize, TextRenderer};
+use crate::game::settings::Action;
 use rand::RngExt;
 
 pub struct Bonfire {
@@ -91,7 +92,7 @@ impl Bonfire {
         }
 
         // Handle rest interaction
-        if self.is_player_in_range(px, py) && input.just_pressed(VirtualKey::E) {
+        if self.is_player_in_range(px, py) && input.action_pressed(Action::Interact) {
             if !self.is_resting {
                 play(SoundCue::BonfireRest);
             }
@@ -119,17 +120,25 @@ impl Bonfire {
         bank.bonfire_anim[self.anim_frame].draw(fb, draw_x, draw_y, false);
     }
 
-    pub fn draw_ui(&self, fb: &mut Framebuffer, cam_x: i32, cam_y: i32, px: f32, py: f32) {
+    pub fn draw_ui(
+        &self,
+        fb: &mut Framebuffer,
+        cam_x: i32,
+        cam_y: i32,
+        px: f32,
+        py: f32,
+        key: &str,
+    ) {
         // "[E] Rest at bonfire" prompt
         if self.is_player_in_range(px, py) && !self.is_resting && self.rest_banner_timer <= 0.0 {
-            let prompt = "[E] REST AT BONFIRE";
-            let prompt_w = TextRenderer::measure_width(prompt, FontSize::Tiny3x5);
+            let prompt = format!("[{key}] REST AT BONFIRE");
+            let prompt_w = TextRenderer::measure_width(&prompt, FontSize::Tiny3x5);
             let bx = (self.x - cam_x as f32).round() as i32 - prompt_w / 2;
             let by = (self.y - cam_y as f32).round() as i32 - 28;
 
             fb.draw_rect(bx - 3, by - 2, prompt_w + 6, 9, Palette::UI_PANEL_BG, true);
             fb.draw_rect(bx - 3, by - 2, prompt_w + 6, 9, Palette::UI_BORDER, false);
-            TextRenderer::draw_text(fb, bx, by, prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
+            TextRenderer::draw_text(fb, bx, by, &prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
         }
 
         TextRenderer::draw_announcement(

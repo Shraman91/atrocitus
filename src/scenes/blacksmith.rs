@@ -4,7 +4,9 @@ use crate::assets::sprites::SpriteBank;
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
-use crate::game::classes::SaveData;
+use crate::game::classes::ClassKind;
+use crate::game::inventory::ForgeState;
+use crate::game::trade::{PackFeedback, RECIPES};
 use crate::ui::canvas::PanelStyle;
 use crate::ui::layout::Rect;
 use crate::ui::UiCanvas;
@@ -16,6 +18,9 @@ pub struct BlacksmithScene {
     feedback_message: Option<(&'static str, f32)>,
     term_cols: usize,
     term_rows: usize,
+    class: Option<ClassKind>,
+    forge: ForgeState,
+    souls: u32,
 }
 
 impl Default for BlacksmithScene {
@@ -33,13 +38,22 @@ impl BlacksmithScene {
             feedback_message: None,
             term_cols: 120,
             term_rows: 40,
+            class: None,
+            forge: ForgeState::default(),
+            souls: 0,
         }
+    }
+
+    pub fn with_loadout(class: Option<ClassKind>, forge: ForgeState, souls: u32) -> Self {
+        Self { class, forge, souls, ..Self::new() }
     }
 }
 
 impl Scene for BlacksmithScene {
-    fn pack_feedback(&mut self, msg: &'static str, _: crate::game::inventory::Inventory) {
-        self.feedback_message = Some((msg, 2.5));
+    fn pack_feedback(&mut self, feedback: PackFeedback) {
+        self.feedback_message = Some((feedback.message, 2.5));
+        self.forge = feedback.inventory.forge;
+        self.souls = feedback.souls;
     }
     fn on_resize(&mut self, w: usize, h: usize) {
         self.term_cols = w;
@@ -70,12 +84,12 @@ impl Scene for BlacksmithScene {
             if self.selected_tab > 0 {
                 self.selected_tab -= 1;
             } else {
-                self.selected_tab = 2;
+                self.selected_tab = RECIPES.len() - 1;
             }
             self.selected_option = 0;
         }
         if input.just_pressed(VirtualKey::D) || input.just_pressed(VirtualKey::Right) {
-            if self.selected_tab < 2 {
+            if self.selected_tab + 1 < RECIPES.len() {
                 self.selected_tab += 1;
             } else {
                 self.selected_tab = 0;
@@ -131,8 +145,7 @@ impl Scene for BlacksmithScene {
         let panel_rect = Rect::new(px as i32, py as i32, pw as i32, ph as i32);
         ui.draw_panel(panel_rect, " ⚒ FORGEMASTER VALEN — THE ANVIL ", PanelStyle::double());
 
-        let save = SaveData::load();
-        let class_name = if let Some(c) = save.chosen_class {
+        let class_name = if let Some(c) = self.class {
             c.display_name()
         } else {
             "UNARMORED ADVENTURER"
@@ -142,6 +155,7 @@ impl Scene for BlacksmithScene {
         let quip = match self.selected_tab {
             0 => "“Bring iron and ember. A dull edge only feeds the dirt.”",
             1 => "“Good steel takes the blow so your ribs needn’t argue.”",
+            3 => "“Set your pouch down. We’ll make the scraps earn their keep.”",
             _ => "“Chipped, cracked, and blood-soured… hand it over.”",
         };
         ui.print_styled(
@@ -155,7 +169,7 @@ impl Scene for BlacksmithScene {
         );
 
         // Tabs
-        let tabs = [" [REINFORCE WEAPON] ", " [TEMPER ARMOR] ", " [REPAIR DURABILITY] "];
+        let tabs = [" [WEAPON] ", " [ARMOR] ", " [REPAIR] ", " [CRAFT] "];
         let mut tab_col = px + 4;
         let tab_row = py + 3;
 
@@ -172,10 +186,14 @@ impl Scene for BlacksmithScene {
         }
 
         // Active Loadout Info
-        ui.print(px + 4, py + 5, &format!("◈ Mantle: {}", class_name), Palette::TEXT_GOLD, bg);
+        let loadout = format!(
+            "{class_name}  ·  Power +{}  Guard +{}  ·  {}% durability  ·  {} souls",
+            self.forge.power, self.forge.guard, self.forge.durability(), self.souls,
+        );
+        ui.print(px + 4, py + 5, &crate::ui::layout::truncate_ellipsis(&loadout, pw.saturating_sub(8)), Palette::TEXT_GOLD, bg);
 
         // Options according to tab
-        for (i, recipe) in crate::game::trade::RECIPES[self.selected_tab]
+        for (i, recipe) in RECIPES[self.selected_tab]
             .iter()
             .enumerate()
         {
@@ -214,7 +232,7 @@ impl Scene for BlacksmithScene {
         // Footer
         ui.print_centered(
             py + ph + 1,
-            "[A/D] Tabs  ·  [W/S] Select  ·  [Enter / Click] Forge  ·  [Esc] Leave",
+            "[←/→] Tabs  ·  [↑/↓] Select  ·  [Enter / Click] Confirm  ·  [Esc] Leave",
             Palette::TEXT_MUTED,
             None,
         );

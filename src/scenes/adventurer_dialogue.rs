@@ -15,6 +15,7 @@ pub struct AdventurerDialogueScene {
     char_timer: f32,
     chars_revealed: usize,
     time: f32,
+    reduced_motion: bool,
 }
 
 impl Default for AdventurerDialogueScene {
@@ -38,11 +39,16 @@ impl AdventurerDialogueScene {
             char_timer: 0.0,
             chars_revealed: 0,
             time: 0.0,
+            reduced_motion: false,
         }
     }
 }
 
 impl Scene for AdventurerDialogueScene {
+    fn set_user_settings(&mut self, settings: &crate::game::settings::UserSettings) {
+        self.reduced_motion = settings.accessibility.reduced_motion;
+    }
+
     fn update(
         &mut self,
         dt: f32,
@@ -59,7 +65,7 @@ impl Scene for AdventurerDialogueScene {
 
         let wants_advance = input.just_pressed(VirtualKey::Space)
             || input.just_pressed(VirtualKey::Enter)
-            || input.just_pressed(VirtualKey::E)
+            || input.action_pressed(crate::game::settings::Action::Interact)
             || input.mouse_left_just_pressed;
 
         if input.just_pressed(VirtualKey::Escape) {
@@ -83,7 +89,7 @@ impl Scene for AdventurerDialogueScene {
 
     fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, _bank: &SpriteBank) {
         ui.clear();
-        let fade = (self.time * 4.0).min(1.0);
+        let fade = if self.reduced_motion { 1.0 } else { (self.time * 4.0).min(1.0) };
         PostProcessor::apply_fade(fb, Color::BLACK, 0.24 * fade);
 
         let raw_line = self.lines[self.current_line];

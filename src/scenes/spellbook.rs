@@ -47,7 +47,7 @@ impl Scene for SpellbookScene {
         input: &InputState,
         _bank: &SpriteBank,
     ) -> SceneTransition {
-        if input.just_pressed(VirtualKey::Escape) || input.just_pressed(VirtualKey::K) {
+        if input.just_pressed(VirtualKey::Escape) || input.action_pressed(crate::game::settings::Action::Spellbook) {
             return SceneTransition::Pop;
         }
 
@@ -284,7 +284,7 @@ impl Scene for SpellbookScene {
         // Footer instructions
         ui.print_centered(
             by + book_h + 1,
-            "[A/D] Tiers  |  [W/S] Spells  |  [K / ESC] Close Book",
+            "[←/→] Tiers  |  [↑/↓] Spells  |  [Esc] Close book",
             Palette::TEXT_MUTED,
             None,
         );

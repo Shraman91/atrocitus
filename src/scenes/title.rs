@@ -1,4 +1,5 @@
 use super::loading::LoadingScene;
+use super::settings::SettingsScene;
 use super::{Scene, SceneTransition};
 use crate::assets::palette::Palette;
 use crate::assets::sprites::SpriteBank;
@@ -6,8 +7,8 @@ use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
 use crate::game::classes::SaveData;
-use crate::ui::canvas::PanelStyle;
-use crate::ui::layout::Rect;
+use crate::game::save::{LoadOutcome, SAVE_SLOT_COUNT, active_slot, select_slot};
+use crate::game::settings::{AccessibilitySettings, UserSettings};
 use crate::ui::UiCanvas;
 use rand::RngExt;
 
@@ -15,13 +16,15 @@ use rand::RngExt;
 enum TitleState {
     PressAnyKey,
     Menu,
-    SettingsModal,
     ConfirmNew,
 }
 
 pub struct TitleScene {
     state: TitleState,
     has_save: bool,
+    unreadable_save: bool,
+    error: String,
+    accessibility: AccessibilitySettings,
     selected_item: usize,
     time: f32,
     embers: Vec<(f32, f32, f32, f32, f32)>, // (x, y, vx, vy, life)
@@ -49,20 +52,49 @@ impl TitleScene {
             ));
         }
 
-        let save = SaveData::load();
-        Self {
-            has_save: save.chosen_class.is_some() || save.souls.is_some(),
+        let mut scene = Self {
+            has_save: false,
+            unreadable_save: false,
+            error: String::new(),
+            accessibility: AccessibilitySettings::default(),
             state: TitleState::PressAnyKey,
             selected_item: 0,
             time: 0.0,
             embers,
             term_cols: 120,
             term_rows: 40,
+        };
+        scene.refresh_slot();
+        scene
+    }
+
+    fn refresh_slot(&mut self) {
+        let outcome = SaveData::load_outcome();
+        self.unreadable_save = matches!(outcome, LoadOutcome::Corrupt(_));
+        self.has_save = outcome.into_option().is_some_and(|save| {
+            save.chosen_class.is_some() || save.souls.is_some() || save.forest_progress
+        });
+        self.error.clear();
+    }
+
+    fn activate(&mut self) -> SceneTransition {
+        match self.selected_item {
+            0 if self.has_save || self.unreadable_save => self.state = TitleState::ConfirmNew,
+            0 => return SceneTransition::Switch(Box::new(LoadingScene::new())),
+            1 if self.has_save => return SceneTransition::Switch(Box::new(LoadingScene::new())),
+            2 => return SceneTransition::Push(Box::new(SettingsScene::default())),
+            3 => return SceneTransition::Quit,
+            _ => {}
         }
+        SceneTransition::None
     }
 }
 
 impl Scene for TitleScene {
+    fn set_user_settings(&mut self, settings: &UserSettings) {
+        self.accessibility = settings.accessibility;
+    }
+
     fn on_resize(&mut self, w: usize, h: usize) {
         self.term_cols = w;
         self.term_rows = h / 2;
@@ -74,6 +106,7 @@ impl Scene for TitleScene {
         input: &InputState,
         _bank: &SpriteBank,
     ) -> SceneTransition {
+        let dt = if self.accessibility.reduced_motion { 0.0 } else { dt };
         self.time += dt;
 
         // Update ember particles
@@ -93,8 +126,6 @@ impl Scene for TitleScene {
             }
         }
 
-        let has_save = self.has_save;
-
         match self.state {
             TitleState::PressAnyKey => {
                 if input.just_pressed(VirtualKey::Enter)
@@ -106,6 +137,17 @@ impl Scene for TitleScene {
                 }
             }
             TitleState::Menu => {
+                let slot = active_slot();
+                let next_slot = if input.just_pressed(VirtualKey::Left) || input.just_pressed(VirtualKey::A) {
+                    (slot + SAVE_SLOT_COUNT - 1) % SAVE_SLOT_COUNT
+                } else if input.just_pressed(VirtualKey::Right) || input.just_pressed(VirtualKey::D) {
+                    (slot + 1) % SAVE_SLOT_COUNT
+                } else {
+                    slot
+                };
+                if next_slot != slot && select_slot(next_slot) {
+                    self.refresh_slot();
+                }
                 // Keyboard Navigation
                 if input.just_pressed(VirtualKey::W) || input.just_pressed(VirtualKey::Up) {
                     if self.selected_item > 0 {
@@ -126,56 +168,28 @@ impl Scene for TitleScene {
                 let start_row = self.term_rows / 2 + 2;
                 for i in 0..4 {
                     let item_row = start_row + i * 2;
-                    if input.mouse_cell.1 == item_row {
+                    if input.mouse_cell.1 == item_row && (input.mouse_moved || input.mouse_left_just_pressed) {
                         self.selected_item = i;
                         if input.mouse_left_just_pressed {
-                            match self.selected_item {
-                                0 if has_save => self.state = TitleState::ConfirmNew,
-                                0 => return SceneTransition::Switch(Box::new(LoadingScene::new())),
-                                1 => {
-                                    if has_save {
-                                        return SceneTransition::Switch(Box::new(LoadingScene::new()));
-                                    }
-                                }
-                                2 => self.state = TitleState::SettingsModal,
-                                3 => return SceneTransition::Quit,
-                                _ => {}
-                            }
+                            return self.activate();
                         }
                     }
                 }
 
                 if input.just_pressed(VirtualKey::Enter) || input.just_pressed(VirtualKey::Space) {
-                    match self.selected_item {
-                        0 if has_save => self.state = TitleState::ConfirmNew,
-                        0 => return SceneTransition::Switch(Box::new(LoadingScene::new())),
-                        1 => {
-                            if has_save {
-                                return SceneTransition::Switch(Box::new(LoadingScene::new()));
-                            }
-                        }
-                        2 => self.state = TitleState::SettingsModal,
-                        3 => return SceneTransition::Quit,
-                        _ => {}
-                    }
+                    return self.activate();
                 }
             }
             TitleState::ConfirmNew => {
                 if input.just_pressed(VirtualKey::Escape) {
                     self.state = TitleState::Menu;
+                    self.error.clear();
                 }
-                if input.just_pressed(VirtualKey::Enter) {
-                    SaveData::default().save();
-                    return SceneTransition::Switch(Box::new(LoadingScene::new()));
-                }
-            }
-            TitleState::SettingsModal => {
-                if input.just_pressed(VirtualKey::Escape)
-                    || input.just_pressed(VirtualKey::Enter)
-                    || input.just_pressed(VirtualKey::Space)
-                    || input.mouse_left_just_pressed
-                {
-                    self.state = TitleState::Menu;
+                if self.state == TitleState::ConfirmNew && input.just_pressed(VirtualKey::Enter) {
+                    match SaveData::default().try_save() {
+                        Ok(()) => return SceneTransition::Switch(Box::new(LoadingScene::new())),
+                        Err(error) => self.error = format!("Could not reset slot. {error}"),
+                    }
                 }
             }
         }
@@ -250,7 +264,7 @@ impl Scene for TitleScene {
         match self.state {
             TitleState::PressAnyKey => {
                 let flash = ((self.time * 4.0).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
-                if flash > 0.3 {
+                if self.accessibility.flash_scale() < 0.5 || flash > 0.3 {
                     ui.print_centered(
                         ui.rows / 2 + 3,
                         "[ PRESS ANY KEY OR CLICK TO ENTER ]",
@@ -268,6 +282,8 @@ impl Scene for TitleScene {
                 ];
 
                 let start_row = ui.rows / 2 + 2;
+                let status = if has_save { "Journey saved" } else if self.unreadable_save { "Unreadable save" } else { "Empty" };
+                ui.print_centered(start_row - 2, &format!("[← / →]  Slot {} of {SAVE_SLOT_COUNT}  ·  {status}", active_slot() + 1), Palette::TEXT_GOLD, None);
                 for (i, &(label, enabled)) in menu_items.iter().enumerate() {
                     let row = start_row + i * 2;
                     let is_selected = i == self.selected_item;
@@ -282,7 +298,7 @@ impl Scene for TitleScene {
                     };
 
                     let full_label = format!("{}{}{}", prefix, label, suffix);
-                    let col = (ui.cols.saturating_sub(full_label.len())) / 2;
+                    let col = (ui.cols.saturating_sub(crate::ui::text_width(&full_label))) / 2;
                     if bold {
                         ui.print_bold(col, row, &full_label, color, None);
                     } else {
@@ -293,7 +309,7 @@ impl Scene for TitleScene {
             TitleState::ConfirmNew => {
                 ui.print_centered(
                     ui.rows / 2 + 3,
-                    "Replace your saved journey?",
+                    &format!("Replace the journey in slot {}?", active_slot() + 1),
                     Palette::TEXT_BRIGHT,
                     None,
                 );
@@ -303,21 +319,12 @@ impl Scene for TitleScene {
                     Palette::TEXT_GOLD,
                     None,
                 );
-            }
-            TitleState::SettingsModal => {
-                let mw = 48;
-                let mh = 12;
-                let mx = (ui.cols.saturating_sub(mw)) / 2;
-                let my = (ui.rows.saturating_sub(mh)) / 2;
-
-                let modal_rect = Rect::new(mx as i32, my as i32, mw as i32, mh as i32);
-                ui.draw_panel(modal_rect, "SETTINGS", PanelStyle::double());
-
-                let panel_bg = Some(Color::rgb(14, 16, 22));
-                ui.print_centered(my + 3, "TRUECOLOR: ENABLED (24-bit ANSI)", Palette::TEXT_BRIGHT, panel_bg);
-                ui.print_centered(my + 5, "MOUSE MODE: SGR EXTENDED PRECISION", Palette::TEXT_MUTED, panel_bg);
-                ui.print_centered(my + 7, "CONTROLS: WASD MOVE | MOUSE AIM", Palette::TEXT_NORMAL, panel_bg);
-                ui.print_centered(my + 9, "[ESC / CLICK] CLOSE", Palette::TEXT_GOLD, panel_bg);
+                ui.print_centered(
+                    ui.rows / 2 + 7,
+                    &crate::ui::layout::truncate_ellipsis(&self.error, ui.cols.saturating_sub(4)),
+                    Palette::TEXT_GOLD,
+                    None,
+                );
             }
         }
     }

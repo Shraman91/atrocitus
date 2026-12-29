@@ -9,7 +9,9 @@ use crate::assets::palette::Palette;
 use crate::engine::audio::{SoundCue, play};
 use crate::assets::sprites::Direction4;
 use crate::engine::color::Color;
-use crate::engine::input::{InputState, VirtualKey};
+use crate::engine::input::InputState;
+#[cfg(test)]
+use crate::engine::input::VirtualKey;
 use crate::engine::lighting::ShadowCaster;
 use std::f32::consts::PI;
 
@@ -79,6 +81,10 @@ pub struct Player {
     pub armor_guard: u8,
     pub hp: i32,
     pub max_hp: i32,
+    progression: super::progression::Progression,
+    accessibility: super::settings::AccessibilitySettings,
+    corruption: super::corruption::CorruptionState,
+    corruption_damage_remainder: u8,
     health_trail: f32,
     pub souls: u32,
     pub mana: f32,
@@ -160,9 +166,13 @@ impl Player {
             roll_ghosts: Vec::with_capacity(8),
 
             armor_guard: 0,
-            hp:data.player.max_health,
+            hp: data.player.max_health.max(6),
             max_hp:data.player.max_health,
-            health_trail: data.player.max_health as f32,
+            progression: super::progression::Progression::default(),
+            accessibility: super::settings::AccessibilitySettings::default(),
+            corruption: super::corruption::CorruptionState::default(),
+            corruption_damage_remainder: 0,
+            health_trail: data.player.max_health.max(6) as f32,
             souls:data.player.initial_souls,
             mana:data.player.max_mana,
             max_mana:data.player.max_mana,
@@ -273,6 +283,87 @@ impl Player {
         self.health_trail.max(self.hp as f32)
     }
 
+    pub fn corruption(&self) -> super::corruption::CorruptionState {
+        self.corruption
+    }
+
+    pub fn set_corruption(&mut self, corruption: super::corruption::CorruptionState) {
+        if self.corruption.tier() != corruption.tier() {
+            self.corruption_damage_remainder = 0;
+        }
+        self.corruption = corruption;
+        self.hp = self.hp.min(self.effective_max_hp());
+        self.health_trail = self.health_trail.min(self.effective_max_hp() as f32);
+    }
+
+    pub fn effective_max_hp(&self) -> i32 {
+        let vitality = i32::from(self.progression.rank(super::progression::Attribute::Vitality));
+        self.corruption.effective_max_hp(self.max_hp.saturating_add(vitality))
+    }
+
+    pub fn progression(&self) -> super::progression::Progression {
+        self.progression
+    }
+
+    pub fn accessibility(&self) -> super::settings::AccessibilitySettings {
+        self.accessibility
+    }
+
+    pub fn set_accessibility(&mut self, settings: super::settings::AccessibilitySettings) {
+        self.accessibility = settings;
+    }
+
+    pub fn shake_offset(&self, time: f32) -> (f32, f32) {
+        let scale = self.accessibility.shake_scale();
+        let (x, y) = self.screen_shake.get_offset(time);
+        (x * scale, y * scale)
+    }
+
+    pub fn set_progression(&mut self, next: super::progression::Progression) {
+        use super::progression::Attribute;
+        let delta = |attribute| f32::from(next.rank(attribute)) - f32::from(self.progression.rank(attribute));
+        let stamina = delta(Attribute::Endurance) * 8.0;
+        let mana = delta(Attribute::Arcane) * 10.0;
+        let posture = delta(Attribute::Resolve) * 10.0;
+        let old_hp = self.effective_max_hp();
+        self.progression = next;
+        self.max_stamina += stamina;
+        self.max_mana += mana;
+        self.max_posture += posture;
+        self.stamina = (self.stamina + stamina.max(0.0)).min(self.max_stamina);
+        self.mana = (self.mana + mana.max(0.0)).min(self.max_mana);
+        self.posture = self.posture.min(self.max_posture);
+        let max_hp = self.effective_max_hp();
+        if !self.is_dead {
+            self.hp = self.hp.saturating_add((max_hp - old_hp).max(0)).min(max_hp);
+        }
+        self.health_trail = self.health_trail.clamp(self.hp as f32, max_hp as f32);
+    }
+
+    pub fn invest_attribute(&mut self, attribute: super::progression::Attribute) -> Result<(), &'static str> {
+        let mut next = self.progression;
+        next.invest(attribute, &mut self.souls)?;
+        self.set_progression(next);
+        Ok(())
+    }
+
+    /// Carry fractional bonus damage between landed hits because health uses whole points.
+    pub(crate) fn deal_corrupted_damage(&mut self, base_damage: i32, hit: impl FnOnce(i32) -> bool) -> bool {
+        let bonus = i64::from(base_damage.max(0)) * i64::from(self.corruption.damage_bonus_percent())
+            + i64::from(self.corruption_damage_remainder);
+        let damage = base_damage.saturating_add((bonus / 100) as i32);
+        if hit(damage) {
+            self.corruption_damage_remainder = (bonus % 100) as u8;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn melee_damage(&self, base_damage: i32) -> i32 {
+        base_damage.saturating_add(i32::from(self.progression.rank(super::progression::Attribute::Might)))
+    }
+
     pub fn take_damage(
         &mut self,
         damage: i32,
@@ -313,7 +404,7 @@ impl Player {
                     self.block_feedback_timer = BLOCK_FEEDBACK_DURATION;
                     self.hit_stop = 4;
                     self.screen_shake.add(0.28);
-                    play(SoundCue::ShieldBlock);
+                    play(SoundCue::Deflect);
                     floating_texts.push(FloatingText::new(
                         self.x,
                         self.y - 24.0,
@@ -339,9 +430,10 @@ impl Player {
                 // absorbed contact would keep the player frozen inside the enemy.
                 if self.block_feedback_timer <= BLOCK_FEEDBACK_DURATION - BLOCK_IMPACT_INTERVAL {
                     self.spend_stamina(12.0);
-                    self.posture += 18.0;
+                    self.posture += 18.0 * self.corruption.posture_strain_multiplier();
                     self.posture_regen_delay = POSTURE_DECAY_DELAY;
-                    if self.posture >= self.max_posture {
+                    let guard_broken = self.posture >= self.max_posture;
+                    if guard_broken {
                         self.posture = 0.0;
                         self.is_blocking = false;
                         self.guard_break_timer = 0.65;
@@ -357,7 +449,7 @@ impl Player {
                     self.hit_stop = 4;
                     self.screen_shake.add(0.25);
                     self.block_feedback_timer = BLOCK_FEEDBACK_DURATION;
-                    play(SoundCue::ShieldBlock);
+                    play(if guard_broken { SoundCue::GuardBreak } else { SoundCue::ShieldBlock });
                     for _ in 0..6 {
                         particles.spawn_spark(
                             self.x + facing_x * 8.0,
@@ -448,7 +540,7 @@ impl Player {
         self.y = bonfire_y + 16.0;
         self.vx = 0.0;
         self.vy = 0.0;
-        self.hp = self.max_hp;
+        self.hp = self.effective_max_hp();
         self.health_trail = self.hp as f32;
         self.mana = self.max_mana;
         self.stamina = self.max_stamina;
@@ -600,7 +692,7 @@ impl Player {
         particles: &mut ParticleSystem,
         combat_data: &CombatData,
     ) {
-        self.health_trail = (self.health_trail - dt * self.max_hp as f32 * 0.55)
+        self.health_trail = (self.health_trail - dt * self.effective_max_hp() as f32 * 0.55)
             .max(self.hp as f32);
         self.block_feedback_timer = (self.block_feedback_timer - dt).max(0.0);
         self.parry_window_timer = (self.parry_window_timer - dt).max(0.0);
@@ -728,7 +820,7 @@ impl Player {
         // Roll Cooldown & Input Buffering
         if self.roll_cooldown > 0.0 {
             self.roll_cooldown -= dt;
-            if self.roll_cooldown <= 0.15 && input.just_pressed(VirtualKey::Space) {
+            if self.roll_cooldown <= 0.15 && input.action_pressed(super::settings::Action::Roll) {
                 self.roll_buffered = true;
                 self.roll_buffer_timer = INPUT_BUFFER_WINDOW;
             }
@@ -1188,12 +1280,10 @@ impl Player {
                         });
                     }
                 }
-                if self.pending_counter_bonus > 0 {
-                    if let Some(hb) = hitboxes.last_mut() {
-                        hb.damage += self.pending_counter_bonus;
-                    }
-                    self.pending_counter_bonus = 0;
+                if let Some(hb) = hitboxes.last_mut() {
+                    hb.damage = self.melee_damage(hb.damage).saturating_add(self.pending_counter_bonus);
                 }
+                self.pending_counter_bonus = 0;
             }
 
             if self.attack_timer <= 0.0 {
@@ -1214,7 +1304,7 @@ impl Player {
         }
 
         // Trigger Dodge Roll (Space only)
-        let wants_roll = (input.just_pressed(VirtualKey::Space) || self.roll_buffered)
+        let wants_roll = (input.action_pressed(super::settings::Action::Roll) || self.roll_buffered)
             && self.roll_cooldown <= 0.0
             && !self.is_attacking
             && self.stamina >= 10.0;
@@ -1310,7 +1400,7 @@ impl Player {
             None => (raw_dx, raw_dy),
         };
         // Toggle Walk / Run pace mode cleanly with [R]
-        if input.just_pressed(VirtualKey::R) {
+        if input.action_pressed(super::settings::Action::TogglePace) {
             let mode = self.toggle_move_mode();
             floating_texts.push(FloatingText::new(
                 self.x,
@@ -1321,7 +1411,7 @@ impl Player {
             ));
         }
 
-        let shift_held = input.is_held(VirtualKey::Shift);
+        let shift_held = input.action_held(super::settings::Action::Sprint);
         self.is_running = match self.move_mode {
             MoveMode::Walk => shift_held,
             MoveMode::Run => !shift_held,
@@ -1375,8 +1465,12 @@ impl Player {
             let base_fps = if self.is_running { 13.0 } else { 8.0 };
             let speed_ref = if self.is_running { PLAYER_RUN_SPEED } else { PLAYER_WALK_SPEED };
             let anim_speed_factor = (current_speed / speed_ref).clamp(0.55, 1.5);
+            let previous_frame = self.anim_frame;
             self.anim_timer += dt * base_fps * anim_speed_factor;
             self.anim_frame = (self.anim_timer as usize) % 6;
+            if self.anim_frame != previous_frame && self.anim_frame.is_multiple_of(3) {
+                play(SoundCue::Footstep);
+            }
 
             self.dust_timer += dt;
             let dust_interval = if self.is_running { 0.11 } else { 0.24 };
@@ -1540,6 +1634,23 @@ mod tests {
         assert!(impact_frames.len() >= 3);
         assert!(impact_frames.windows(2).all(|frames| frames[1] - frames[0] >= 29));
         assert_eq!(usize::from(forge.wear), impact_frames.len());
+    }
+
+    #[test]
+    fn corruption_damage_carries_small_bonuses_only_on_landed_hits() {
+        let mut player = Player::new(0.0, 0.0);
+        let mut corruption = player.corruption();
+        corruption.gain(25.0);
+        player.set_corruption(corruption);
+        let mut dealt = 0;
+        for _ in 0..100 {
+            assert!(!player.deal_corrupted_damage(1, |_| false));
+            assert!(player.deal_corrupted_damage(1, |damage| {
+                dealt += damage;
+                true
+            }));
+        }
+        assert_eq!(dealt, 112);
     }
 
     #[test]

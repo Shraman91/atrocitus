@@ -27,6 +27,7 @@ pub(super) fn is_key_physically_down(key: VirtualKey) -> Option<bool> {
         VirtualKey::Tab => 0x09,    // VK_TAB
         VirtualKey::Escape => 0x1B, // VK_ESCAPE
         VirtualKey::Enter => 0x0D,  // VK_RETURN
+        VirtualKey::Char(ch) if ch.is_ascii_alphanumeric() => ch.to_ascii_uppercase() as i32,
         _ => return None,
     };
     unsafe {

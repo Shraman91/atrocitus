@@ -353,6 +353,24 @@ impl Enemy {
         particles: &mut ParticleSystem,
         combat_data: &CombatData,
     ) {
+        self.update_with_aggro(
+            dt, player_pos, 1.0, world, projectiles, puddles, floating_texts, particles, combat_data,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_with_aggro(
+        &mut self,
+        dt: f32,
+        player_pos: (f32, f32),
+        aggro_scale: f32,
+        world: &World,
+        projectiles: &mut Vec<Projectile>,
+        puddles: &mut Vec<HazardPuddle>,
+        floating_texts: &mut Vec<FloatingText>,
+        particles: &mut ParticleSystem,
+        combat_data: &CombatData,
+    ) {
         // Hit-stop freezes logic
         if self.hit_stop > 0 {
             self.hit_stop -= 1;
@@ -436,7 +454,7 @@ impl Enemy {
                     _ => 75.0,
                 };
 
-                if dist < aggro_dist && world_line_of_sight(world, (self.x, self.y), player_pos) {
+                if dist < aggro_dist * aggro_scale && world_line_of_sight(world, (self.x, self.y), player_pos) {
                     self.last_seen_pos = Some(player_pos);
                     self.search_timer = 2.6;
                     self.state = EnemyState::Chase;
@@ -464,7 +482,7 @@ impl Enemy {
             }
             EnemyState::Chase => {
                 // Drop aggro if player retreats far away
-                if dist > 210.0 {
+                if dist > 210.0 * aggro_scale {
                     self.state = EnemyState::Idle { timer: 2.5 };
                     self.last_seen_pos = None;
                     self.search_timer = 0.0;

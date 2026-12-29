@@ -61,9 +61,14 @@ impl GpuApp {
         let sprite_bank = SpriteBank::build();
         let framebuffer = Framebuffer::new(pw, ph);
         let ui = UiCanvas::new(cols, rows);
-        let mut scene_mgr = SceneManager::new(Box::new(TitleScene::new()));
+        let mut scene_mgr = SceneManager::with_settings(
+            Box::new(TitleScene::new()),
+            crate::game::settings::UserSettings::load(),
+        );
         scene_mgr.set_post_process_config(quality.post_process_config());
         scene_mgr.on_resize(pw, ph);
+        let mut input = InputState::new();
+        input.set_bindings(&scene_mgr.user_settings().bindings);
 
         Self {
             opts,
@@ -79,7 +84,7 @@ impl GpuApp {
             framebuffer,
             ui,
             scene_mgr,
-            input: InputState::new(),
+            input,
             time: Time::new(),
             total_time: 0.0,
             debug_layout: false,
@@ -113,6 +118,8 @@ impl GpuApp {
             self.total_time += FIXED_DT_SECS;
             self.scene_mgr
                 .update(FIXED_DT_SECS, &self.input, &self.sprite_bank);
+            self.input
+                .set_bindings(&self.scene_mgr.user_settings().bindings);
             self.input.consume_edges();
             if self.scene_mgr.is_quitting {
                 event_loop.exit();
@@ -199,6 +206,11 @@ impl GpuApp {
             self.quality.post_process_config(),
             if self.opts.crt { 0.45 } else { 0.0 },
             self.total_time,
+            if self.scene_mgr.user_settings().accessibility.reduced_motion {
+                0.0
+            } else {
+                self.scene_mgr.corruption_intensity()
+            },
         );
         gpu.queue.present(output);
         if reconfigure_after {

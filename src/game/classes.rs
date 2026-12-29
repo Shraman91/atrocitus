@@ -258,9 +258,28 @@ pub struct SaveData {
     pub souls: Option<u32>,
     pub inventory: Option<crate::game::inventory::Inventory>,
     pub chosen_class: Option<ClassKind>,
+    pub corruption: crate::game::corruption::CorruptionState,
+    pub world_flags: Vec<String>,
+    pub discovered_regions: Vec<String>,
+    pub quest_states: Vec<(String, String)>,
+    pub progression: crate::game::progression::Progression,
 }
 
 impl SaveData {
+    pub fn world_state(&self) -> crate::game::world_graph::WorldState {
+        crate::game::world_graph::WorldState {
+            unlocked_flags: self.world_flags.clone(),
+            discovered_regions: self.discovered_regions.clone(),
+            quest_states: self.quest_states.clone(),
+        }
+    }
+
+    pub fn set_world_state(&mut self, state: &crate::game::world_graph::WorldState) {
+        self.world_flags.clone_from(&state.unlocked_flags);
+        self.discovered_regions.clone_from(&state.discovered_regions);
+        self.quest_states.clone_from(&state.quest_states);
+    }
+
     pub fn load_outcome() -> crate::game::save::LoadOutcome<Self> {
         let paths = crate::game::save::SavePaths::main_save();
         match crate::game::save::load_with_backup::<Self>(&paths) {
@@ -335,6 +354,17 @@ mod tests {
         let serialized = ron::to_string(&save).expect("Serialization failed");
         let deserialized: SaveData = ron::from_str(&serialized).expect("Deserialization failed");
         assert_eq!(deserialized.chosen_class, Some(ClassKind::Hunter));
+    }
+
+    #[test]
+    fn legacy_v0_and_v1_saves_default_to_a_pure_undiscovered_world() {
+        for raw in ["(souls: Some(42))", "(schema_version: 1, souls: Some(42))"] {
+            let save: SaveData = ron::from_str(raw).unwrap();
+            assert_eq!(save.souls, Some(42));
+            assert_eq!(save.progression, crate::game::progression::Progression::default());
+            assert_eq!(save.corruption, crate::game::corruption::CorruptionState::default());
+            assert_eq!(save.world_state(), crate::game::world_graph::WorldState::default());
+        }
     }
 
     #[test]

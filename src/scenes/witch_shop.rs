@@ -35,7 +35,8 @@ impl WitchShopScene {
 }
 
 impl Scene for WitchShopScene {
-    fn pack_feedback(&mut self, msg: &'static str, _: crate::game::inventory::Inventory) {
+    fn pack_feedback(&mut self, feedback: crate::game::trade::PackFeedback) {
+        let msg = feedback.message;
         self.feedback_message = Some((msg, 2.5));
     }
     fn on_resize(&mut self, w: usize, h: usize) {

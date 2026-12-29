@@ -5,4 +5,9 @@ forest-checkpoint.ron
 forest-checkpoint.tmp
 forest-checkpoint-alt.ron
 save.tmp
+settings.ron
+*.ron.tmp
+*.ron.bak.tmp
+/slot-2/
+/slot-3/
 *.bak

@@ -32,6 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", LaunchConfig::USAGE);
         return Ok(());
     }
+    atrocitus::game::save::configure_save_directories();
 
     // 1. Optional native GPU window path when built with `--features gpu`.
     #[cfg(feature = "gpu")]
@@ -112,10 +113,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut ui = UiCanvas::new(viewport.cols, viewport.rows);
 
     // 6. Initialize Scene State Machine & Clock
-    let mut scene_mgr = SceneManager::new(Box::new(TitleScene::new()));
+    let mut scene_mgr = SceneManager::with_settings(
+        Box::new(TitleScene::new()), atrocitus::game::settings::UserSettings::load(),
+    );
     scene_mgr.set_post_process_config(launch_cfg.quality.post_process_config());
     scene_mgr.on_resize(framebuffer.width, framebuffer.height);
     let mut input = InputState::new();
+    input.set_bindings(&scene_mgr.user_settings().bindings);
     let mut time = Time::new();
     let mut total_time = 0.0f32;
     let mut is_too_small = term_cols < MIN_TERMINAL_COLS || term_rows < MIN_TERMINAL_ROWS;
@@ -183,6 +187,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for _ in 0..steps {
             total_time += FIXED_DT_SECS;
             scene_mgr.update(FIXED_DT_SECS, &input, &sprite_bank);
+            input.set_bindings(&scene_mgr.user_settings().bindings);
             input.consume_edges();
             if scene_mgr.is_quitting {
                 break;

@@ -74,11 +74,17 @@ pub struct Item {
     pub category: String,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct ForgeState {
     pub power: u8,
     pub guard: u8,
     pub wear: u8,
+}
+
+impl ForgeState {
+    pub fn durability(self) -> u8 {
+        100u8.saturating_sub(self.wear)
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -130,10 +136,15 @@ impl Inventory {
     }
 
     pub fn add_item(&mut self, item: Item) -> bool {
+        if item.count == 0 {
+            return false;
+        }
         // First try stacking with existing matching item
         for slot in &mut self.slots {
-            if let Some(existing) = slot.as_mut().filter(|e| e.name == item.name) {
-                existing.count += item.count;
+            if let Some(existing) = slot.as_mut().filter(|e| e.name == item.name)
+                && let Some(count) = existing.count.checked_add(item.count)
+            {
+                existing.count = count;
                 return true;
             }
         }

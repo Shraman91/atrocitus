@@ -44,10 +44,12 @@ pub fn step_combat(
     // 1. Update Enemies & Spatial Hash Broadphase
     spatial_hash.clear();
     let p_pos = (player.x, player.y);
+    let aggro_scale = player.corruption().enemy_aggro_multiplier();
     for (i, enemy) in enemies.iter_mut().enumerate() {
-        enemy.update(
+        enemy.update_with_aggro(
             dt,
             p_pos,
+            aggro_scale,
             world,
             projectiles,
             puddles,
@@ -92,8 +94,10 @@ pub fn step_combat(
             continue;
         }
         if !player.hit_enemies_this_attack.contains(&usize::MAX)
-            && boss_hit_fn(hitbox.damage, &mut |point, r| {
-                hitbox.shape.contains_point(hitbox.origin, point, r)
+            && player.deal_corrupted_damage(hitbox.damage, |damage| {
+                boss_hit_fn(damage, &mut |point, r| {
+                    hitbox.shape.contains_point(hitbox.origin, point, r)
+                })
             })
         {
             player.hit_enemies_this_attack.push(usize::MAX);
@@ -129,16 +133,19 @@ pub fn step_combat(
                 };
 
                 let prev_hp = enemy.hp;
-                enemy.take_damage(
-                    hitbox.damage,
-                    (k_dir.0 * hitbox.knockback, k_dir.1 * hitbox.knockback),
-                    hitbox.hit_stop,
-                    hitbox.status,
-                    floating_texts,
-                    particles,
-                );
-                let posture_dmg = (hitbox.damage as f32 * 6.5).max(8.0);
-                enemy.apply_posture_damage(posture_dmg, floating_texts, particles);
+                player.deal_corrupted_damage(hitbox.damage, |damage| {
+                    enemy.take_damage(
+                        damage,
+                        (k_dir.0 * hitbox.knockback, k_dir.1 * hitbox.knockback),
+                        hitbox.hit_stop,
+                        hitbox.status,
+                        floating_texts,
+                        particles,
+                    );
+                    let posture_dmg = (damage as f32 * 6.5).max(8.0);
+                    enemy.apply_posture_damage(posture_dmg, floating_texts, particles);
+                    true
+                });
 
                 if prev_hp > 0 && enemy.hp <= 0 {
                     player.souls += enemy.souls;
@@ -170,8 +177,10 @@ pub fn step_combat(
         if active
             && proj.is_player
             && !proj.is_lobbed
-            && boss_hit_fn(proj.damage, &mut |p, r| {
-                (p.0 - proj.x).hypot(p.1 - proj.y) <= r + proj.radius
+            && player.deal_corrupted_damage(proj.damage, |damage| {
+                boss_hit_fn(damage, &mut |p, r| {
+                    (p.0 - proj.x).hypot(p.1 - proj.y) <= r + proj.radius
+                })
             })
         {
             continue;
@@ -209,16 +218,19 @@ pub fn step_combat(
                 let dy = proj.y - hb.center.1;
                 if dx * dx + dy * dy <= (proj.radius + hb.radius).powi(2) {
                     let prev_hp = enemy.hp;
-                    enemy.take_damage(
-                        proj.damage,
-                        (proj.vx * 0.08, proj.vy * 0.08),
-                        2,
-                        proj.status,
-                        floating_texts,
-                        particles,
-                    );
-                    let posture_dmg = (proj.damage as f32 * 4.5).max(8.0);
-                    enemy.apply_posture_damage(posture_dmg, floating_texts, particles);
+                    player.deal_corrupted_damage(proj.damage, |damage| {
+                        enemy.take_damage(
+                            damage,
+                            (proj.vx * 0.08, proj.vy * 0.08),
+                            2,
+                            proj.status,
+                            floating_texts,
+                            particles,
+                        );
+                        let posture_dmg = (damage as f32 * 4.5).max(8.0);
+                        enemy.apply_posture_damage(posture_dmg, floating_texts, particles);
+                        true
+                    });
                     if prev_hp > 0 && enemy.hp <= 0 {
                         player.souls += enemy.souls;
                         if config.emit_kill_feedback {
@@ -272,10 +284,12 @@ pub fn step_combat(
             if puddle.tick_timer >= 0.5 {
                 puddle.tick_timer -= 0.5;
                 let p_rad_sq = puddle.radius * puddle.radius;
+                let base_damage = puddle.dps.round() as i32;
                 if puddle.is_vial {
-                    let dmg = puddle.dps.round() as i32;
-                    boss_hit_fn(dmg, &mut |p, r| {
-                        (p.0 - puddle.x).hypot(p.1 - puddle.y) <= r + puddle.radius
+                    player.deal_corrupted_damage(base_damage, |damage| {
+                        boss_hit_fn(damage, &mut |p, r| {
+                            (p.0 - puddle.x).hypot(p.1 - puddle.y) <= r + puddle.radius
+                        })
                     });
                 }
                 for enemy in enemies.iter_mut() {
@@ -286,18 +300,26 @@ pub fn step_combat(
                     let dy = enemy.y - puddle.y;
                     if dx * dx + dy * dy <= p_rad_sq {
                         let prev_hp = enemy.hp;
-                        enemy.take_damage(
-                            puddle.dps.round() as i32,
-                            (0.0, 0.0),
-                            1,
-                            if puddle.is_acid {
-                                Some(StatusEffectKind::Acid)
-                            } else {
-                                Some(StatusEffectKind::Slow)
-                            },
-                            floating_texts,
-                            particles,
-                        );
+                        let mut apply_damage = |damage| {
+                            enemy.take_damage(
+                                damage,
+                                (0.0, 0.0),
+                                1,
+                                if puddle.is_acid {
+                                    Some(StatusEffectKind::Acid)
+                                } else {
+                                    Some(StatusEffectKind::Slow)
+                                },
+                                floating_texts,
+                                particles,
+                            );
+                            true
+                        };
+                        if puddle.is_vial {
+                            player.deal_corrupted_damage(base_damage, apply_damage);
+                        } else {
+                            apply_damage(base_damage);
+                        }
                         if puddle.is_acid {
                             enemy.apply_posture_damage(6.0, floating_texts, particles);
                         }

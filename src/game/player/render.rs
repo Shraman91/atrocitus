@@ -46,12 +46,15 @@ impl Player {
         }
 
         // Post-damage blink: skip drawing on alternate frames
-        if self.i_frames_timer > 0.0 && ((self.i_frames_timer * 30.0) as usize).is_multiple_of(2) {
+        if self.accessibility().flash_scale() >= 0.5
+            && self.i_frames_timer > 0.0
+            && ((self.i_frames_timer * 30.0) as usize).is_multiple_of(2)
+        {
             return;
         }
 
         // Motion blur ghost trails
-        for &(gx, gy, glife, gdir, gflip) in &self.roll_ghosts {
+        for &(gx, gy, glife, gdir, gflip) in self.roll_ghosts.iter().filter(|_| !self.accessibility().reduced_motion) {
             let g_sx = (gx - 9.0).round() as i32 - cam_x;
             let g_sy = (gy - 28.0).round() as i32 - cam_y;
             let g_dir_idx = match gdir {

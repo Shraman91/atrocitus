@@ -1,4 +1,5 @@
 use super::input_platform::is_key_physically_down;
+use crate::game::settings::{Action, KeyBindings};
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -25,7 +26,7 @@ pub struct InputFrame {
     pub sprint_held: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub enum VirtualKey {
     Up,
     Down,
@@ -57,12 +58,44 @@ pub enum VirtualKey {
     Any,
 }
 
+impl VirtualKey {
+    pub fn bindable(self) -> Option<Self> {
+        match self {
+            Self::Char(c) => match c.to_ascii_lowercase() {
+                'w' => Some(Self::W),
+                'a' => Some(Self::A),
+                's' => Some(Self::S),
+                'd' => Some(Self::D),
+                'r' => Some(Self::R),
+                'e' => Some(Self::E),
+                'b' => Some(Self::B),
+                'm' => Some(Self::M),
+                'k' => Some(Self::K),
+                c if c.is_ascii_alphanumeric() => Some(Self::Char(c)),
+                _ => None,
+            },
+            Self::W | Self::A | Self::S | Self::D | Self::R | Self::E | Self::B | Self::M
+            | Self::K | Self::Space | Self::Shift | Self::Tab => Some(self),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> String {
+        if let Self::Char(ch) = self {
+            ch.to_ascii_uppercase().to_string()
+        } else {
+            format!("{self:?}")
+        }
+    }
+}
+
 pub struct InputState {
     // (last_seen, is_repeat)
     held_keys: HashMap<VirtualKey, (Instant, bool)>,
     just_pressed: HashSet<VirtualKey>,
     just_released: HashSet<VirtualKey>,
     expired_scratch: Vec<VirtualKey>,
+    bindings: KeyBindings,
     pub any_key_just_pressed: bool,
 
     // Mouse Tracking
@@ -93,6 +126,7 @@ impl InputState {
             just_pressed: HashSet::with_capacity(16),
             just_released: HashSet::with_capacity(16),
             expired_scratch: Vec::with_capacity(16),
+            bindings: KeyBindings::default(),
             any_key_just_pressed: false,
             mouse_pos: (60.0, 40.0),
             mouse_cell: (60, 20),
@@ -192,15 +226,15 @@ impl InputState {
             move_vec: self.movement_vector(),
             aim_world,
             aim_active,
-            roll_pressed: self.just_pressed(VirtualKey::Space),
+            roll_pressed: self.action_pressed(Action::Roll),
             primary_pressed: self.mouse_left_just_pressed,
             primary_held: self.mouse_left_held,
             secondary_pressed: self.mouse_right_just_pressed,
             secondary_held: self.mouse_right_held,
-            interact_pressed: self.just_pressed(VirtualKey::E),
-            interact_held: self.is_held(VirtualKey::E),
-            toggle_run_pressed: self.just_pressed(VirtualKey::R),
-            sprint_held: self.is_held(VirtualKey::Shift),
+            interact_pressed: self.action_pressed(Action::Interact),
+            interact_held: self.action_held(Action::Interact),
+            toggle_run_pressed: self.action_pressed(Action::TogglePace),
+            sprint_held: self.action_held(Action::Sprint),
         }
     }
 
@@ -335,21 +369,41 @@ impl InputState {
         self.just_released.contains(&key)
     }
 
+    pub fn set_bindings(&mut self, bindings: &KeyBindings) {
+        if &self.bindings != bindings {
+            self.bindings.clone_from(bindings);
+        }
+    }
+
+    pub fn action_pressed(&self, action: Action) -> bool {
+        self.just_pressed(self.bindings.key(action))
+    }
+
+    pub fn action_held(&self, action: Action) -> bool {
+        let key = self.bindings.key(action);
+        self.is_held(key) || (key == action.default_key()
+            && action.arrow_alias().is_some_and(|arrow| self.is_held(arrow)))
+    }
+
+    pub fn pressed_binding(&self) -> Option<VirtualKey> {
+        self.just_pressed.iter().filter_map(|key| key.bindable()).min()
+    }
+
     /// Calculates a normalized (dx, dy) movement vector from WASD and arrow keys.
     pub fn movement_vector(&self) -> (f32, f32) {
         let mut dx = 0.0;
         let mut dy = 0.0;
 
-        if self.is_held(VirtualKey::W) || self.is_held(VirtualKey::Up) {
+        if self.action_held(Action::MoveUp) {
             dy -= 1.0;
         }
-        if self.is_held(VirtualKey::S) || self.is_held(VirtualKey::Down) {
+        if self.action_held(Action::MoveDown) {
             dy += 1.0;
         }
-        if self.is_held(VirtualKey::A) || self.is_held(VirtualKey::Left) {
+        if self.action_held(Action::MoveLeft) {
             dx -= 1.0;
         }
-        if self.is_held(VirtualKey::D) || self.is_held(VirtualKey::Right) {
+        if self.action_held(Action::MoveRight) {
             dx += 1.0;
         }
 

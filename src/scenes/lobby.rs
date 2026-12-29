@@ -5,6 +5,8 @@ use super::dialogue::DialogueScene;
 use super::forest::ForestScene;
 use super::gallery::GalleryScene;
 use super::map::MapScene;
+use super::progression::ProgressionScene;
+use super::settings::SettingsScene;
 use super::spellbook::SpellbookScene;
 use super::title::TitleScene;
 use super::witch_shop::WitchShopScene;
@@ -31,10 +33,15 @@ use crate::game::map::MapGrid;
 use crate::game::npc::{Npc, NpcKind};
 use crate::game::particles::ParticleSystem;
 use crate::game::player::Player;
+use crate::game::settings::{Action, KeyBindings, UserSettings};
+use crate::game::trade::PackFeedback;
 use crate::game::world::{ForestPartId, World};
+use crate::game::world_graph::{ASHEN_COLOSSEUM, WorldGraph, WorldState};
 use crate::ui::canvas::PanelStyle;
 use crate::ui::layout::Rect;
 use crate::ui::UiCanvas;
+
+const PAUSE_ITEMS: [&str; 5] = ["RESUME", "ATTRIBUTES", "SETTINGS", "SAVE & MAIN MENU", "SAVE & QUIT"];
 
 enum RenderableItem<'a> {
     Prop(&'a crate::game::world::PropInstance),
@@ -47,6 +54,10 @@ enum RenderableItem<'a> {
 pub struct LobbyScene {
     pub world: World,
     pub player: Player,
+    world_graph: WorldGraph,
+    world_state: WorldState,
+    bindings: KeyBindings,
+    save_failure: Option<String>,
     camera: Camera,
     bonfire: Bonfire,
     firekeeper: Npc,
@@ -88,13 +99,26 @@ pub struct LobbyScene {
 }
 
 impl LobbyScene {
-    fn save_hub(&self) {
+    fn save_hub(&mut self) -> bool {
         let mut save = SaveData::load();
         save.souls = Some(self.player.souls);
         save.inventory = Some(self.inventory.clone());
         save.in_forest = false;
         save.chosen_class = self.player.equipped_class;
-        save.save();
+        save.corruption = self.player.corruption();
+        save.progression = self.player.progression();
+        save.set_world_state(&self.world_state);
+        self.save_failure = save.try_save().err().map(|error| format!("Save failed. {error}"));
+        self.save_failure.is_none()
+    }
+
+    fn gate_access(&self) -> Result<(), &'static str> {
+        self.world_graph.traverse(
+            ASHEN_COLOSSEUM,
+            ForestPartId::Chapel.region_id(),
+            &self.world_state,
+            &self.player.corruption(),
+        )
     }
 
     pub fn new(world: World) -> Self {
@@ -105,6 +129,10 @@ impl LobbyScene {
         let mut player=Player::with_stats(cx, cy + 18.0,&combat_data);
         let save = SaveData::load();
         player.set_class(save.chosen_class);
+        player.set_progression(save.progression);
+        player.set_corruption(save.corruption);
+        let mut world_state = save.world_state();
+        world_state.discover(ASHEN_COLOSSEUM);
         if let Some(souls) = save.souls {
             player.souls = souls;
         }
@@ -134,6 +162,10 @@ impl LobbyScene {
         Self {
             world,
             player,
+            world_graph: WorldGraph::load(),
+            world_state,
+            bindings: KeyBindings::default(),
+            save_failure: None,
             camera,
             bonfire,
             firekeeper,
@@ -176,6 +208,15 @@ impl LobbyScene {
 }
 
 impl Scene for LobbyScene {
+    fn set_user_settings(&mut self, settings: &UserSettings) {
+        self.player.set_accessibility(settings.accessibility);
+        self.bindings.clone_from(&settings.bindings);
+    }
+
+    fn corruption_intensity(&self) -> Option<f32> {
+        Some(self.player.corruption().shader_intensity())
+    }
+
     fn on_resume(&mut self) {
         // Keep player equipped class in sync with save.ron
         let save = SaveData::load();
@@ -190,14 +231,14 @@ impl Scene for LobbyScene {
     fn pack_action(
         &mut self,
         action: crate::game::trade::PackAction,
-    ) -> Option<(&'static str, Inventory)> {
+    ) -> Option<PackFeedback> {
         let message = self.inventory.act(
             action,
             &mut self.player,
             &mut self.projectiles,
             &mut self.hitboxes,
         );
-        Some((message, self.inventory.clone()))
+        Some(PackFeedback::new(message, &self.inventory, &self.player))
     }
     fn on_resize(&mut self, w: usize, h: usize) {
         self.camera.resize(w as f32, h as f32);
@@ -271,10 +312,14 @@ impl Scene for LobbyScene {
             self.player.set_class(None);
             let mut save = SaveData::load();
             save.reset();
+            self.player.set_corruption(save.corruption);
+            self.player.set_progression(save.progression);
+            self.world_state = save.world_state();
+            self.world_state.discover(ASHEN_COLOSSEUM);
         }
 
         // Open Spell Book hotkey (K)
-        if input.just_pressed(VirtualKey::K) {
+        if !self.is_paused && input.action_pressed(Action::Spellbook) {
             return SceneTransition::Push(Box::new(SpellbookScene::new()));
         }
 
@@ -283,7 +328,7 @@ impl Scene for LobbyScene {
             self.world.width as f32 * 0.5,
             self.world.height as f32 * 0.5 - self.world.height as f32 * 0.38 + 24.0,
         );
-        if input.just_pressed(VirtualKey::M) {
+        if !self.is_paused && input.action_pressed(Action::Map) {
             return SceneTransition::Push(Box::new(MapScene::new(
                 "THE ASHEN COLOSSEUM - MAP".to_string(),
                 self.map_grid.clone(),
@@ -302,12 +347,12 @@ impl Scene for LobbyScene {
         }
 
         // Open Backpack hotkey (B)
-        if input.just_pressed(VirtualKey::B) {
+        if !self.is_paused && input.action_pressed(Action::Backpack) {
             return SceneTransition::Push(Box::new(BackpackScene::new(self.inventory.clone())));
         }
 
         // Toggle Controls hint (F1 / H)
-        if input.just_pressed(VirtualKey::F1) || input.just_pressed(VirtualKey::Char('h')) {
+        if input.just_pressed(VirtualKey::F1) {
             self.show_controls = !self.show_controls;
             if self.show_controls {
                 self.controls_hint_timer = 6.0;
@@ -325,11 +370,11 @@ impl Scene for LobbyScene {
                 if self.pause_selected > 0 {
                     self.pause_selected -= 1;
                 } else {
-                    self.pause_selected = 2;
+                    self.pause_selected = PAUSE_ITEMS.len() - 1;
                 }
             }
             if input.just_pressed(VirtualKey::S) || input.just_pressed(VirtualKey::Down) {
-                if self.pause_selected < 2 {
+                if self.pause_selected + 1 < PAUSE_ITEMS.len() {
                     self.pause_selected += 1;
                 } else {
                     self.pause_selected = 0;
@@ -338,11 +383,18 @@ impl Scene for LobbyScene {
             if input.just_pressed(VirtualKey::Enter) || input.just_pressed(VirtualKey::Space) {
                 match self.pause_selected {
                     0 => self.is_paused = false,
-                    1 => {
-                        self.save_hub();
-                        return SceneTransition::Switch(Box::new(TitleScene::new()));
+                    1 => return SceneTransition::Push(Box::new(ProgressionScene::new(&self.player))),
+                    2 => return SceneTransition::Push(Box::new(SettingsScene::default())),
+                    3 | 4 => {
+                        if !self.save_hub() {
+                            return SceneTransition::None;
+                        }
+                        return if self.pause_selected == 3 {
+                            SceneTransition::Switch(Box::new(TitleScene::new()))
+                        } else {
+                            SceneTransition::Quit
+                        };
                     }
-                    2 => return SceneTransition::Quit,
                     _ => {}
                 }
             }
@@ -369,7 +421,7 @@ impl Scene for LobbyScene {
         );
 
         // 2. Mage Corpse Consumption (Hold E near defeated corpse for 0.8s)
-        if self.player.equipped_class == Some(ClassKind::Mage) && input.is_held(VirtualKey::E) && !self.player.is_dead {
+        if self.player.equipped_class == Some(ClassKind::Mage) && input.action_held(Action::Interact) && !self.player.is_dead {
             let mut nearest_corpse: Option<&mut Enemy> = None;
             let mut nearest_dist = 36.0;
             for e in &mut self.enemies {
@@ -442,7 +494,9 @@ impl Scene for LobbyScene {
                     self.player.souls = 0;
                 }
             }
-            if self.player.death_timer >= 2.5 {
+            if self.player.death_timer >= 2.5
+                || (self.player.death_timer >= 0.4 && input.just_pressed(VirtualKey::Enter))
+            {
                 // Respawn at bonfire
                 self.player.respawn_at(self.bonfire.x, self.bonfire.y);
                 self.bloodstain_dropped = false;
@@ -491,7 +545,7 @@ impl Scene for LobbyScene {
         self.bonfire
             .update(dt, self.player.x, self.player.y, input, &mut self.particles);
         if self.bonfire.is_resting && !was_resting {
-            self.player.hp = self.player.max_hp;
+            self.player.hp = self.player.effective_max_hp();
             self.player.mana = self.player.max_mana;
             self.save_hub();
         }
@@ -502,7 +556,7 @@ impl Scene for LobbyScene {
 
         let mx = mouse_world.0;
         let my = mouse_world.1;
-        let pressed_talk = input.just_pressed(VirtualKey::E);
+        let pressed_talk = input.action_pressed(Action::Interact);
         let clicked = input.mouse_left_just_pressed;
 
         if self.firekeeper.is_player_in_range(self.player.x, self.player.y)
@@ -514,7 +568,9 @@ impl Scene for LobbyScene {
         if self.blacksmith.is_player_in_range(self.player.x, self.player.y)
             && (pressed_talk || (clicked && self.blacksmith.is_mouse_hovered(mx, my)))
         {
-            return SceneTransition::Push(Box::new(BlacksmithScene::new()));
+            return SceneTransition::Push(Box::new(BlacksmithScene::with_loadout(
+                self.player.equipped_class, self.inventory.forge, self.player.souls,
+            )));
         }
 
         if self.adventurer.is_player_in_range(self.player.x, self.player.y)
@@ -535,8 +591,9 @@ impl Scene for LobbyScene {
             && (mx - gate_pos.0).abs() < 24.0
             && (my - gate_pos.1).abs() < 24.0;
 
-        if (dist_to_gate < 28.0 && input.just_pressed(VirtualKey::E))
-            || (dist_to_gate < 36.0 && clicked_gate)
+        if ((dist_to_gate < 28.0 && pressed_talk)
+            || (dist_to_gate < 36.0 && clicked_gate))
+            && self.gate_access().is_ok()
         {
             let mut forest = ForestScene::from_checkpoint(
                 self.player.equipped_class,
@@ -544,7 +601,8 @@ impl Scene for LobbyScene {
                 self.player.souls,
                 false,
             );
-            forest.set_inventory(self.inventory.clone());
+            forest.set_carryover(self.inventory.clone(), self.player.progression());
+            forest.discover_hub();
             return SceneTransition::Switch(Box::new(forest));
         }
 
@@ -558,7 +616,7 @@ impl Scene for LobbyScene {
         self.particles.update(dt);
 
         // Camera Follow with Trauma-based Screen Shake
-        let (shake_ox, shake_oy) = self.player.screen_shake.get_offset(self.time);
+        let (shake_ox, shake_oy) = self.player.shake_offset(self.time);
         self.camera.follow(self.player.x + shake_ox, self.player.y + shake_oy);
         self.camera.update(dt);
 
@@ -764,7 +822,7 @@ impl Scene for LobbyScene {
                 cam_x,
                 cam_y,
                 time: self.time,
-                drifting_fog: true,
+                drifting_fog: !self.player.accessibility().reduced_motion,
                 traversal_whiteout_alpha: 0,
                 vignette_strength: 0.40,
                 config: self.post_process,
@@ -823,11 +881,12 @@ impl Scene for LobbyScene {
         }
 
         // 11. NPC & World UI Prompts
-        self.bonfire.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y);
-        self.firekeeper.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y, self.last_mouse_world.0, self.last_mouse_world.1);
-        self.blacksmith.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y, self.last_mouse_world.0, self.last_mouse_world.1);
-        self.adventurer.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y, self.last_mouse_world.0, self.last_mouse_world.1);
-        self.witch.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y, self.last_mouse_world.0, self.last_mouse_world.1);
+        let key = |action| self.bindings.key(action).label();
+        let interact_key = key(Action::Interact);
+        self.bonfire.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y, &interact_key);
+        for npc in [&self.firekeeper, &self.blacksmith, &self.adventurer, &self.witch] {
+            npc.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y, self.last_mouse_world.0, self.last_mouse_world.1, &interact_key);
+        }
 
         // Mage Corpse Siphon Prompt
         if self.player.equipped_class == Some(ClassKind::Mage) && !self.player.is_dead {
@@ -837,9 +896,9 @@ impl Scene for LobbyScene {
                     if d < 35.0 {
                         let sx = (e.x - cam_x as f32).round() as i32;
                         let sy = (e.y - cam_y as f32).round() as i32;
-                        let prompt = "[Hold E] SIPHON CORPSE";
-                        let w = TextRenderer::measure_width(prompt, FontSize::Tiny3x5);
-                        TextRenderer::draw_text(fb, sx - w / 2, sy - 18, prompt, FontSize::Tiny3x5, Palette::MAGE_CYAN);
+                        let prompt = format!("[Hold {interact_key}] SIPHON CORPSE");
+                        let w = TextRenderer::measure_width(&prompt, FontSize::Tiny3x5);
+                        TextRenderer::draw_text(fb, sx - w / 2, sy - 18, &prompt, FontSize::Tiny3x5, Palette::MAGE_CYAN);
                         break;
                     }
                 }
@@ -856,13 +915,15 @@ impl Scene for LobbyScene {
         let gate_scr_y = (gate_pos.1 - cam_y as f32).round() as i32;
 
         if dist_to_gate < 30.0 {
-            let prompt = "[Click / E] ENTER THE DILAPIDATED FOREST";
-            let prompt_w = TextRenderer::measure_width(prompt, FontSize::Tiny3x5);
+            let prompt = self.gate_access().err().map_or_else(
+                || format!("[Click / {interact_key}] ENTER THE DILAPIDATED FOREST"), str::to_owned,
+            );
+            let prompt_w = TextRenderer::measure_width(&prompt, FontSize::Tiny3x5);
             let bx = gate_scr_x - prompt_w / 2;
             let by = gate_scr_y - 26;
             fb.draw_rect(bx - 2, by - 1, prompt_w + 4, 7, Palette::UI_PANEL_BG, true);
             fb.draw_rect(bx - 2, by - 1, prompt_w + 4, 7, Palette::UI_BORDER, false);
-            TextRenderer::draw_text(fb, bx, by, prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
+            TextRenderer::draw_text(fb, bx, by, &prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
         }
 
         // -------------------------------------------------------------
@@ -876,7 +937,8 @@ impl Scene for LobbyScene {
         }
 
         let hud_bg = super::combat_hud::PLATE;
-        super::combat_hud::draw_player(ui, &self.player);
+        super::combat_hud::draw_player(ui, &self.player, &key(Action::TogglePace));
+        super::combat_hud::draw_durability(ui, self.inventory.forge);
 
         // Retrieved Souls Banner
         if self.retrieved_souls_banner_timer > 0.0 {
@@ -893,16 +955,19 @@ impl Scene for LobbyScene {
             let base_r = ui.rows.saturating_sub(4);
             let move_hint = match self.player.equipped_class {
                 Some(ClassKind::Knight) => "[LMB] 3-Hit Combo [Low/Mid/↑High]   [RMB] Frontal Shield Block",
-                Some(ClassKind::Mage) => "[LMB] Ember Bolt [Mid]   [RMB] Cinder Nova [*All]   [E] Siphon Corpse",
+                Some(ClassKind::Mage) => "[LMB] Ember Bolt [Mid]   [RMB] Cinder Nova [*All]",
                 Some(ClassKind::Assassin) => "[LMB] Dagger Flurry [Mid]   [RMB] Shadowstep (3x Backstab)",
                 Some(ClassKind::Hunter) => "[LMB] Twin Blade Sweep [Mid]   [RMB] Pistol Flintlock [↑High]",
                 Some(ClassKind::Alchemist) => "[LMB] Acid Vial Lob [↓Low]   [RMB] Eye Rite Slowing Field",
                 None | Some(ClassKind::Wanderer) => "[LMB] Strike [Mid]   [RMB] Kick [Low]",
             };
             ui.print(2, base_r.saturating_sub(1), move_hint, Palette::TEXT_MUTED, hud_bg);
-            ui.print(2, base_r, "[WASD] Move  [R] Walk/Run  [Shift] Swap Pace  [Mouse] Aim  [LMB] Attack  [RMB] Ability  [Space] Roll", Palette::TEXT_GOLD, hud_bg);
-            ui.print(2, base_r + 1, "[E] Interact/Siphon  [F6] Hitbox Debug  [F7] Spawn Enemy (Cycle)", Palette::TEXT_NORMAL, hud_bg);
-            ui.print(2, base_r + 2, "[M] Map  [B] Backpack  [K] Spells  [F4] Gallery  [Esc] Pause", Palette::TEXT_MUTED, hud_bg);
+            let motion_hint = format!("[{}] Move  [{}] Walk/Run  [{}] Swap Pace  [Mouse] Aim  [LMB] Attack  [RMB] Ability  [{}] Roll",
+                self.bindings.movement_label(), key(Action::TogglePace), key(Action::Sprint), key(Action::Roll));
+            ui.print(2, base_r, &motion_hint, Palette::TEXT_GOLD, hud_bg);
+            ui.print(2, base_r + 1, &format!("[{interact_key}] Interact/Siphon  [F6] Hitbox Debug  [F7] Spawn Enemy (Cycle)"), Palette::TEXT_NORMAL, hud_bg);
+            ui.print(2, base_r + 2, &format!("[{}] Map  [{}] Backpack  [{}] Spells  [F4] Gallery  [Esc] Pause",
+                key(Action::Map), key(Action::Backpack), key(Action::Spellbook)), Palette::TEXT_MUTED, hud_bg);
         }
 
         // Debug Overlay (F3)
@@ -916,17 +981,16 @@ impl Scene for LobbyScene {
         // Pause Menu Overlay
         if self.is_paused {
             let pw = 36;
-            let ph = 9;
+            let ph = 13;
             let px = (ui.cols.saturating_sub(pw)) / 2;
             let py = (ui.rows.saturating_sub(ph)) / 2;
 
             let pause_rect = Rect::new(px as i32, py as i32, pw as i32, ph as i32);
             ui.draw_panel(pause_rect, "PAUSED", PanelStyle::double());
 
-            let pause_items = ["RESUME", "MAIN MENU", "QUIT TO DESKTOP"];
             let panel_bg = Some(Color::rgb(14, 16, 22));
 
-            for (i, &item) in pause_items.iter().enumerate() {
+            for (i, &item) in PAUSE_ITEMS.iter().enumerate() {
                 let row = py + 2 + i * 2;
                 let is_sel = i == self.pause_selected;
                 let (prefix, suffix, color, bold) = if is_sel {
@@ -935,13 +999,16 @@ impl Scene for LobbyScene {
                     ("  ", "  ", Palette::TEXT_NORMAL, false)
                 };
                 let full = format!("{}{}{}", prefix, item, suffix);
-                let col_x = px + (pw.saturating_sub(full.len())) / 2;
+                let col_x = px + (pw.saturating_sub(crate::ui::text_width(&full))) / 2;
                 if bold {
                     ui.print_bold(col_x, row, &full, color, panel_bg);
                 } else {
                     ui.print(col_x, row, &full, color, panel_bg);
                 }
             }
+        }
+        if let Some(error) = &self.save_failure {
+            ui.print_centered(ui.rows.saturating_sub(7), &crate::ui::layout::truncate_ellipsis(error, ui.cols.saturating_sub(4)), Palette::TEXT_BRIGHT, hud_bg);
         }
     }
 }

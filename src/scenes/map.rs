@@ -58,7 +58,9 @@ impl MapScene {
 
 impl Scene for MapScene {
     fn update(&mut self, _dt: f32, input: &InputState, _bank: &SpriteBank) -> SceneTransition {
-        if input.just_pressed(VirtualKey::Escape) || input.just_pressed(VirtualKey::M) {
+        if input.just_pressed(VirtualKey::Escape)
+            || input.action_pressed(crate::game::settings::Action::Map)
+        {
             return SceneTransition::Pop;
         }
         SceneTransition::None
@@ -317,7 +319,7 @@ impl Scene for MapScene {
 
         ui.print_centered(
             py + ph - 1,
-            "[M / ESC] Close Map  |  Walk to unveil world fog-of-war",
+            "[Esc] Close map  |  Walk to unveil the area",
             Palette::TEXT_MUTED,
             bg,
         );
