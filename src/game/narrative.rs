@@ -95,6 +95,9 @@ impl Default for LoreArchive {
 
 impl LoreArchive {
     pub fn load() -> Self {
+        if let Some(modded) = crate::game::mods::active_lore() {
+            return modded.clone();
+        }
         if let Ok(raw) = fs::read_to_string("data/lore.ron")
             && let Ok(archive) = ron::from_str::<Self>(&raw)
             && archive.validate()
@@ -112,7 +115,7 @@ impl LoreArchive {
         self.dialogue.iter().find(|node| node.id == id)
     }
 
-    fn validate(&self) -> bool {
+    pub fn validate(&self) -> bool {
         let entries: HashSet<_> = self.entries.iter().map(|entry| &entry.id).collect();
         let nodes: HashSet<_> = self.dialogue.iter().map(|node| &node.id).collect();
         entries.len() == self.entries.len()

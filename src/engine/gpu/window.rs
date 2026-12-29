@@ -11,6 +11,7 @@ use crate::engine::color::Color;
 use crate::engine::cursor::{CursorRenderer, CursorStyle};
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
+use crate::engine::profiler::{FrameProfiler, ProfilerSample};
 use crate::engine::render_backend::{QualityPreset, RenderError};
 use crate::engine::timing::{FIXED_DT_SECS, Time};
 use crate::engine::{self, MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS};
@@ -33,6 +34,7 @@ pub struct GpuApp {
     quality: QualityPreset,
     mute: bool,
     debug_render: bool,
+    profiler: FrameProfiler,
 
     window: Option<Arc<Window>>,
     gpu: Option<GpuContext>,
@@ -75,6 +77,7 @@ impl GpuApp {
             quality,
             mute,
             debug_render,
+            profiler: FrameProfiler::new(),
             window: None,
             gpu: None,
             pipeline: None,
@@ -113,7 +116,11 @@ impl GpuApp {
         if steps > 0 && self.input.just_pressed(VirtualKey::F2) {
             self.debug_layout = !self.debug_layout;
         }
+        if steps > 0 && self.input.just_pressed(VirtualKey::F10) {
+            self.debug_render = !self.debug_render;
+        }
 
+        let update_start = Instant::now();
         for _ in 0..steps {
             self.total_time += FIXED_DT_SECS;
             self.scene_mgr
@@ -126,12 +133,14 @@ impl GpuApp {
                 return;
             }
         }
+        let update_ms = update_start.elapsed().as_secs_f32() * 1000.0;
 
         if self.scene_mgr.is_quitting {
             event_loop.exit();
             return;
         }
 
+        let render_start = Instant::now();
         self.framebuffer.clear(Color::BLACK);
         self.ui.clear();
         self.scene_mgr
@@ -147,24 +156,24 @@ impl GpuApp {
             self.total_time,
             self.input.mouse_ever_detected,
         );
+        let render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
 
         let (Some(gpu), Some(pipeline)) = (&mut self.gpu, &mut self.pipeline) else {
             return;
         };
 
-        if self.debug_layout || self.debug_render {
-            let hud = if self.debug_render {
-                format!(
-                    "gpu:{} [{}] {:.0} FPS | {}x{}",
-                    gpu.backend_label,
-                    self.quality.as_str(),
-                    self.time.current_fps,
-                    gpu.config.width,
-                    gpu.config.height
-                )
-            } else {
-                format!("{:.0} FPS", self.time.current_fps)
-            };
+        if self.debug_render {
+            let label = format!("gpu:{}", gpu.backend_label);
+            let detail = format!("View: {}x{} (no ANSI)", gpu.config.width, gpu.config.height);
+            self.profiler.draw_overlay(
+                &mut self.ui,
+                &label,
+                self.quality.as_str(),
+                self.time.current_fps,
+                &detail,
+            );
+        } else if self.debug_layout {
+            let hud = format!("{:.0} FPS", self.time.current_fps);
             let col = self.ui.cols.saturating_sub(hud.len() + 2);
             self.ui.print(col, 0, &hud, Color::rgb(130, 145, 175), None);
         }
@@ -191,6 +200,7 @@ impl GpuApp {
             | wgpu::CurrentSurfaceTexture::Validation => return,
         };
 
+        let encode_start = Instant::now();
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -216,7 +226,18 @@ impl GpuApp {
         if reconfigure_after {
             gpu.reconfigure();
         }
-        let _ = now;
+        let encode_ms = encode_start.elapsed().as_secs_f32() * 1000.0;
+        let frame_ms = now.elapsed().as_secs_f32() * 1000.0;
+        self.profiler.push(ProfilerSample {
+            frame_ms,
+            update_ms,
+            render_ms,
+            encode_ms,
+            ansi_bytes: 0,
+            cells_changed: 0,
+            entities: 0,
+            particles: 0,
+        });
     }
 }
 

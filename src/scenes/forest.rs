@@ -100,7 +100,7 @@ pub struct ForestScene {
     bloodstain: Option<Bloodstain>,
     spatial_hash: SpatialHash,
     combat_data: CombatData,
-    debug_hitboxes: bool,
+    debug_overlay: crate::game::debug_overlay::DebugOverlayFlags,
     spawn_cycle_idx: usize,
     next_enemy_id: usize,
     bloodstain_dropped: bool,
@@ -208,7 +208,7 @@ impl ForestScene {
             bloodstain: None,
             spatial_hash,
             combat_data,
-            debug_hitboxes: false,
+            debug_overlay: crate::game::debug_overlay::DebugOverlayFlags::default(),
             spawn_cycle_idx: 0,
             next_enemy_id: 20,
             bloodstain_dropped: false,
@@ -594,7 +594,18 @@ impl Scene for ForestScene {
             self.show_debug = !self.show_debug;
         }
         if input.just_pressed(VirtualKey::F6) {
-            self.debug_hitboxes = !self.debug_hitboxes;
+            self.debug_overlay.hitboxes = !self.debug_overlay.hitboxes;
+        }
+        if input.just_pressed(VirtualKey::F8) {
+            self.debug_overlay.cycle_preset();
+            let label = format!("DEBUG OVERLAY: {}", self.debug_overlay.preset_label());
+            self.floating_texts.push(FloatingText::new(
+                self.player.x,
+                self.player.y - 24.0,
+                label,
+                Palette::TEXT_GOLD,
+                1.2,
+            ));
         }
         if self.current_part_id != ForestPartId::CastleKeep && input.just_pressed(VirtualKey::F7) {
             let (mx, my) = input.mouse_world_at(self.camera.x, self.camera.y);
@@ -1431,10 +1442,23 @@ impl ForestScene {
             ft.draw(fb, cam_x, cam_y);
         }
 
-        if self.debug_hitboxes {
-            for hb in self.enemies.iter().filter(|e|e.state!=EnemyState::Dead).map(Enemy::get_hurtbox).chain(std::iter::once(self.player.get_hurtbox())) {
-                fb.draw_circle(hb.center.0 as i32-cam_x,hb.center.1 as i32-cam_y,hb.radius as i32,Color::rgb(120,250,90),false);
-            }
+        if self.debug_overlay.any_active() {
+            let mut extra_lights = [(0.0f32, 0.0f32, 0.0f32); 1];
+            let extra = if let Some(b) = &self.bonfire {
+                extra_lights[0] = (b.x, b.y, 92.0);
+                &extra_lights[..]
+            } else {
+                &[]
+            };
+            crate::game::debug_overlay::draw_world_overlays(
+                fb,
+                (cam_x, cam_y),
+                self.debug_overlay,
+                &self.world,
+                &self.player,
+                &self.enemies,
+                extra,
+            );
         }
     }
 

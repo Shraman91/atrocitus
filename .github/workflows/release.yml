@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: ${{ matrix.os }} (${{ matrix.variant }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+        variant: [terminal, gpu]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build terminal release + editor
+        if: matrix.variant == 'terminal'
+        run: |
+          cargo build --release
+          cargo build --release -p atrocitus-editor
+
+      - name: Build GPU release
+        if: matrix.variant == 'gpu'
+        run: cargo build --release --features gpu
+
+      - name: Stage archive (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          STAGE="dist/atrocitus-${{ runner.os }}-${{ matrix.variant }}"
+          mkdir -p "$STAGE"
+          cp target/release/atrocitus "$STAGE/"
+          if [ "${{ matrix.variant }}" = "terminal" ]; then
+            cp target/release/atrocitus-editor "$STAGE/"
+          fi
+          cp -r data "$STAGE/"
+          mkdir -p "$STAGE/assets"
+          cp assets/README.md "$STAGE/assets/"
+          if [ "${{ matrix.variant }}" = "gpu" ]; then
+            cp -r shaders "$STAGE/"
+          fi
+          cp README.md CREDITS.md docs/RELEASE_NOTES.md "$STAGE/"
+          tar -czf "atrocitus-${{ runner.os }}-${{ matrix.variant }}.tar.gz" -C dist "atrocitus-${{ runner.os }}-${{ matrix.variant }}"
+
+      - name: Stage archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "dist/atrocitus-windows-${{ matrix.variant }}"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target/release/atrocitus.exe "$stage/"
+          if ("${{ matrix.variant }}" -eq "terminal") {
+            Copy-Item target/release/atrocitus-editor.exe "$stage/"
+          }
+          Copy-Item -Recurse data "$stage/"
+          New-Item -ItemType Directory -Force -Path "$stage/assets" | Out-Null
+          Copy-Item assets/README.md "$stage/assets/"
+          if ("${{ matrix.variant }}" -eq "gpu") {
+            Copy-Item -Recurse shaders "$stage/"
+          }
+          Copy-Item README.md, CREDITS.md, docs/RELEASE_NOTES.md "$stage/"
+          Compress-Archive -Path $stage -DestinationPath "atrocitus-windows-${{ matrix.variant }}.zip"
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: atrocitus-${{ runner.os }}-${{ matrix.variant }}
+          path: |
+            *.tar.gz
+            *.zip

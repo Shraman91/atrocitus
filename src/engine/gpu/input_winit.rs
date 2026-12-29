@@ -37,7 +37,9 @@ pub fn map_winit_key(event: &KeyEvent) -> ([VirtualKey; 5], usize) {
         PhysicalKey::Code(KeyCode::F5) => push(VirtualKey::F5),
         PhysicalKey::Code(KeyCode::F6) => push(VirtualKey::F6),
         PhysicalKey::Code(KeyCode::F7) => push(VirtualKey::F7),
+        PhysicalKey::Code(KeyCode::F8) => push(VirtualKey::F8),
         PhysicalKey::Code(KeyCode::F9) => push(VirtualKey::F9),
+        PhysicalKey::Code(KeyCode::F10) => push(VirtualKey::F10),
         PhysicalKey::Code(KeyCode::KeyW) => {
             push(VirtualKey::W);
             push(VirtualKey::Up);

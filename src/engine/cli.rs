@@ -2,8 +2,9 @@
 
 use super::render_backend::{QualityPreset, RendererChoice};
 use super::renderer::SubcellMode;
+use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchConfig {
     pub renderer: RendererChoice,
     pub quality: QualityPreset,
@@ -16,6 +17,7 @@ pub struct LaunchConfig {
     pub crt: bool,
     pub mute: bool,
     pub debug_render: bool,
+    pub mods_dir: Option<PathBuf>,
     pub show_help: bool,
 }
 
@@ -33,6 +35,7 @@ impl Default for LaunchConfig {
             crt: false,
             mute: false,
             debug_render: false,
+            mods_dir: None,
             show_help: false,
         }
     }
@@ -56,7 +59,8 @@ OPTIONS:
     --integer-scale                   Snap GPU viewport to whole-pixel scale (--features gpu)
     --crt                             Enable subtle CRT scanlines in GPU mode (--features gpu)
     --mute                            Launch without audio output
-    --debug-render                    Show backend, quality, and ANSI byte telemetry
+    --debug-render                    Show backend, quality, and profiler overlay
+    --mods-dir <path>                 Load validated data-only mods from directory
     -h, --help                        Show this help message and exit";
 
     pub fn from_env() -> Result<Self, String> {
@@ -142,6 +146,15 @@ OPTIONS:
                 "--crt" => cfg.crt = true,
                 "--mute" => cfg.mute = true,
                 "--debug-render" => cfg.debug_render = true,
+                "--mods-dir" => {
+                    let val = iter
+                        .next()
+                        .ok_or_else(|| "missing value for --mods-dir (expected directory path)".to_string())?;
+                    if val.trim().is_empty() {
+                        return Err("--mods-dir path must not be empty".into());
+                    }
+                    cfg.mods_dir = Some(PathBuf::from(val));
+                }
                 "-h" | "--help" => cfg.show_help = true,
                 other => return Err(format!("unknown option '{other}'\n\n{}", Self::USAGE)),
             }
@@ -172,6 +185,8 @@ mod tests {
             "--crt",
             "--mute",
             "--debug-render",
+            "--mods-dir",
+            "mods_fixture",
         ])
         .unwrap();
         assert_eq!(cfg.renderer, RendererChoice::Terminal);
@@ -185,7 +200,10 @@ mod tests {
         assert!(cfg.crt);
         assert!(cfg.mute);
         assert!(cfg.debug_render);
+        assert_eq!(cfg.mods_dir, Some(PathBuf::from("mods_fixture")));
         assert!(!cfg.show_help);
+
+        assert!(LaunchConfig::parse(["--mods-dir"]).is_err());
 
         assert!(LaunchConfig::parse(["--renderer", "vulkan"]).is_err());
         assert!(LaunchConfig::parse(["--subcell", "sixel"]).is_err());

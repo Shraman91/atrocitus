@@ -46,6 +46,9 @@ impl Default for AttackFrameTable {
 
 impl AttackFrameTable {
     pub fn load() -> Self {
+        if let Some(modded) = crate::game::mods::active_attacks() {
+            return modded.clone();
+        }
         if let Ok(raw) = fs::read_to_string("data/attacks.ron")
             && let Ok(parsed) = ron::from_str::<Self>(&raw)
         {

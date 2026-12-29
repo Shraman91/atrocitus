@@ -231,6 +231,9 @@ pub struct ForestAreaConfig {
 
 impl ForestAreaConfig {
     pub fn load() -> Self {
+        if let Some(modded) = crate::game::mods::active_forest_area() {
+            return modded.clone();
+        }
         if let Some(cfg) = std::fs::read_to_string("data/areas/forest.ron")
             .ok()
             .and_then(|content| ron::from_str::<ForestAreaConfig>(&content).ok())
@@ -242,6 +245,110 @@ impl ForestAreaConfig {
 
     pub fn get_part(&self, id: ForestPartId) -> Option<&ForestPartConfig> {
         self.parts.iter().find(|p| p.id == id)
+    }
+
+    /// Validates part uniqueness, bounds for spawns/bonfires/loot, and fog-wall gateway links.
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        let mut errors = Vec::new();
+        if self.title.trim().is_empty() {
+            errors.push("area title must not be empty".into());
+        }
+        if self.parts.is_empty() {
+            errors.push("area must contain at least one part".into());
+            return Err(errors);
+        }
+
+        let mut seen = std::collections::HashSet::new();
+        for part in &self.parts {
+            let key = format!("{:?}", part.id);
+            if !seen.insert(key.clone()) {
+                errors.push(format!("duplicate part id {key}"));
+            }
+            if part.width == 0 || part.height == 0 {
+                errors.push(format!("part {key} must have positive width and height"));
+                continue;
+            }
+            let w = part.width as f32;
+            let h = part.height as f32;
+            let in_bounds = |x: f32, y: f32| x >= 0.0 && x <= w && y >= 0.0 && y <= h;
+            if !in_bounds(part.player_spawn.0, part.player_spawn.1) {
+                errors.push(format!(
+                    "part {key} player_spawn {:?} outside {w}x{h}",
+                    part.player_spawn
+                ));
+            }
+            if let Some(bf) = &part.bonfire
+                && !in_bounds(bf.x, bf.y)
+            {
+                errors.push(format!(
+                    "part {key} bonfire '{}' at ({}, {}) outside {w}x{h}",
+                    bf.name, bf.x, bf.y
+                ));
+            }
+            for (i, sp) in part.enemy_spawns.iter().enumerate() {
+                if !in_bounds(sp.x, sp.y) {
+                    errors.push(format!(
+                        "part {key} enemy_spawn[{i}] ({}, {}) outside {w}x{h}",
+                        sp.x, sp.y
+                    ));
+                }
+            }
+            for (i, item) in part.ground_items.iter().enumerate() {
+                if !in_bounds(item.x, item.y) {
+                    errors.push(format!(
+                        "part {key} ground_item[{i}] '{}' ({}, {}) outside {w}x{h}",
+                        item.name, item.x, item.y
+                    ));
+                }
+                if item.count == 0 {
+                    errors.push(format!(
+                        "part {key} ground_item[{i}] '{}' must have count >= 1",
+                        item.name
+                    ));
+                }
+            }
+            for (label, gate) in [
+                ("fog_wall", part.fog_wall.as_ref()),
+                ("return_fog_wall", part.return_fog_wall.as_ref()),
+            ] {
+                if let Some(gw) = gate {
+                    if gw.width <= 0.0 {
+                        errors.push(format!("part {key} {label} width must be > 0"));
+                    }
+                    if !in_bounds(gw.x, gw.y) {
+                        errors.push(format!(
+                            "part {key} {label} ({}, {}) outside {w}x{h}",
+                            gw.x, gw.y
+                        ));
+                    }
+                    if let Some(target) = self.get_part(gw.target_part) {
+                        let tw = target.width as f32;
+                        let th = target.height as f32;
+                        if gw.target_spawn.0 < 0.0
+                            || gw.target_spawn.0 > tw
+                            || gw.target_spawn.1 < 0.0
+                            || gw.target_spawn.1 > th
+                        {
+                            errors.push(format!(
+                                "part {key} {label} target_spawn {:?} outside target {:?} ({tw}x{th})",
+                                gw.target_spawn, gw.target_part
+                            ));
+                        }
+                    } else {
+                        errors.push(format!(
+                            "part {key} {label} targets missing part {:?}",
+                            gw.target_part
+                        ));
+                    }
+                }
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 
     pub fn fallback_default() -> Self {

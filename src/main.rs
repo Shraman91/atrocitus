@@ -1,5 +1,6 @@
 use atrocitus::assets::SpriteBank;
 use atrocitus::engine::cli::LaunchConfig;
+use atrocitus::engine::profiler::{FrameProfiler, ProfilerSample};
 use atrocitus::engine::render_backend::{
     resolve_backend, RenderError, RenderFrame, RenderStats, RendererChoice, Viewport,
 };
@@ -33,6 +34,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     atrocitus::game::save::configure_save_directories();
+    if let Some(mods_dir) = &launch_cfg.mods_dir {
+        for warning in atrocitus::game::mods::initialize_from_dir(mods_dir) {
+            eprintln!("Mod warning: {warning}");
+        }
+    }
 
     // 1. Optional native GPU window path when built with `--features gpu`.
     #[cfg(feature = "gpu")]
@@ -124,6 +130,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut total_time = 0.0f32;
     let mut is_too_small = term_cols < MIN_TERMINAL_COLS || term_rows < MIN_TERMINAL_ROWS;
     let mut debug_layout = false;
+    let mut profiler_enabled = launch_cfg.debug_render;
+    let mut profiler = FrameProfiler::new();
     let mut last_stats = RenderStats::default();
 
     // 7. Main Game Loop (60 Hz fixed timestep with decoupled rendering)
@@ -178,12 +186,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
 
-        // Toggle layout debug rects on F2
+        // Toggle layout debug rects on F2 and live profiler on F10
         if steps > 0 && input.just_pressed(VirtualKey::F2) {
             debug_layout = !debug_layout;
         }
+        if steps > 0 && input.just_pressed(VirtualKey::F10) {
+            profiler_enabled = !profiler_enabled;
+        }
 
         // 3. Run fixed-timestep updates
+        let update_start = Instant::now();
         for _ in 0..steps {
             total_time += FIXED_DT_SECS;
             scene_mgr.update(FIXED_DT_SECS, &input, &sprite_bank);
@@ -193,12 +205,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 break;
             }
         }
+        let update_ms = update_start.elapsed().as_secs_f32() * 1000.0;
 
         if scene_mgr.is_quitting {
             break;
         }
 
         // Decoupled Frame Render
+        let render_start = Instant::now();
         framebuffer.clear(engine::Color::BLACK);
         ui.clear();
         scene_mgr.render(&mut framebuffer, &mut ui, &sprite_bank);
@@ -217,30 +231,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             total_time,
             input.mouse_ever_detected,
         );
+        let render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
 
-        if debug_layout || launch_cfg.debug_render {
-            let hud = if launch_cfg.debug_render {
-                format!(
-                    "{} [{}] {:.0} FPS | {}B / {} cells",
-                    backend.capabilities().backend_name,
-                    launch_cfg.quality.as_str(),
-                    time.current_fps,
-                    last_stats.bytes_encoded,
-                    last_stats.cells_changed
-                )
-            } else {
-                format!("{:.0} FPS", time.current_fps)
-            };
+        if profiler_enabled {
+            let detail = format!(
+                "ANSI: {}B / {} cells",
+                last_stats.bytes_encoded, last_stats.cells_changed
+            );
+            profiler.draw_overlay(
+                &mut ui,
+                backend.capabilities().backend_name,
+                launch_cfg.quality.as_str(),
+                time.current_fps,
+                &detail,
+            );
+        } else if debug_layout {
+            let hud = format!("{:.0} FPS", time.current_fps);
             let fps_col = ui.cols.saturating_sub(hud.len() + 2);
             ui.print(fps_col, 0, &hud, engine::Color::rgb(130, 145, 175), None);
         }
 
+        let encode_start = Instant::now();
         let frame = RenderFrame::from_dual_layer(viewport, launch_cfg.quality, &framebuffer, &ui);
         match backend.render(&frame) {
             Ok(stats) => last_stats = stats,
             Err(RenderError::Io(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(Box::new(e)),
         }
+        let encode_ms = encode_start.elapsed().as_secs_f32() * 1000.0;
+        let frame_ms = frame_start.elapsed().as_secs_f32() * 1000.0;
+        profiler.push(ProfilerSample {
+            frame_ms,
+            update_ms,
+            render_ms,
+            encode_ms,
+            ansi_bytes: last_stats.bytes_encoded,
+            cells_changed: last_stats.cells_changed,
+            entities: last_stats.sprites_submitted,
+            particles: last_stats.particles_submitted,
+        });
 
         // Frame rate limiter (~60 FPS) with coarse sleep + short spin for smooth pacing
         let elapsed = frame_start.elapsed();

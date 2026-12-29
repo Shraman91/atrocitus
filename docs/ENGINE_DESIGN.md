@@ -65,6 +65,8 @@ Start as clean modules inside the existing crate in Phase 2, extracting workspac
 | Assets | `assets/*.rs` + `src/assets/{manifest,atlas}.rs` (Phase 6) | External PNG+RON loader with procedural fallbacks, hot reloader & shelf-packing atlas |
 | Audio | `engine/audio.rs` | Injectable `AudioSink` trait (`RodioAudio` / `NullAudio`) |
 | Persistence | `game/classes.rs`, `scenes/forest/checkpoint.rs` | Versioned atomic save store with `.bak` recovery & OS data dir |
+| Modding & Editor | `src/game/mods.rs`, `crates/atrocitus-editor/` (Phase 11) | Data-only `mod.ron` manifest loader with canonical path containment & standalone RON level editor (`default-members = ["."]`) |
+| Developer Tooling | `src/engine/profiler.rs`, `src/game/debug_overlay.rs`, `src/scenes/gallery.rs` (Phase 11) | Bounded `F10` frame profiler, `F8`/`F6` read-only world/nav/AI/light overlays, and expanded `F4` asset inspection gallery |
 | Rendering API | `engine/render_backend.rs` (Phase 3) | `RenderFrame`, `RenderCapabilities`, `RenderBackend`, `HeadlessBackend`, `TerminalBackend` |
 | Terminal Backend | `engine/{framebuffer,lighting,postprocess,renderer,terminal,text,cursor}.rs` | `TerminalBackend` with scratch buffers & ANSI run-length encoding (Phase 4) |
 | GPU Backend | `engine/gpu/` + `shaders/atrocitus.wgsl` (Phase 5, `--features gpu`) | `wgpu 30.0.2` + `winit 0.30.13` + WGSL bloom/post + instanced `UiCanvas` glyph atlas |
@@ -85,6 +87,7 @@ Start as clean modules inside the existing crate in Phase 2, extracting workspac
 --crt
 --mute
 --debug-render
+--mods-dir <path>
 -h | --help
 ```
 

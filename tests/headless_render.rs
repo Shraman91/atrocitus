@@ -79,3 +79,55 @@ fn subcell_modes_and_quality_presets_render_distinct_valid_utf8_ansi() {
         }
     }
 }
+
+#[test]
+fn render_snapshots_and_backend_capabilities_stay_consistent() {
+    let bank = SpriteBank::build();
+    let vp = Viewport::from_terminal(120, 40);
+    assert!(vp.is_valid());
+    for (c, r) in [(120, 40), (160, 50), (200, 60), (240, 40), (120, 70)] {
+        let v = Viewport::from_terminal(c, r);
+        assert!(v.is_valid());
+        assert_eq!(v.pixel_width, c);
+        assert_eq!(v.pixel_height, r * 2);
+    }
+
+    let mut scene = ForestScene::new(Some(ClassKind::Mage), ForestPartId::Chapel, 0);
+    scene.on_resize(vp.pixel_width, vp.pixel_height);
+    let input = atrocitus::engine::input::InputState::new();
+    for _ in 0..8 {
+        scene.update(1.0 / 60.0, &input, &bank);
+    }
+
+    let mut fb_a = Framebuffer::new(vp.pixel_width, vp.pixel_height);
+    let mut ui_a = UiCanvas::new(vp.cols, vp.rows);
+    scene.render(&mut fb_a, &mut ui_a, &bank);
+
+    let mut fb_b = Framebuffer::new(vp.pixel_width, vp.pixel_height);
+    let mut ui_b = UiCanvas::new(vp.cols, vp.rows);
+    scene.render(&mut fb_b, &mut ui_b, &bank);
+
+    assert_eq!(
+        fb_a.pixels, fb_b.pixels,
+        "re-rendering an identical scene state must yield identical framebuffer pixels"
+    );
+
+    let mut backend_a = HeadlessBackend::new(vp, QualityPreset::High).unwrap();
+    let mut backend_b = HeadlessBackend::new(vp, QualityPreset::High).unwrap();
+    let frame_a = RenderFrame::from_dual_layer(vp, QualityPreset::High, &fb_a, &ui_a);
+    let frame_b = RenderFrame::from_dual_layer(vp, QualityPreset::High, &fb_b, &ui_b);
+    let stats_a = backend_a.render(&frame_a).unwrap();
+    let stats_b = backend_b.render(&frame_b).unwrap();
+    assert_eq!(stats_a, stats_b);
+    assert_eq!(
+        backend_a.last_encoded_ansi(),
+        backend_b.last_encoded_ansi(),
+        "identical frames must encode identical ANSI bytes"
+    );
+
+    // Note: freshly constructed scenes intentionally seed ambient particles randomly,
+    // while shared HUD/viewport dimensions and capabilities remain identical.
+    let caps = backend_a.capabilities();
+    assert_eq!(caps.backend_name, "headless");
+    assert!(caps.supports_truecolor && caps.supports_quadrants && !caps.supports_gpu_shaders);
+}

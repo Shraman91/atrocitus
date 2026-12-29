@@ -120,3 +120,41 @@ Measured on the same machine with `cargo test --release run_phase1_baseline_benc
 - **3D Boss Arena pixel fill (`render_arena`):** Scratch reuse eliminated per-frame `224×184` pose / `96×96` player / `2.3 MB` bloom allocations, yet `Boss (Keep 3D)` remained `17.8 ms` (`120×40`) and `37.7 ms` (`200×60`). Remaining cost is dominated by per-pixel `sample_floor` (3 bilinear taps = 12 pixel reads + 9 lerps per ground pixel) and software lighting across `400×240` pixels; `--quality low` disables bloom/shadows/vignette/quadrants when needed.
 - **Idle ANSI byte count:** Skipping invisible fg/bg on `' '`/`'█'` trims ~`0.5–2.8 KB/frame` losslessly; continuous flicker + fog still touch 70–93% of cells at default `--color-step 1`. Opt-in `--color-step 2|4|8` or `--subcell half` reduce bandwidth on slower PTYs.
 - **Vignette target note:** At `200×60` (`96k` pixels), cached vignette hit `0.444 ms` (5.6× faster than `2.467 ms`, slightly above the `0.25 ms` stretch target due to full-buffer memory traffic).
+
+---
+
+## 7. Phase 12 Measurements (After `arena.rs` & `lighting.rs` Optimization)
+
+Measured headlessly on the same Windows 11 x86_64 machine (`rustc 1.97.1`, `--release`, 10 warmup + 60 measured frames per scene/size; `SpriteBank::build() = 4.29 ms` before / `5.24 ms` after). CPU model query was blocked inside the sandbox; hardware matches the Phase 1–4 machine above (12th Gen Intel Core i5-1235U, 15.69 GiB RAM).
+
+**Changes measured:**
+- `src/engine/lighting.rs`: 4096-entry L1-friendly ACES tone-map LUT (`0.0..=1023.75` HDR, exact formula fallback above range) + per-scanline horizontal chord accumulation (`row_gain` scratch buffer, zero per-frame alloc) eliminating per-pixel light checks outside `[x0..x1]`.
+- `src/scenes/forest/arena.rs`: row-hoisted `footprint`, single-tap near floor fast path (`footprint < 0.15`), shared `(ix, next_x, fx)` across vertical taps, fixed-point integer `lerp_rgb_u8`, squared-distance telegraph/shockwave culling prior to `sqrt`/`atan2`, and hoisted `inv_k` + row state in `billboard`.
+
+### Scene Totals — Before → After Phase 12 (Headless CPU, `DiffRenderer::encode_to`)
+
+| Scene | Res | Render p50 (p95 / p99) | Total CPU p50 (p95 / p99) | Ceiling FPS |
+|---|---|---:|---:|---:|
+| LobbyScene (Hub) | `120×40` | 4.877 → **3.619 ms** (4.834 / 5.525) | 5.882 → **4.667 ms** (5.845 / 6.504) | 170.0 → **214.3** |
+| Forest (Chapel) | `120×40` | 3.192 → **2.366 ms** (2.948 / 3.159) | 4.256 → **3.449 ms** (4.029 / 4.251) | 235.0 → **289.9** |
+| Forest (Deep) | `120×40` | 3.390 → **2.267 ms** (3.719 / 4.019) | 4.471 → **3.433 ms** (5.063 / 5.441) | 223.6 → **291.3** |
+| **Boss (Keep 3D)** | **`120×40`** | 16.600 → **6.737 ms** (7.859 / 8.155, **2.46×**) | 17.775 → **7.712 ms** (8.692 / 9.370) | 56.3 → **129.7** |
+| LobbyScene (Hub) | `160×50` | 6.788 → **5.517 ms** (8.053 / 9.021) | 8.219 → **7.090 ms** (9.660 / 10.893) | 121.7 → **141.0** |
+| Forest (Chapel) | `160×50` | 4.717 → **3.511 ms** (4.801 / 5.271) | 6.128 → **5.125 ms** (6.349 / 6.908) | 163.2 → **195.1** |
+| Forest (Deep) | `160×50` | 4.351 → **3.235 ms** (3.919 / 4.422) | 5.842 → **4.943 ms** (5.477 / 6.064) | 171.2 → **202.3** |
+| **Boss (Keep 3D)** | **`160×50`** | 28.233 → **11.221 ms** (12.550 / 12.992, **2.52×**) | 30.133 → **13.146 ms** (14.370 / 14.955) | 33.2 → **76.1** |
+| LobbyScene (Hub) | `200×60` | 10.291 → **7.103 ms** (7.923 / 8.149) | 12.667 → **9.349 ms** (10.211 / 10.325) | 78.9 → **107.0** |
+| Forest (Chapel) | `200×60` | 7.250 → **4.665 ms** (5.430 / 5.735) | 9.466 → **6.887 ms** (7.842 / 7.965) | 105.6 → **145.2** |
+| Forest (Deep) | `200×60` | 5.693 → **5.167 ms** (5.930 / 6.255) | 7.515 → **7.655 ms** (9.014 / 9.402) | 133.1 → 130.6 |
+| **Boss (Keep 3D)** | **`200×60`** | 35.043 → **17.621 ms** (19.221 / 19.819, **1.99×**) | 37.480 → **20.330 ms** (22.612 / 23.123) | 26.7 → **49.2** |
+
+### Isolated `2×` Detail Pass — `apply_lighting` (10 lights, cached, p50)
+
+| Resolution | Before Phase 12 | After Phase 12 | Speedup |
+|---|---:|---:|---:|
+| `120×40` (`240×160`) | 2.659 ms | **1.329 ms** | 2.00× |
+| `160×50` (`320×200`) | 3.463 ms | **1.677 ms** | 2.06× |
+| `200×60` (`400×240`) | 4.352 ms | **2.181 ms** | 2.00× |
+
+- **Measurement scope caveat:** All numbers above are **headless CPU timings** encoding into a `Vec<u8>`. Live PTY terminal throughput/glyph rasterization (e.g., Windows Terminal, WezTerm, Alacritty) and interactive desktop GPU frame times (`wgpu`/`winit`) were **not** benchmarked in this automated run and depend on terminal font rasterizer / GPU driver swapchain behavior.
+- At `200×60`, `Boss (Keep 3D)` reaches **49.2 FPS** headless (up from 26.7 FPS); `--quality low` or `160×50` / `120×40` stays comfortably inside the 16.67 ms 60 FPS CPU budget.

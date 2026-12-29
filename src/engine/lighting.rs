@@ -40,6 +40,33 @@ pub fn tone_map_channel(hdr: f32) -> u8 {
     ((num / den).clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+const TONE_LUT_LEN: usize = 4096;
+const TONE_LUT_SCALE: f32 = 4.0; // covers hdr 0.0..=1023.75 in 0.25 steps
+
+fn tone_map_lut() -> &'static [u8; TONE_LUT_LEN] {
+    static LUT: std::sync::OnceLock<[u8; TONE_LUT_LEN]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = [0u8; TONE_LUT_LEN];
+        for (i, slot) in table.iter_mut().enumerate() {
+            *slot = tone_map_channel(i as f32 / TONE_LUT_SCALE);
+        }
+        table
+    })
+}
+
+#[inline]
+fn tone_map_fast(lut: &[u8; TONE_LUT_LEN], hdr: f32) -> u8 {
+    if hdr <= 0.0 {
+        return 0;
+    }
+    let idx = (hdr * TONE_LUT_SCALE) as usize;
+    if idx < TONE_LUT_LEN {
+        lut[idx]
+    } else {
+        tone_map_channel(hdr)
+    }
+}
+
 /// Finds the strongest nearby light for a 1 px silhouette rim highlight facing that source.
 /// Returns `(color, strength, normalized_dir_to_light)`.
 pub fn nearest_light_rim(lights: &[PointLight], x: f32, y: f32) -> Option<(Color, f32, (f32, f32))> {
@@ -61,11 +88,25 @@ pub fn nearest_light_rim(lights: &[PointLight], x: f32, y: f32) -> Option<(Color
     best
 }
 
+#[derive(Debug, Clone, Copy)]
+struct RowLight {
+    lx: f32,
+    dy2: f32,
+    eff_r2: f32,
+    inv_r: f32,
+    lr: f32,
+    lg: f32,
+    lb: f32,
+    x0: usize,
+    x1: usize,
+}
+
 /// Reusable scratch storage for `LightingEngine::apply_lighting_cached`.
 #[derive(Debug, Default)]
 pub struct LightingScratch {
     visible_lights: Vec<(f32, f32, f32, f32, f32, f32, f32)>,
-    row_lights: Vec<(f32, f32, f32, f32, f32, f32, f32)>,
+    row_lights: Vec<RowLight>,
+    row_gain: Vec<[f32; 3]>,
 }
 
 impl LightingEngine {
@@ -194,63 +235,75 @@ impl LightingEngine {
             }
         }
 
+        let lut = tone_map_lut();
+        if scratch.row_gain.len() != w {
+            scratch.row_gain.resize(w, [amb_r, amb_g, amb_b]);
+        }
+
         for y in 0..h {
             let scr_y = y as f32;
             let row_offset = y * w;
-            // Cull lights whose vertical ellipsoid slice does not reach this scanline.
+            // Cull lights whose vertical ellipsoid slice does not reach this scanline
+            // and precompute exact horizontal chord bounds [x0, x1].
             scratch.row_lights.clear();
             for &(lx, ly, eff_r2, inv_r, lr, lg, lb) in &scratch.visible_lights {
                 let dy = (scr_y - ly) * 1.4; // 2.5D vertical perspective flattening
                 let dy2 = dy * dy;
                 if dy2 < eff_r2 {
-                    scratch.row_lights.push((lx, dy2, eff_r2, inv_r, lr, lg, lb));
+                    let half_span = (eff_r2 - dy2).sqrt();
+                    let x0 = ((lx - half_span).floor().max(0.0) as usize).min(w);
+                    let x1 = ((lx + half_span).ceil().max(0.0) as usize).min(w);
+                    if x0 < x1 {
+                        scratch.row_lights.push(RowLight {
+                            lx,
+                            dy2,
+                            eff_r2,
+                            inv_r,
+                            lr,
+                            lg,
+                            lb,
+                            x0,
+                            x1,
+                        });
+                    }
                 }
             }
 
             if scratch.row_lights.is_empty() {
-                for x in 0..w {
-                    let idx = row_offset + x;
-                    let pixel = fb.pixels[idx];
-                    fb.pixels[idx] = Color {
-                        r: tone_map_channel(pixel.r as f32 * amb_r),
-                        g: tone_map_channel(pixel.g as f32 * amb_g),
-                        b: tone_map_channel(pixel.b as f32 * amb_b),
+                let row = &mut fb.pixels[row_offset..row_offset + w];
+                for pixel in row.iter_mut() {
+                    *pixel = Color {
+                        r: tone_map_fast(lut, pixel.r as f32 * amb_r),
+                        g: tone_map_fast(lut, pixel.g as f32 * amb_g),
+                        b: tone_map_fast(lut, pixel.b as f32 * amb_b),
                         a: pixel.a,
                     };
                 }
                 continue;
             }
 
-            for x in 0..w {
-                let scr_x = x as f32;
-                let idx = row_offset + x;
-                let pixel = fb.pixels[idx];
-                let pr = pixel.r as f32;
-                let pg = pixel.g as f32;
-                let pb = pixel.b as f32;
-
-                // Cumulative light at this screen pixel with smooth quadratic falloff
-                let mut gain_r = amb_r;
-                let mut gain_g = amb_g;
-                let mut gain_b = amb_b;
-
-                for &(lx, dy2, eff_r2, inv_r, lr, lg, lb) in &scratch.row_lights {
-                    let dx = scr_x - lx;
-                    let dist2 = dx * dx + dy2;
-
-                    if dist2 < eff_r2 {
-                        let t = 1.0 - dist2.sqrt() * inv_r;
+            let gains = &mut scratch.row_gain[..w];
+            gains.fill([amb_r, amb_g, amb_b]);
+            for light in &scratch.row_lights {
+                for (x, gain) in gains[light.x0..light.x1].iter_mut().enumerate() {
+                    let dx = (light.x0 + x) as f32 - light.lx;
+                    let dist2 = dx * dx + light.dy2;
+                    if dist2 < light.eff_r2 {
+                        let t = 1.0 - dist2.sqrt() * light.inv_r;
                         let falloff = t * t * (1.3 - 0.3 * t);
-                        gain_r += lr * falloff;
-                        gain_g += lg * falloff;
-                        gain_b += lb * falloff;
+                        gain[0] += light.lr * falloff;
+                        gain[1] += light.lg * falloff;
+                        gain[2] += light.lb * falloff;
                     }
                 }
+            }
 
-                fb.pixels[idx] = Color {
-                    r: tone_map_channel(pr * gain_r),
-                    g: tone_map_channel(pg * gain_g),
-                    b: tone_map_channel(pb * gain_b),
+            let row = &mut fb.pixels[row_offset..row_offset + w];
+            for (pixel, gain) in row.iter_mut().zip(gains.iter()) {
+                *pixel = Color {
+                    r: tone_map_fast(lut, pixel.r as f32 * gain[0]),
+                    g: tone_map_fast(lut, pixel.g as f32 * gain[1]),
+                    b: tone_map_fast(lut, pixel.b as f32 * gain[2]),
                     a: pixel.a,
                 };
             }

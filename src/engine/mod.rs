@@ -9,6 +9,7 @@ mod input_platform;
 pub mod lighting;
 pub mod pathfinding;
 pub mod postprocess;
+pub mod profiler;
 pub mod render_backend;
 pub mod renderer;
 pub mod terminal;

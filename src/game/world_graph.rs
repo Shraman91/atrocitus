@@ -121,6 +121,9 @@ impl Default for WorldGraph {
 
 impl WorldGraph {
     pub fn load() -> Self {
+        if let Some(modded) = crate::game::mods::active_world_graph() {
+            return modded.clone();
+        }
         if let Ok(raw) = fs::read_to_string("data/world_graph.ron")
             && let Ok(graph) = ron::from_str::<Self>(&raw)
             && graph.validate().is_ok()

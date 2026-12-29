@@ -1,14 +1,17 @@
 # Atrocitus
 
-> A dark-fantasy, souls-like action RPG built in Rust with a custom dual-layer TrueColor terminal rendering engine.
+> A dark-fantasy, souls-like action RPG built in Rust with a custom dual-layer TrueColor terminal rendering engine and optional native `wgpu` + `winit` GPU presentation.
 
 ---
 
 ## Overview
 
-**Atrocitus** delivers a rich, atmospheric dark-fantasy experience rendered entirely in the terminal using ANSI 24-bit TrueColor. It features a unique **dual-layer rendering architecture**:
-1. **Half-Block Pixel Layer (`▀`)**: Operates at double vertical resolution ($W \times 2H$) for rich 2.5D graphics, dynamic lighting, contact shadow ellipses, layered sprites, and atmospheric post-processing.
-2. **Real Monospace Character UI Layer (`UiCanvas`)**: Draws crisp, native 1-cell monospace terminal characters over the pixel canvas with box-drawing borders (`─ │ ┌ ┐ └ ┘`), `unicode-width` word-wrapping, padding, and 2-cell screen anchoring.
+**Atrocitus** delivers a dark-fantasy action RPG rendered natively in 24-bit TrueColor terminals (`default = []`, zero GPU dependencies) with an optional native windowed GPU backend (`--features gpu`). Both backends drive the exact same fixed-timestep simulation, assets, combat logic, world data, and save files via a dual-layer architecture:
+1. **Pixel Layer (`Framebuffer`)**: Logical `W × 2H` (plus `2W × 4H` detail mode) rendered in terminal mode using Unicode half-blocks (`▀`), `2×2` quadrants (`▘▝▀...█`), or `2×4` Braille cells, and in GPU mode using nearest-neighbor textures + WGSL shaders (bloom, vignette, CRT scanlines, live Blight distortion).
+2. **Real Monospace Character UI Layer (`UiCanvas`)**: Crisp `W × H` terminal cells with box-drawing borders (`─ │ ┌ ┐ └ ┘`), `unicode-width` wrapping, padding, and `ui.clear_rect(...)` punch-through for sprite previews.
+3. **Differential Output (`DiffRenderer`) / GPU Glyph Atlas**: Batches changed terminal cells with zero-`core::fmt` ANSI emission and DEC synchronized output (`?2026h`/`?2026l`), or renders instanced glyphs from a procedural `128×256` bitmap atlas in `wgpu`.
+
+For the full end-to-end technical walkthrough of every subsystem, see [docs/COMPLETE_TECHNICAL_GUIDE.md](docs/COMPLETE_TECHNICAL_GUIDE.md). For release highlights and measured performance numbers, see [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/PERFORMANCE_BASELINE.md](docs/PERFORMANCE_BASELINE.md), and [CREDITS.md](CREDITS.md).
 
 ## The Dread Keep
 
@@ -77,23 +80,26 @@ Open **Settings** from the title or pause menu. Use **Tab** to move between Audi
 
 | Input | Action |
 |---|---|
-| **W, A, S, D** | Smooth Character Movement (with X/Y wall collision sliding) |
-| **Mouse Cursor** | Aim Character Facing (Continuous 8-directional hysteresis) |
-| **LMB** | Primary Attack / UI Selection |
-| **RMB** | Class Secondary Ability (Block, Nova, Shadowstep, Flintlock, Eye) |
-| **Space** | Eased Dodge Roll in WASD Direction (i-frame glow + ghost trails) |
-| **E** / **Left-Click** | Interact with NPCs, Bonfire, Gate / Consume Corpse (Mage) |
-| **M** | Toggle Colosseum Map (Fog-of-war & entity radar) |
-| **B** | Toggle Backpack / Inventory (5×4 grid & gear inspection) |
-| **K** | Toggle Spellbook (Mage incantations & catalysts) |
-| **F1** or **H** | Toggle Controls Hint HUD |
+| **W, A, S, D** | Smooth Character Movement / Arena Camera Turn |
+| **R / Shift** | Toggle Walk-Run Pace / Hold Temporary Swap |
+| **Mouse Cursor** | Aim Character Facing / Perspective Boss Picking |
+| **LMB / RMB** | Primary Attack / Class Secondary (Block, Nova, Shadowstep, Flintlock, Eye) |
+| **Space** | Eased Dodge Roll in WASD Direction (i-frames + ghost trails) |
+| **Tab** | Exploration Lock-On / UI Tab Switch |
+| **E** / **Left-Click** | Interact with NPCs, Bonfire, Gate, Loot / Consume Corpse (Mage) |
+| **V** | Bonfire Blight Rite / Moonroot Passage (when eligible) |
+| **M / B / K** | Map (Fog-of-War) / Backpack (5x4 Grid) / Spellbook |
+| **F1** | Toggle Controls Hint HUD |
 | **F2** | Toggle UI Layout Debug Bounding Boxes |
-| **F3** | Toggle FPS / Debug Overlay (Coordinates, Camera, Colliders) |
-| **F4** | Open Fullscreen Sprite Gallery (1x & 3x scale viewer) |
-| **F5** | Debug: Populate Backpack with 8 Test Items |
+| **F3** | Toggle Scene Debug Coordinates |
+| **F4** | Open Expanded Sprite Gallery (`[`/`]` step, `P` pivot, `H` boxes, `V` mode) |
+| **F5** | Debug: Populate Backpack with Test Items |
 | **F6** | Debug: Toggle Hitbox / Hurtbox Overlay |
 | **F7** | Debug: Spawn Enemy at Cursor |
+| **F8** | Debug: Cycle Overlay Preset (`Hitboxes` / `NavGrid` / `AI+ID` / `Lights`) |
 | **F9** | Debug: Reset Class / Mantle |
+| **F10** | Toggle Live Bounded Frame Profiler (`--debug-render` starts it ON) |
+| **F11** | Toggle Borderless Fullscreen (`--features gpu`) |
 | **Esc** | Pause Menu / Back / Close Overlays |
 
 ---
@@ -115,15 +121,54 @@ Open **Settings** from the title or pause menu. Use **Tab** to move between Audi
 - Cargo
 - On Linux, ALSA development headers and `pkg-config` for the audio backend
 
-### Run in Release Mode (Recommended for optimal 60 FPS performance)
+### Run in Release Mode (Recommended for smooth 60 FPS performance)
 ```bash
-cargo run --release
+# Terminal-only backend (default, zero GPU deps)
+cargo run --release -- --renderer terminal
+
+# Optional native GPU window (wgpu + winit)
+cargo run --release --features gpu -- --renderer gpu
+
+# Standalone RON level editor / validator
+cargo run --release -p atrocitus-editor -- validate data/areas/forest.ron
+
+# Load validated data-only mods from a directory
+cargo run --release -- --mods-dir ./my_mods
 ```
+
+### Notable CLI Flags
+- `--renderer <terminal|gpu|auto>` — select backend (`auto` falls back cleanly to terminal if GPU fails)
+- `--quality <low|medium|high|ultra>` — presentation quality tier (never changes combat/hitboxes)
+- `--subcell <auto|half|quadrant|braille>` — terminal glyph resolution mode
+- `--color-step <1|2|4|8>` — quantize ANSI RGB channels to lower PTY bandwidth
+- `--no-sync` — disable DEC synchronized output (`?2026h`/`?2026l`)
+- `--fullscreen`, `--no-vsync`, `--integer-scale`, `--crt` — GPU window options (`--features gpu`)
+- `--mute` — launch silently without audio output
+- `--debug-render` — enable the `F10` frame profiler overlay at launch
+- `--mods-dir <path>` — discover and load validated data-only `mod.ron` packs
+
+### Measured Headless CPU Ceiling (Phase 12, Windows 11, `--release`)
+Measured with `cargo test --release run_phase1_baseline_bench -- --ignored --nocapture` (headless ANSI encoding to `Vec<u8>`, 10 warmup + 60 measured frames; live PTY and desktop GPU timings vary by terminal/driver):
+
+| Scene | `120×40` p50 (Ceiling) | `160×50` p50 (Ceiling) | `200×60` p50 (Ceiling) |
+|---|---:|---:|---:|
+| LobbyScene (Hub) | 4.67 ms (214.3 FPS) | 7.09 ms (141.0 FPS) | 9.35 ms (107.0 FPS) |
+| Forest (Chapel) | 3.45 ms (289.9 FPS) | 5.13 ms (195.1 FPS) | 6.89 ms (145.2 FPS) |
+| Forest (Deep) | 3.43 ms (291.3 FPS) | 4.94 ms (202.3 FPS) | 7.66 ms (130.6 FPS) |
+| Boss (Keep 3D) | 7.71 ms (129.7 FPS) | 13.15 ms (76.1 FPS) | 20.33 ms (49.2 FPS) |
+
+Full before/after breakdowns across Phases 1, 4, and 12 live in [docs/PERFORMANCE_BASELINE.md](docs/PERFORMANCE_BASELINE.md).
 
 ### Run Tests & Verification
 ```bash
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo check --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release
+cargo check --features gpu --all-targets
+cargo test --features gpu
+cargo clippy --features gpu --all-targets -- -D warnings
+cargo build --release --features gpu
 ```
 
 ---

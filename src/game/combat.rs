@@ -672,6 +672,9 @@ impl Default for CombatData {
 
 impl CombatData {
     pub fn load() -> Self {
+        if let Some(modded) = crate::game::mods::active_combat() {
+            return modded.clone();
+        }
         if let Ok(content) = std::fs::read_to_string("data/combat.ron")
             && let Ok(data) = ron::from_str::<CombatData>(&content)
         {

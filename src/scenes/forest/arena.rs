@@ -2,6 +2,7 @@ use super::*;
 use super::arena_view::{View, WallHit};
 use crate::assets::boss_sprites as art;
 use crate::engine::audio::{SoundCue, play};
+use crate::engine::FontSize;
 use crate::game::combat::GreatwoodConfig;
 use crate::game::player::wrap_angle;
 use std::f32::consts::FRAC_PI_2;
@@ -871,13 +872,14 @@ impl ForestScene {
                 let ry = v / denom;
                 let scale = view.scale_ry(ry);
                 let haze = ((-ry - 12.) / 175.).clamp(0., 0.53) * view.blend;
+                let footprint = (0.7 / (scale * scale) - 0.2).clamp(0., 5.);
                 let inv_scale = 1. / scale;
                 let rx0 = (0.5 - half_w) * inv_scale;
                 let wx0 = view.x + rx0 * cos_y - ry * sin_y;
                 let wy0 = view.y + rx0 * sin_y + ry * cos_y;
                 let dwx = inv_scale * cos_y;
                 let dwy = inv_scale * sin_y;
-                (scale, haze, wx0, wy0, dwx, dwy)
+                (footprint, haze, wx0, wy0, dwx, dwy)
             });
 
             let row_offset = y * fb.width;
@@ -901,19 +903,21 @@ impl ForestScene {
                     fb.pixels[row_offset + x] = wall;
                     continue;
                 }
-                let pixel = if let Some((scale, haze, wx0, wy0, dwx, dwy)) = row_info {
+                let pixel = if let Some((footprint, haze, wx0, wy0, dwx, dwy)) = row_info {
                     let xf = x as f32;
                     let wx = wx0 + xf * dwx;
                     let wy = wy0 + xf * dwy;
                     if (0. ..world_w).contains(&wx) && (0. ..world_h).contains(&wy) {
-                        let mut stone = sample_floor(&self.world, wx, wy, scale);
+                        let mut stone = sample_floor_fast(&self.world, wx, wy, footprint);
                         if telegraph {
                             match attack {
                                 BossAttack::HandSweep => {
                                     let ox = wx - center.0;
                                     let oy = wy - center.1;
-                                    let r = ox.hypot(oy);
-                                    if (SWEEP_INNER_RADIUS..=sweep_outer).contains(&r) {
+                                    let r2 = ox * ox + oy * oy;
+                                    let outer_r2 = sweep_outer * sweep_outer;
+                                    if r2 >= SWEEP_INNER_RADIUS * SWEEP_INNER_RADIUS && r2 <= outer_r2 {
+                                        let r = r2.sqrt();
                                         let ang = oy.atan2(ox);
                                         let diff = wrap_angle(ang - self.boss.sweep_angle).abs();
                                         if diff <= SWEEP_HALF_ANGLE {
@@ -922,52 +926,75 @@ impl ForestScene {
                                             let alpha = ((edge_r.max(edge_a) * 0.68) + 0.24) * pulse;
                                             stone = stone.lerp(Color::rgb(245, 118, 58), alpha);
                                         }
-                                    }
-                                    if let Some(arm_ang) = active_sweep_angle {
-                                        let diff = wrap_angle(oy.atan2(ox) - arm_ang).abs();
-                                        if (SWEEP_INNER_RADIUS..=sweep_outer).contains(&r) && diff < 0.22 {
-                                            let bright = (1. - diff / 0.22).powi(2);
-                                            stone = stone.lerp(Color::rgb(255, 224, 148), bright * 0.92);
+                                        if let Some(arm_ang) = active_sweep_angle {
+                                            let diff = wrap_angle(ang - arm_ang).abs();
+                                            if diff < 0.22 {
+                                                let bright = (1. - diff / 0.22).powi(2);
+                                                stone = stone.lerp(Color::rgb(255, 224, 148), bright * 0.92);
+                                            }
                                         }
                                     }
                                 }
                                 BossAttack::AoEStomp => {
-                                    let r = (wx - center.0).hypot(wy - center.1);
-                                    let outer_edge = (1. - (r - STOMP_RADIUS + 0.5).abs() / 1.6).max(0.);
-                                    let inner_target = STOMP_RADIUS * (1. - stomp_progress);
-                                    let timing_ring = if self.boss.cycle < IMPACT {
-                                        (1. - (r - inner_target).abs() / 2.2).max(0.) * 0.85
-                                    } else {
-                                        0.
-                                    };
-                                    let fill = if r < STOMP_RADIUS { 0.16 + 0.14 * stomp_progress } else { 0. };
-                                    let alpha = (outer_edge * 0.72 + timing_ring + fill) * pulse;
-                                    if alpha > 0.01 {
-                                        stone = stone.lerp(Color::rgb(242, 92, 62), alpha.min(0.9));
+                                    let ox = wx - center.0;
+                                    let oy = wy - center.1;
+                                    let r2 = ox * ox + oy * oy;
+                                    let max_r = STOMP_RADIUS + 2.0;
+                                    if r2 <= max_r * max_r {
+                                        let r = r2.sqrt();
+                                        let outer_edge = (1. - (r - STOMP_RADIUS + 0.5).abs() / 1.6).max(0.);
+                                        let inner_target = STOMP_RADIUS * (1. - stomp_progress);
+                                        let timing_ring = if self.boss.cycle < IMPACT {
+                                            (1. - (r - inner_target).abs() / 2.2).max(0.) * 0.85
+                                        } else {
+                                            0.
+                                        };
+                                        let fill = if r < STOMP_RADIUS { 0.16 + 0.14 * stomp_progress } else { 0. };
+                                        let alpha = (outer_edge * 0.72 + timing_ring + fill) * pulse;
+                                        if alpha > 0.01 {
+                                            stone = stone.lerp(Color::rgb(242, 92, 62), alpha.min(0.9));
+                                        }
                                     }
                                 }
                                 BossAttack::RootSpike | BossAttack::SeedPod => {
-                                    let radius = (wx - self.boss.target.0).hypot(wy - self.boss.target.1);
-                                    let edge = (1. - (radius - warning_radius + 0.4).abs() / 1.1).max(0.);
-                                    let fill = ((warning_radius - radius) * 0.55).clamp(0., 1.) * 0.22;
-                                    let alpha = (edge * 0.64 + fill) * pulse;
-                                    let warn = if attack == BossAttack::SeedPod {
-                                        Color::rgb(164, 200, 86)
-                                    } else {
-                                        Color::rgb(240, 127, 72)
-                                    };
-                                    stone = stone.lerp(warn, alpha);
+                                    let ox = wx - self.boss.target.0;
+                                    let oy = wy - self.boss.target.1;
+                                    let r2 = ox * ox + oy * oy;
+                                    let max_r = warning_radius + 1.6;
+                                    if r2 <= max_r * max_r {
+                                        let radius = r2.sqrt();
+                                        let edge = (1. - (radius - warning_radius + 0.4).abs() / 1.1).max(0.);
+                                        let fill = ((warning_radius - radius) * 0.55).clamp(0., 1.) * 0.22;
+                                        let alpha = (edge * 0.64 + fill) * pulse;
+                                        let warn = if attack == BossAttack::SeedPod {
+                                            Color::rgb(164, 200, 86)
+                                        } else {
+                                            Color::rgb(240, 127, 72)
+                                        };
+                                        stone = stone.lerp(warn, alpha);
+                                    }
                                 }
                             }
                         }
                         if let Some((sr, fade)) = shock_r {
-                            let r = (wx - center.0).hypot(wy - center.1);
-                            let band = (1. - (r - sr).abs() / 3.4).max(0.);
-                            if band > 0. {
-                                stone = stone.lerp(Color::rgb(255, 214, 138), band * fade * 0.92);
+                            let ox = wx - center.0;
+                            let oy = wy - center.1;
+                            let min_r = (sr - 3.4).max(0.0);
+                            let max_r = sr + 3.4;
+                            let r2 = ox * ox + oy * oy;
+                            if r2 >= min_r * min_r && r2 <= max_r * max_r {
+                                let r = r2.sqrt();
+                                let band = (1. - (r - sr).abs() / 3.4).max(0.);
+                                if band > 0. {
+                                    stone = stone.lerp(Color::rgb(255, 214, 138), band * fade * 0.92);
+                                }
                             }
                         }
-                        stone.lerp(mist, haze)
+                        if haze > 0.001 {
+                            stone.lerp(mist, haze)
+                        } else {
+                            stone
+                        }
                     } else {
                         background()
                     }
@@ -1211,7 +1238,7 @@ impl ForestScene {
             let (sx, sy, _) = view.project(x, y);
             (sx, sy)
         });
-        if self.debug_hitboxes {
+        if self.debug_overlay.hitboxes {
             for (dx, dy) in SAC_FOOTPRINTS {
                 let (x, y, k) = view.project(center.0 + dx, center.1 + dy);
                 fb.draw_circle(
@@ -1222,6 +1249,34 @@ impl ForestScene {
                     false,
                 );
             }
+        }
+        if self.debug_overlay.light_bounds {
+            for light in &self.world.torch_lights {
+                let (lx, ly, k) = view.project(light.x, light.y);
+                fb.draw_circle(
+                    lx as i32,
+                    ly as i32,
+                    (light.radius * k * 0.45).max(2.0) as i32,
+                    Color::rgba(245, 200, 95, 145),
+                    false,
+                );
+            }
+        }
+        if self.debug_overlay.entity_ids || self.debug_overlay.ai_states {
+            let (bx, by, _) = view.project(center.0, center.1);
+            let tag = if self.boss.exposed() {
+                "BOSS#GREATWOOD EXPOSED"
+            } else {
+                "BOSS#GREATWOOD"
+            };
+            TextRenderer::draw_text(
+                fb,
+                bx as i32 - 36,
+                (by as i32 - 42).max(2),
+                tag,
+                FontSize::Tiny3x5,
+                Color::rgb(245, 205, 120),
+            );
         }
     }
 
@@ -1269,26 +1324,32 @@ fn billboard(
     mut on_sample: impl FnMut(usize, usize, Color),
 ) {
     let h = pixels.len() / w;
-    let texel = |x: i32, y: i32| {
-        if (0..w as i32).contains(&x) && (0..h as i32).contains(&y) {
-            pixels[y as usize * w + x as usize]
-        } else {
-            Color::TRANSPARENT
-        }
-    };
+    let wi = w as i32;
+    let hi = h as i32;
+    let inv_k = 1.0 / k;
     let y0 = (y.floor() as i32).max(0);
     let y1 = ((y + h as f32 * k).ceil() as i32).min(fb.height as i32);
     let x0 = (x.floor() as i32).max(0);
     let x1 = ((x + w as f32 * k).ceil() as i32).min(fb.width as i32);
+    let texel = |tx: i32, ty: i32| {
+        if tx >= 0 && tx < wi && ty >= 0 && ty < hi {
+            pixels[ty as usize * w + tx as usize]
+        } else {
+            Color::TRANSPARENT
+        }
+    };
     for sy in y0..y1 {
-        let v = (sy as f32 + 0.5 - y) / k - 0.5;
+        let v = (sy as f32 + 0.5 - y) * inv_k - 0.5;
         let iy = v.floor() as i32;
         let fy = v - iy as f32;
+        let src_row = (v.round().max(0.) as usize).min(h - 1) * w;
         let row_offset = sy as usize * fb.width;
+        let mut u = (x0 as f32 + 0.5 - x) * inv_k - 0.5;
         for sx in x0..x1 {
-            let u = (sx as f32 + 0.5 - x) / k - 0.5;
-            let ix = u.floor() as i32;
-            let fx = u - ix as f32;
+            let u_curr = u;
+            let ix = u_curr.floor() as i32;
+            let fx = u_curr - ix as f32;
+            u += inv_k;
             let p00 = texel(ix, iy);
             let p10 = texel(ix + 1, iy);
             let p01 = texel(ix, iy + 1);
@@ -1297,11 +1358,10 @@ fn billboard(
             if (p00.a | p10.a | p01.a | p11.a) == 0 {
                 continue;
             }
-            let src_x = (v.round().max(0.) as usize).min(h - 1);
-            let src_y = (u.round().max(0.) as usize).min(w - 1);
-            let source = src_x * w + src_y;
+            let src_col = (u_curr.round().max(0.) as usize).min(w - 1);
+            let source = src_row + src_col;
             // Preserve razor-sharp interior outlines/eyes while anti-aliasing alpha boundaries.
-            let col = if p00.a == 255 && p10.a == 255 && p01.a == 255 && p11.a == 255 {
+            let col = if (p00.a & p10.a & p01.a & p11.a) == 255 {
                 pixels[source]
             } else {
                 let a = filtered_edge(p00, p10, fx);
@@ -1334,23 +1394,42 @@ fn filtered_edge(a: Color, b: Color, t: f32) -> Color {
     color
 }
 
-fn sample_floor(world: &World, x: f32, y: f32, scale: f32) -> Color {
-    let sample = |y: f32| {
-        let ix = x as usize;
-        let y = y.clamp(0., (world.height - 1) as f32);
-        let iy = y as usize;
-        let next_x = (ix + 1).min(world.width - 1);
+#[inline]
+fn lerp_rgb_u8(a: Color, b: Color, t256: u32) -> Color {
+    let inv = 256 - t256;
+    Color {
+        r: ((a.r as u32 * inv + b.r as u32 * t256 + 128) >> 8) as u8,
+        g: ((a.g as u32 * inv + b.g as u32 * t256 + 128) >> 8) as u8,
+        b: ((a.b as u32 * inv + b.b as u32 * t256 + 128) >> 8) as u8,
+        a: 255,
+    }
+}
+
+#[inline]
+fn sample_floor_fast(world: &World, x: f32, y: f32, footprint: f32) -> Color {
+    let w = world.width;
+    let h_max = (world.height - 1) as f32;
+    let ix = x as usize;
+    let next_x = (ix + 1).min(w - 1);
+    let fx = ((x - ix as f32) * 256.0) as u32;
+    let ground = &world.ground_pixels;
+    let sample_y = |sy: f32| {
+        let cy = sy.clamp(0., h_max);
+        let iy = cy as usize;
         let next_y = (iy + 1).min(world.height - 1);
-        let fx = x - ix as f32;
-        let a = world.ground_pixels[iy * world.width + ix]
-            .lerp(world.ground_pixels[iy * world.width + next_x], fx);
-        let b = world.ground_pixels[next_y * world.width + ix]
-            .lerp(world.ground_pixels[next_y * world.width + next_x], fx);
-        a.lerp(b, y - iy as f32)
+        let fy = ((cy - iy as f32) * 256.0) as u32;
+        let row0 = iy * w;
+        let row1 = next_y * w;
+        let a = lerp_rgb_u8(ground[row0 + ix], ground[row0 + next_x], fx);
+        let b = lerp_rgb_u8(ground[row1 + ix], ground[row1 + next_x], fx);
+        lerp_rgb_u8(a, b, fy)
     };
-    let footprint = (0.7 / (scale * scale) - 0.2).clamp(0., 5.);
-    let outer = sample(y - footprint).lerp(sample(y + footprint), 0.5);
-    sample(y).lerp(outer, 0.66)
+    let center = sample_y(y);
+    if footprint < 0.15 {
+        return center;
+    }
+    let outer = lerp_rgb_u8(sample_y(y - footprint), sample_y(y + footprint), 128);
+    lerp_rgb_u8(center, outer, 169)
 }
 
 #[cfg(test)]

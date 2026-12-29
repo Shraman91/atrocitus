@@ -88,7 +88,7 @@ pub struct LobbyScene {
     bloodstain: Option<Bloodstain>,
     spatial_hash: SpatialHash,
     combat_data: CombatData,
-    debug_hitboxes: bool,
+    debug_overlay: crate::game::debug_overlay::DebugOverlayFlags,
     spawn_cycle_idx: usize,
     next_enemy_id: usize,
     bloodstain_dropped: bool,
@@ -195,7 +195,7 @@ impl LobbyScene {
             bloodstain: None,
             spatial_hash,
             combat_data,
-            debug_hitboxes: false,
+            debug_overlay: crate::game::debug_overlay::DebugOverlayFlags::default(),
             spawn_cycle_idx: 0,
             next_enemy_id: 2,
             bloodstain_dropped: false,
@@ -262,13 +262,25 @@ impl Scene for LobbyScene {
 
         // Toggle Hitbox / Hurtbox / Height Band debug visualization (F6)
         if input.just_pressed(VirtualKey::F6) {
-            self.debug_hitboxes = !self.debug_hitboxes;
+            self.debug_overlay.hitboxes = !self.debug_overlay.hitboxes;
             self.floating_texts.push(FloatingText::new(
                 self.player.x,
                 self.player.y - 32.0,
-                if self.debug_hitboxes { "DEBUG: HITBOXES ON" } else { "DEBUG: HITBOXES OFF" },
+                if self.debug_overlay.hitboxes { "DEBUG: HITBOXES ON" } else { "DEBUG: HITBOXES OFF" },
                 Palette::TEXT_GOLD,
                 1.0,
+            ));
+        }
+
+        // Cycle combined debug overlays (F8): Off -> Hitboxes -> +NavGrid -> +AI/IDs -> +Lights
+        if input.just_pressed(VirtualKey::F8) {
+            self.debug_overlay.cycle_preset();
+            self.floating_texts.push(FloatingText::new(
+                self.player.x,
+                self.player.y - 32.0,
+                format!("DEBUG OVERLAY: {}", self.debug_overlay.preset_label()),
+                Palette::TEXT_GOLD,
+                1.2,
             ));
         }
 
@@ -835,48 +847,57 @@ impl Scene for LobbyScene {
             ft.draw(fb, cam_x, cam_y);
         }
 
-        // 10. F6 Debug Overlay: Hitboxes, Hurtboxes, Height Bands
-        if self.debug_hitboxes {
-            // Player hurtbox (Green)
-            let p_hb = self.player.get_hurtbox();
-            let p_sx = (p_hb.center.0 - cam_x as f32).round() as i32;
-            let p_sy = (p_hb.center.1 - cam_y as f32).round() as i32;
-            fb.draw_circle(p_sx, p_sy, p_hb.radius.round() as i32, Color::rgb(40, 240, 60), false);
-            TextRenderer::draw_text(fb, p_sx - 10, p_sy - 16, "[Player Mid]", FontSize::Tiny3x5, Color::rgb(40, 240, 60));
+        // 10. F6/F8 Debug Overlay: Hitboxes, NavGrid, AI states, Entity IDs, Light bounds
+        if self.debug_overlay.any_active() {
+            let extra_lights = [(self.bonfire.x, self.bonfire.y, 92.0)];
+            crate::game::debug_overlay::draw_world_overlays(
+                fb,
+                (cam_x, cam_y),
+                self.debug_overlay,
+                &self.world,
+                &self.player,
+                &self.enemies,
+                &extra_lights,
+            );
+            if self.debug_overlay.hitboxes {
+                let p_hb = self.player.get_hurtbox();
+                let p_sx = (p_hb.center.0 - cam_x as f32).round() as i32;
+                let p_sy = (p_hb.center.1 - cam_y as f32).round() as i32;
+                TextRenderer::draw_text(fb, p_sx - 10, p_sy - 16, "[Player Mid]", FontSize::Tiny3x5, Color::rgb(40, 240, 60));
 
-            // Player active attack swing (Red)
-            if self.player.is_attacking {
-                let reach = match self.player.equipped_class {
-                    Some(ClassKind::Knight) => 38,
-                    Some(ClassKind::Assassin) => 28,
-                    Some(ClassKind::Hunter) => 38,
-                    _ => 32,
-                };
-                fb.draw_circle(p_sx, p_sy, reach, Color::rgba(255, 60, 60, 180), false);
-            }
-
-            // Enemy hurtboxes & Height Bands
-            for enemy in &self.enemies {
-                if enemy.state != EnemyState::Dead {
-                    let hb = enemy.get_hurtbox();
-                    let sx = (hb.center.0 - cam_x as f32).round() as i32;
-                    let sy = (hb.center.1 - cam_y as f32).round() as i32;
-                    let band_col = match hb.band {
-                        HeightBand::High => Color::rgb(80, 180, 255), // Blue High
-                        HeightBand::Low => Color::rgb(255, 220, 50),   // Yellow Low
-                        HeightBand::Mid => Color::rgb(60, 240, 100),  // Green Mid
-                        HeightBand::All => Color::rgb(255, 80, 255),  // Magenta All
+                // Player active attack swing (Red)
+                if self.player.is_attacking {
+                    let reach = match self.player.equipped_class {
+                        Some(ClassKind::Knight) => 38,
+                        Some(ClassKind::Assassin) => 28,
+                        Some(ClassKind::Hunter) => 38,
+                        _ => 32,
                     };
-                    fb.draw_circle(sx, sy, hb.radius.round() as i32, band_col, false);
-                    TextRenderer::draw_text(fb, sx - 12, sy - 14, hb.band.display_tag(), FontSize::Tiny3x5, band_col);
+                    fb.draw_circle(p_sx, p_sy, reach, Color::rgba(255, 60, 60, 180), false);
                 }
-            }
 
-            // Puddles (Yellow Low)
-            for puddle in &self.puddles {
-                let sx = (puddle.x - cam_x as f32).round() as i32;
-                let sy = (puddle.y - cam_y as f32).round() as i32;
-                fb.draw_circle(sx, sy, puddle.radius.round() as i32, Color::rgb(255, 230, 40), false);
+                // Enemy Height Band tags
+                for enemy in &self.enemies {
+                    if enemy.state != EnemyState::Dead {
+                        let hb = enemy.get_hurtbox();
+                        let sx = (hb.center.0 - cam_x as f32).round() as i32;
+                        let sy = (hb.center.1 - cam_y as f32).round() as i32;
+                        let band_col = match hb.band {
+                            HeightBand::High => Color::rgb(80, 180, 255),
+                            HeightBand::Low => Color::rgb(255, 220, 50),
+                            HeightBand::Mid => Color::rgb(60, 240, 100),
+                            HeightBand::All => Color::rgb(255, 80, 255),
+                        };
+                        TextRenderer::draw_text(fb, sx - 12, sy - 10, hb.band.display_tag(), FontSize::Tiny3x5, band_col);
+                    }
+                }
+
+                // Puddles (Yellow Low)
+                for puddle in &self.puddles {
+                    let sx = (puddle.x - cam_x as f32).round() as i32;
+                    let sy = (puddle.y - cam_y as f32).round() as i32;
+                    fb.draw_circle(sx, sy, puddle.radius.round() as i32, Color::rgb(255, 230, 40), false);
+                }
             }
         }
 

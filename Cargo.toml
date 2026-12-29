@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "crates/atrocitus-editor"]
+default-members = ["."]
+
 [package]
 name = "atrocitus"
 version = "0.1.0"

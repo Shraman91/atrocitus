@@ -53,7 +53,9 @@ pub enum VirtualKey {
     F5,
     F6,
     F7,
+    F8,
     F9,
+    F10,
     Char(char),
     Any,
 }
@@ -441,7 +443,9 @@ fn map_crossterm_key(event: &KeyEvent) -> ([VirtualKey; 5], usize) {
         KeyCode::F(5) => push(VirtualKey::F5),
         KeyCode::F(6) => push(VirtualKey::F6),
         KeyCode::F(7) => push(VirtualKey::F7),
+        KeyCode::F(8) => push(VirtualKey::F8),
         KeyCode::F(9) => push(VirtualKey::F9),
+        KeyCode::F(10) => push(VirtualKey::F10),
         KeyCode::Char(' ') => push(VirtualKey::Space),
         KeyCode::Char(c) => {
             let lower = c.to_ascii_lowercase();

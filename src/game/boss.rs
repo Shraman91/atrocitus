@@ -59,6 +59,9 @@ impl Default for BossCatalog {
 
 impl BossCatalog {
     pub fn load() -> Self {
+        if let Some(modded) = crate::game::mods::active_bosses() {
+            return modded.clone();
+        }
         if let Ok(raw) = fs::read_to_string("data/bosses.ron")
             && let Ok(parsed) = ron::from_str::<Self>(&raw)
         {

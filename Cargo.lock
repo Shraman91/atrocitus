@@ -195,6 +195,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "atrocitus-editor"
+version = "0.1.0"
+dependencies = [
+ "atrocitus",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
