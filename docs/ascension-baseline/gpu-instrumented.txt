@@ -1,0 +1,44 @@
+adapter=Intel(R) Iris(R) Xe Graphics backend=Vulkan type=IntegratedGpu timestamp_query=true
+capture title
+capture title-menu
+capture settings
+capture class-select
+capture loading
+capture gallery
+capture ashen-colosseum
+Colosseum upload=320x200 256000 bytes/frame
+CPU pack/queue submit: n=60 p50=0.393ms p95=0.696ms p99=0.836ms
+Serialized offscreen submit + wait: n=60 p50=1.808ms p95=2.087ms p99=2.247ms
+GPU bloom horizontal: n=60 p50=0.057ms p95=0.058ms p99=0.059ms
+GPU bloom vertical: n=60 p50=0.046ms p95=0.047ms p99=0.047ms
+GPU composite + glyphs: n=60 p50=0.571ms p95=0.575ms p99=0.576ms
+GPU from first pass to last: n=60 p50=0.701ms p95=0.705ms p99=0.707ms
+Colosseum isolated write_texture CPU enqueue: n=60 p50=0.043ms p95=0.127ms p99=0.175ms
+capture backpack
+capture blacksmith
+capture witch-shop
+capture spellbook
+capture firekeeper-dialogue
+capture adventurer-dialogue
+capture map
+capture pause
+capture attributes
+capture death-fixture
+capture desecrated-chapel
+capture autumnal-woods
+capture gloomwood-deep
+capture dread-keep
+capture greatwood-approach-frame-65
+capture greatwood-approach-frame-75
+capture greatwood-approach-frame-85
+capture greatwood-fight
+Greatwood upload=320x200 256000 bytes/frame
+CPU pack/queue submit: n=60 p50=0.364ms p95=0.727ms p99=0.751ms
+Serialized offscreen submit + wait: n=60 p50=1.597ms p95=2.005ms p99=2.404ms
+GPU bloom horizontal: n=60 p50=0.057ms p95=0.059ms p99=0.060ms
+GPU bloom vertical: n=60 p50=0.046ms p95=0.047ms p99=0.047ms
+GPU composite + glyphs: n=60 p50=0.574ms p95=0.579ms p99=0.580ms
+GPU from first pass to last: n=60 p50=0.705ms p95=0.712ms p99=0.712ms
+Greatwood isolated write_texture CPU enqueue: n=60 p50=0.037ms p95=0.106ms p99=0.131ms
+capture blight-rite
+capture greatwood-victory-fixture

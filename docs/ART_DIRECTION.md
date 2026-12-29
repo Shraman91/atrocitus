@@ -1,0 +1,15 @@
+# Art direction
+
+Atrocitus uses worn limestone, black oak, votive bronze, and fractured oath rings. Its architecture should show the purpose of a room before decay, with identifiable entrances, altars, stairs, and sightlines for combat. Keep ornament concentrated at interactable locations and landmarks.
+
+Use Void Black `#08090D`, Obsidian `#13151C`, and Ash Grey `#363A43` for dark structure. Ancient Stone `#77747A` and Antique Bronze `#AD8950` define weathered surfaces. Blood Crimson `#8F2638`, Ember Orange `#E99A43`, Spectral Teal `#398C89`, Moonlight Silver `#A9BACD`, and Arcane Violet `#7860A8` define focal lights, materials, and effects. Use three to five deliberate shades per material and a cool upper-left key with warm local firelight. Status and threat cues pair color with shape or text.
+
+| Area | Palette and silhouette |
+|---|---|
+| Ashen Colosseum | Warm braziers and concentric stone, with cold ramparts behind them |
+| Desecrated Chapel | Silver light, worn grey pillars, and muted violet glass |
+| Autumnal Woods | Rust and amber leaf litter around charcoal trunks |
+| Gloomwood Deep | Blue-black roots, teal spores, and silver pool edges |
+| Dread Keep | Obsidian ramparts, crimson cloth, and amber roots against moonlit stone |
+
+Trial a 48×64 player canvas at two source texels per visual world unit, with a consistent foot anchor and terminal art variants where detail does not survive reduction. Preserve distinct equipment silhouettes for all five mantles. Author animation around anticipation, contact, and follow-through. Combat state owns the timing.

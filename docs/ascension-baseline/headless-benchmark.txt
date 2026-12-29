@@ -1,0 +1,119 @@
+
+running 1 test
+SpriteBank::build() = 2.31ms
+
+[LobbyScene (Hub) @ 120x40]  fb=120x80  detail=240x160  ceiling=333.0 FPS
+  update             mean= 0.027ms  p50= 0.027ms  p95= 0.038ms  p99= 0.049ms
+  render             mean= 2.602ms  p50= 2.403ms  p95= 3.535ms  p99= 4.073ms
+  encode             mean= 0.659ms  p50= 0.596ms  p95= 0.916ms  p99= 1.004ms
+  total_cpu          mean= 3.289ms  p50= 3.003ms  p95= 4.174ms  p99= 5.109ms
+  ansi_bytes         full=146251B (0.465ms)  diff_avg=138441B  diff_p95=157868B
+
+[Forest (Chapel) @ 120x40]  fb=120x80  detail=240x160  ceiling=428.7 FPS
+  update             mean= 0.041ms  p50= 0.032ms  p95= 0.070ms  p99= 0.102ms
+  render             mean= 1.634ms  p50= 1.608ms  p95= 1.810ms  p99= 2.057ms
+  encode             mean= 0.677ms  p50= 0.677ms  p95= 0.771ms  p99= 0.835ms
+  total_cpu          mean= 2.351ms  p50= 2.332ms  p95= 2.634ms  p99= 2.772ms
+  ansi_bytes         full=162983B (0.566ms)  diff_avg=134073B  diff_p95=157438B
+
+[Forest (Deep) @ 120x40]  fb=120x80  detail=240x160  ceiling=397.9 FPS
+  update             mean= 0.038ms  p50= 0.036ms  p95= 0.053ms  p99= 0.056ms
+  render             mean= 1.711ms  p50= 1.701ms  p95= 1.904ms  p99= 2.075ms
+  encode             mean= 0.764ms  p50= 0.778ms  p95= 0.831ms  p99= 0.953ms
+  total_cpu          mean= 2.512ms  p50= 2.513ms  p95= 2.863ms  p99= 3.261ms
+  ansi_bytes         full=163238B (0.669ms)  diff_avg=124022B  diff_p95=156539B
+
+[Boss (Keep 3D) @ 120x40]  fb=120x80  detail=240x160  ceiling=141.2 FPS
+  update             mean= 0.049ms  p50= 0.048ms  p95= 0.063ms  p99= 0.067ms
+  render             mean= 6.218ms  p50= 6.183ms  p95= 6.968ms  p99= 7.653ms
+  encode             mean= 0.846ms  p50= 0.839ms  p95= 0.908ms  p99= 1.049ms
+  total_cpu          mean= 7.113ms  p50= 7.084ms  p95= 7.879ms  p99= 8.440ms
+  ansi_bytes         full=167755B (0.797ms)  diff_avg=136209B  diff_p95=166315B
+
+[Isolated 2x detail passes (cached) @ 120x40 (240x160 px, 10 lights, 24 casters)]
+  shadows            mean= 0.576ms  p50= 0.540ms  p95= 0.915ms  p99= 1.050ms
+  apply_lighting     mean= 1.947ms  p50= 1.867ms  p95= 2.591ms  p99= 2.761ms
+  emissive_bloom     mean= 1.070ms  p50= 0.972ms  p95= 1.780ms  p99= 1.926ms
+  drifting_fog       mean= 0.501ms  p50= 0.483ms  p95= 0.705ms  p99= 0.750ms
+  bayer_dither       mean= 0.137ms  p50= 0.123ms  p95= 0.218ms  p99= 0.235ms
+  vignette           mean= 0.214ms  p50= 0.218ms  p95= 0.244ms  p99= 0.254ms
+  bloom_reused_buf   921600B (0B/frame steady-state alloc)
+
+[LobbyScene (Hub) @ 160x50]  fb=160x100  detail=320x200  ceiling=128.3 FPS
+  update             mean= 0.050ms  p50= 0.044ms  p95= 0.059ms  p99= 0.129ms
+  render             mean= 6.109ms  p50= 5.967ms  p95= 7.293ms  p99= 7.774ms
+  encode             mean= 1.734ms  p50= 1.684ms  p95= 2.091ms  p99= 2.155ms
+  total_cpu          mean= 7.892ms  p50= 7.797ms  p95= 9.350ms  p99= 9.681ms
+  ansi_bytes         full=248382B (1.517ms)  diff_avg=210520B  diff_p95=252793B
+
+[Forest (Chapel) @ 160x50]  fb=160x100  detail=320x200  ceiling=146.8 FPS
+  update             mean= 0.087ms  p50= 0.083ms  p95= 0.122ms  p99= 0.197ms
+  render             mean= 4.996ms  p50= 4.696ms  p95= 7.391ms  p99= 7.755ms
+  encode             mean= 2.101ms  p50= 1.991ms  p95= 2.904ms  p99= 3.153ms
+  total_cpu          mean= 7.184ms  p50= 6.813ms  p95=10.145ms  p99=10.546ms
+  ansi_bytes         full=267090B (1.522ms)  diff_avg=210373B  diff_p95=264388B
+
+[Forest (Deep) @ 160x50]  fb=160x100  detail=320x200  ceiling=188.7 FPS
+  update             mean= 0.066ms  p50= 0.063ms  p95= 0.085ms  p99= 0.091ms
+  render             mean= 3.600ms  p50= 3.549ms  p95= 4.319ms  p99= 4.579ms
+  encode             mean= 1.700ms  p50= 1.672ms  p95= 2.134ms  p99= 2.297ms
+  total_cpu          mean= 5.366ms  p50= 5.300ms  p95= 6.427ms  p99= 6.471ms
+  ansi_bytes         full=267079B (1.742ms)  diff_avg=188898B  diff_p95=265835B
+
+[Boss (Keep 3D) @ 160x50]  fb=160x100  detail=320x200  ceiling=79.2 FPS
+  update             mean= 0.063ms  p50= 0.063ms  p95= 0.074ms  p99= 0.078ms
+  render             mean=10.839ms  p50=10.871ms  p95=12.290ms  p99=12.689ms
+  encode             mean= 1.605ms  p50= 1.567ms  p95= 1.993ms  p99= 2.169ms
+  total_cpu          mean=12.507ms  p50=12.620ms  p95=13.926ms  p99=14.215ms
+  ansi_bytes         full=280697B (1.490ms)  diff_avg=225915B  diff_p95=279299B
+
+[Isolated 2x detail passes (cached) @ 160x50 (320x200 px, 10 lights, 24 casters)]
+  shadows            mean= 0.464ms  p50= 0.445ms  p95= 0.510ms  p99= 0.852ms
+  apply_lighting     mean= 1.933ms  p50= 1.889ms  p95= 2.375ms  p99= 2.673ms
+  emissive_bloom     mean= 0.898ms  p50= 0.870ms  p95= 1.004ms  p99= 1.427ms
+  drifting_fog       mean= 0.677ms  p50= 0.649ms  p95= 0.814ms  p99= 0.900ms
+  bayer_dither       mean= 0.176ms  p50= 0.164ms  p95= 0.269ms  p99= 0.306ms
+  vignette           mean= 0.320ms  p50= 0.303ms  p95= 0.396ms  p99= 0.558ms
+  bloom_reused_buf   1536000B (0B/frame steady-state alloc)
+
+[LobbyScene (Hub) @ 200x60]  fb=200x120  detail=400x240  ceiling=92.2 FPS
+  update             mean= 0.045ms  p50= 0.045ms  p95= 0.051ms  p99= 0.063ms
+  render             mean= 8.607ms  p50= 8.408ms  p95=10.270ms  p99=10.477ms
+  encode             mean= 2.447ms  p50= 2.417ms  p95= 2.911ms  p99= 2.966ms
+  total_cpu          mean=11.099ms  p50=10.849ms  p95=12.782ms  p99=13.434ms
+  ansi_bytes         full=384745B (2.094ms)  diff_avg=273080B  diff_p95=360885B
+
+[Forest (Chapel) @ 200x60]  fb=200x120  detail=400x240  ceiling=122.8 FPS
+  update             mean= 0.082ms  p50= 0.069ms  p95= 0.119ms  p99= 0.161ms
+  render             mean= 5.649ms  p50= 5.484ms  p95= 6.654ms  p99= 6.876ms
+  encode             mean= 2.565ms  p50= 2.503ms  p95= 2.968ms  p99= 3.229ms
+  total_cpu          mean= 8.297ms  p50= 8.143ms  p95= 9.567ms  p99= 9.643ms
+  ansi_bytes         full=387135B (2.272ms)  diff_avg=290289B  diff_p95=385897B
+
+[Forest (Deep) @ 200x60]  fb=200x120  detail=400x240  ceiling=146.9 FPS
+  update             mean= 0.068ms  p50= 0.065ms  p95= 0.083ms  p99= 0.137ms
+  render             mean= 4.619ms  p50= 4.550ms  p95= 5.123ms  p99= 5.480ms
+  encode             mean= 2.216ms  p50= 2.198ms  p95= 2.550ms  p99= 2.922ms
+  total_cpu          mean= 6.903ms  p50= 6.809ms  p95= 7.626ms  p99= 7.814ms
+  ansi_bytes         full=389922B (2.171ms)  diff_avg=243710B  diff_p95=389498B
+
+[Boss (Keep 3D) @ 200x60]  fb=200x120  detail=400x240  ceiling=58.4 FPS
+  update             mean= 0.063ms  p50= 0.062ms  p95= 0.069ms  p99= 0.078ms
+  render             mean=14.866ms  p50=14.877ms  p95=17.050ms  p99=17.516ms
+  encode             mean= 2.267ms  p50= 2.260ms  p95= 2.456ms  p99= 2.589ms
+  total_cpu          mean=17.196ms  p50=17.136ms  p95=19.466ms  p99=19.839ms
+  ansi_bytes         full=420040B (2.119ms)  diff_avg=334464B  diff_p95=417958B
+
+[Isolated 2x detail passes (cached) @ 200x60 (400x240 px, 10 lights, 24 casters)]
+  shadows            mean= 0.447ms  p50= 0.436ms  p95= 0.520ms  p99= 0.691ms
+  apply_lighting     mean= 2.226ms  p50= 2.169ms  p95= 2.623ms  p99= 2.939ms
+  emissive_bloom     mean= 1.079ms  p50= 1.048ms  p95= 1.280ms  p99= 1.546ms
+  drifting_fog       mean= 0.953ms  p50= 0.926ms  p95= 1.084ms  p99= 1.119ms
+  bayer_dither       mean= 0.240ms  p50= 0.238ms  p95= 0.255ms  p99= 0.258ms
+  vignette           mean= 0.446ms  p50= 0.442ms  p95= 0.555ms  p99= 0.563ms
+  bloom_reused_buf   2304000B (0B/frame steady-state alloc)
+
+[Buffer footprint @ 200x60]  fb=96000B  detail=384000B  bloom_reused_capacity=2304000B (0B/frame steady-state)
+test baseline_bench::run_phase1_baseline_bench ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.98s
