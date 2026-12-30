@@ -64,6 +64,16 @@ pub trait Scene {
 
     fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, bank: &SpriteBank);
 
+    #[cfg(feature = "gpu")]
+    fn world_view<'a>(
+        &'a self,
+        _bank: &SpriteBank,
+        _ui: &mut UiCanvas,
+        _list: &mut crate::engine::world_scene::WorldList<'_>,
+    ) -> Option<crate::engine::world_scene::WorldView<'a>> {
+        None
+    }
+
     fn on_resize(&mut self, _w: usize, _h: usize) {}
 
     fn set_post_process_config(&mut self, _config: PostProcessConfig) {}
@@ -268,6 +278,14 @@ impl SceneManager {
             PostProcessor::apply_fade(fb, Color::rgb(82, 33, 126), corruption * 0.10);
         }
 
+        self.apply_ui_contrast(ui);
+        let fade = self.presentation_fade();
+        if fade > 0.0 {
+            PostProcessor::apply_fade(fb, Color::BLACK, fade);
+        }
+    }
+
+    fn apply_ui_contrast(&self, ui: &mut UiCanvas) {
         if self.user_settings.accessibility.high_contrast {
             for cell in ui.cells.iter_mut().flatten() {
                 cell.fg = cell.fg.lerp(Color::WHITE, 0.60);
@@ -275,23 +293,36 @@ impl SceneManager {
                 cell.dim = false;
             }
         }
+    }
 
-        // Apply fade overlay
+    fn presentation_fade(&self) -> f32 {
         match &self.fade_state {
             FadeState::FadingOut {
-                timer,
-                duration,
-                ..
-            } => {
-                let alpha = (1.0 - (timer / duration)).clamp(0.0, 1.0);
-                PostProcessor::apply_fade(fb, Color::BLACK, alpha * self.user_settings.accessibility.flash_scale());
+                timer, duration, ..
             }
-            FadeState::FadingIn { timer, duration } => {
-                let alpha = (timer / duration).clamp(0.0, 1.0);
-                PostProcessor::apply_fade(fb, Color::BLACK, alpha * self.user_settings.accessibility.flash_scale());
+            | FadeState::FadingIn { timer, duration } => {
+                (1.0 - (timer / duration)).clamp(0.0, 1.0)
+                    * self.user_settings.accessibility.flash_scale()
             }
-            FadeState::None => {}
+            FadeState::None => 0.0,
         }
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn world_view<'a>(
+        &'a self,
+        bank: &SpriteBank,
+        ui: &mut UiCanvas,
+        list: &mut crate::engine::world_scene::WorldList<'_>,
+    ) -> Option<crate::engine::world_scene::WorldView<'a>> {
+        let [scene] = self.scenes.as_slice() else {
+            return None;
+        };
+        let mut world = scene.world_view(bank, ui, list)?;
+        self.apply_ui_contrast(ui);
+        world.fade = self.presentation_fade();
+        world.corruption = self.corruption_intensity();
+        Some(world)
     }
 
     pub fn on_resize(&mut self, w: usize, h: usize) {

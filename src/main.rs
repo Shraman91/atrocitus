@@ -44,6 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "gpu")]
     if matches!(launch_cfg.renderer, RendererChoice::Gpu | RendererChoice::Auto) {
         let gpu_opts = engine::gpu::GpuOptions {
+            pipeline: launch_cfg.gpu_pipeline,
             fullscreen: launch_cfg.fullscreen,
             vsync: launch_cfg.vsync,
             integer_scale: launch_cfg.integer_scale,

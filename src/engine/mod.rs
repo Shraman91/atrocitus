@@ -15,6 +15,9 @@ pub mod renderer;
 pub mod terminal;
 pub mod text;
 pub mod timing;
+pub(crate) mod world_ink;
+#[cfg(feature = "gpu")]
+pub mod world_scene;
 
 pub use color::Color;
 pub use cursor::{CursorRenderer, CursorStyle};

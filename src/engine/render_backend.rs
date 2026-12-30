@@ -45,6 +45,14 @@ pub enum RendererChoice {
     Auto,
 }
 
+/// Selects the GPU world presentation path. Unsupported scenes use legacy GPU presentation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GpuPipelineChoice {
+    #[default]
+    Legacy,
+    Native,
+}
+
 /// Presentation-only quality tier. Never alters simulation, hitboxes, or difficulty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum QualityPreset {

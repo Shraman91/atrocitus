@@ -20,18 +20,31 @@ impl CursorRenderer {
         time: f32,
         mouse_detected: bool,
     ) {
-        let ix = mx.round() as i32;
-        let iy = my.round() as i32;
+        let size = (fb.width as i32, fb.height as i32);
+        Self::draw_world(fb, size, (0, 0), (mx, my), style, time, mouse_detected);
+    }
+
+    pub(crate) fn draw_world(
+        fb: &mut impl crate::engine::world_ink::WorldInk,
+        size: (i32, i32),
+        origin: (i32, i32),
+        mouse: (f32, f32),
+        style: CursorStyle,
+        time: f32,
+        mouse_detected: bool,
+    ) {
+        let ix = mouse.0.round() as i32 + origin.0;
+        let iy = mouse.1.round() as i32 + origin.1;
 
         if !mouse_detected {
             // One-time fallback reminder if no mouse events have been received
             if time < 10.0 {
                 let msg = "MOUSE NOT DETECTED: USE WASD TO MOVE";
                 let w = TextRenderer::measure_width(msg, FontSize::Tiny3x5);
-                let x = (fb.width as i32 - w) / 2;
-                let y = fb.height as i32 - 10;
+                let x = origin.0 + (size.0 - w) / 2;
+                let y = origin.1 + size.1 - 10;
                 fb.draw_rect(x - 2, y - 1, w + 4, 7, Palette::UI_PANEL_BG, true);
-                TextRenderer::draw_text(fb, x, y, msg, FontSize::Tiny3x5, Palette::TEXT_MUTED);
+                TextRenderer::draw_world(fb, x, y, msg, FontSize::Tiny3x5, Palette::TEXT_MUTED);
             }
             return;
         }
@@ -76,12 +89,12 @@ impl CursorRenderer {
 
                 // Tooltip prompt next to cursor
                 let tip_w = TextRenderer::measure_width(prompt, FontSize::Tiny3x5);
-                let tx = (ix + 6).min(fb.width as i32 - tip_w - 4);
-                let ty = (iy - 8).max(4);
+                let tx = (ix + 6).min(origin.0 + size.0 - tip_w - 4);
+                let ty = (iy - 8).max(origin.1 + 4);
 
                 fb.draw_rect(tx - 2, ty - 1, tip_w + 4, 7, Palette::UI_PANEL_BG, true);
                 fb.draw_rect(tx - 2, ty - 1, tip_w + 4, 7, Palette::UI_BORDER, false);
-                TextRenderer::draw_text(fb, tx, ty, prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
+                TextRenderer::draw_world(fb, tx, ty, prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
             }
         }
     }

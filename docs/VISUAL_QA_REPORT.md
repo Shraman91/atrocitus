@@ -5,3 +5,19 @@
 Captured 27 offscreen frames from the game at `fbbbe2f`, using the legacy GPU passes on Intel Iris Xe and Vulkan at 1280×800. These are game-rendered frames from isolated fixtures. The victory fixture uses real item transactions and boss hit resolution. See the [capture directory](ascension-baseline/captures/), with [Chapel](ascension-baseline/captures/desecrated-chapel.png), [Greatwood transition](ascension-baseline/captures/greatwood-approach-frame-85.png), [victory](ascension-baseline/captures/greatwood-victory-fixture.png), and [settings](ascension-baseline/captures/settings.png).
 
 Review cases include bright pools washing out nearby detail, repetitive flagstones, narrow GPU glyphs, crown cropping on the Greatwood approach, and HUD fragments around the map. The terminal and desktop presentation capture sweep, fullscreen and DPI testing, and live performance measurements remain open.
+
+## Phase 1 Chapel
+
+The offscreen GPU regression fixture rendered the same Chapel game state through both GPU pipelines at 1280×800. The courtyard pair captures the approach gate. The nave pair follows 101 fixed movement steps and shows the pews, arches, the player, and lit enemy details. These frames use the existing game art. See the [legacy courtyard](ascension-phase-1/chapel-legacy.png), [native courtyard](ascension-phase-1/chapel-native.png), [legacy nave](ascension-phase-1/chapel-nave-legacy.png), and [native nave](ascension-phase-1/chapel-nave-native.png).
+
+| Terminal ANSI replay | Legacy GPU | Native GPU |
+|---|---|---|
+| ![Terminal Chapel courtyard](ascension-phase-1/chapel-terminal.png) | ![Legacy GPU Chapel courtyard](ascension-phase-1/chapel-legacy.png) | ![Native GPU Chapel courtyard](ascension-phase-1/chapel-native.png) |
+
+The terminal image replays a 160×50 frame emitted by the game's ANSI renderer in an 8×16 cell grid. The native comparison preserves sprite silhouettes and crisp HUD glyphs. The courtyard remains dim, and the nave exposes the repeated flagstone palette and simpler light falloff. The first native capture rendered dark midtones through the legacy tone curve. The revised linear composite preserves more shadow detail.
+
+The terminal release passed Windows ConPTY smoke tests at 120×40, 160×50, and 200×60. Each run continued into the Chapel, opened the pause menu, returned to the title, and exited cleanly. Each captured stream contained TrueColor output and alternate-screen restoration. The ConPTY runs verify terminal protocol and navigation. Emulator-specific font, color, and keyboard checks remain open.
+
+The GPU test read back a second physical size at 1024×720 with integer letterboxing and a changed internal scene resolution. It verified matching logical pointer coordinates, letterbox clamping, and reuse of terrain and atlas assets.
+
+A separate Windows smoke test launched the actual GPU game on an isolated desktop. It entered the Chapel from a fixture save, resized the client area from 1280×800 to 1009×682, minimized and restored, entered 1536×864 borderless fullscreen, and returned to the prior client size. After each change, opening the map presented legacy mode and closing it returned to native Chapel rendering. Live DPI changes and other operating systems remain unverified.

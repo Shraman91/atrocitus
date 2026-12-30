@@ -4,9 +4,16 @@
 mod device;
 pub mod glyph_atlas;
 mod input_winit;
+mod native;
+#[cfg(test)]
+mod native_tests;
 mod pipeline;
+mod timestamps;
 pub mod viewport;
 mod window;
+mod world_atlas;
+
+use super::render_backend::GpuPipelineChoice;
 
 pub use device::probe_gpu_adapter;
 pub use window::run_gpu_app;
@@ -14,6 +21,7 @@ pub use window::run_gpu_app;
 /// Graphics options specific to the native GPU window backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GpuOptions {
+    pub pipeline: GpuPipelineChoice,
     pub fullscreen: bool,
     pub vsync: bool,
     pub integer_scale: bool,
@@ -23,6 +31,7 @@ pub struct GpuOptions {
 impl Default for GpuOptions {
     fn default() -> Self {
         Self {
+            pipeline: GpuPipelineChoice::Legacy,
             fullscreen: false,
             vsync: true,
             integer_scale: false,

@@ -2,9 +2,12 @@
 //! separable bloom, atmospheric post-process composite, and instanced `UiCanvas` overlay.
 
 use super::glyph_atlas::{self, ATLAS_H, ATLAS_W};
+use super::native::{self, NativeGpu};
+use super::timestamps::{PassTimes, Timestamps};
 use super::viewport::ViewportRect;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::render_backend::PostProcessConfig;
+use crate::engine::world_scene::WorldView;
 use crate::ui::UiCanvas;
 use bytemuck::{Pod, Zeroable};
 use std::borrow::Cow;
@@ -19,6 +22,7 @@ pub struct SceneUniforms {
     pub texel_and_grid: [f32; 4],
     pub fx_params: [f32; 4],
     pub mood_params: [f32; 4],
+    pub native_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -44,6 +48,9 @@ pub struct GpuPipeline {
     scene_tex: wgpu::Texture,
     scene_view: wgpu::TextureView,
     scene_size: (u32, u32),
+    scene_format: wgpu::TextureFormat,
+    surface_format: wgpu::TextureFormat,
+    timestamps: Option<Timestamps>,
     bloom_a_tex: wgpu::Texture,
     bloom_a_view: wgpu::TextureView,
     bloom_b_tex: wgpu::Texture,
@@ -56,13 +63,18 @@ pub struct GpuPipeline {
     ui_bg: wgpu::BindGroup,
 
     rgba_scratch: Vec<u8>,
+    pub(super) scene_upload_bytes: usize,
     glyph_scratch: Vec<GlyphInstance>,
     glyph_buf: wgpu::Buffer,
     glyph_capacity: usize,
 }
 
 impl GpuPipeline {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, surface_format: wgpu::TextureFormat) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surface_format: wgpu::TextureFormat,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("atrocitus-wgsl"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SHADER_SRC)),
@@ -228,6 +240,7 @@ impl GpuPipeline {
         });
 
         let uniforms = SceneUniforms {
+            native_params: [0.0; 4],
             viewport_rect: [0.0, 0.0, 1.0, 1.0],
             texel_and_grid: [1.0 / 120.0, 1.0 / 80.0, 120.0, 40.0],
             fx_params: [0.72, 0.32, 0.35, 0.0],
@@ -284,12 +297,33 @@ impl GpuPipeline {
         let (bloom_b_tex, bloom_b_view) =
             create_rgba_tex(device, "bloom-b", bloom_size.0, bloom_size.1);
 
-        let bg_bloom_h =
-            create_scene_bg(device, &scene_bgl, &uniform_buf, &scene_view, &s_nearest, &s_linear, &dummy_view);
-        let bg_bloom_v =
-            create_scene_bg(device, &scene_bgl, &uniform_buf, &scene_view, &s_nearest, &s_linear, &bloom_a_view);
-        let bg_composite =
-            create_scene_bg(device, &scene_bgl, &uniform_buf, &scene_view, &s_nearest, &s_linear, &bloom_b_view);
+        let bg_bloom_h = create_scene_bg(
+            device,
+            &scene_bgl,
+            &uniform_buf,
+            &scene_view,
+            &s_nearest,
+            &s_linear,
+            &dummy_view,
+        );
+        let bg_bloom_v = create_scene_bg(
+            device,
+            &scene_bgl,
+            &uniform_buf,
+            &scene_view,
+            &s_nearest,
+            &s_linear,
+            &bloom_a_view,
+        );
+        let bg_composite = create_scene_bg(
+            device,
+            &scene_bgl,
+            &uniform_buf,
+            &scene_view,
+            &s_nearest,
+            &s_linear,
+            &bloom_b_view,
+        );
 
         let atlas_bytes = glyph_atlas::build_glyph_atlas();
         let atlas_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -362,6 +396,9 @@ impl GpuPipeline {
             scene_tex,
             scene_view,
             scene_size,
+            scene_format: wgpu::TextureFormat::Rgba8Unorm,
+            surface_format,
+            timestamps: Timestamps::new(device),
             bloom_a_tex,
             bloom_a_view,
             bloom_b_tex,
@@ -372,21 +409,33 @@ impl GpuPipeline {
             bg_composite,
             ui_bg,
             rgba_scratch: Vec::with_capacity(240 * 160 * 4),
+            scene_upload_bytes: 0,
             glyph_scratch: Vec::with_capacity(glyph_capacity),
             glyph_buf,
             glyph_capacity,
         }
     }
 
-    fn ensure_scene_textures(&mut self, device: &wgpu::Device, w: u32, h: u32) {
+    pub(super) fn pass_times(&self) -> Option<PassTimes> {
+        self.timestamps.as_ref()?.latest
+    }
+
+    fn ensure_scene_textures(
+        &mut self,
+        device: &wgpu::Device,
+        w: u32,
+        h: u32,
+        format: wgpu::TextureFormat,
+    ) {
         let bw = (w / 2).max(1);
         let bh = (h / 2).max(1);
-        if self.scene_size == (w, h) && self.bloom_size == (bw, bh) {
+        if self.scene_size == (w, h) && self.scene_format == format {
             return;
         }
         self.scene_size = (w, h);
+        self.scene_format = format;
         self.bloom_size = (bw, bh);
-        let (st, sv) = create_rgba_tex(device, "scene-tex", w, h);
+        let (st, sv) = create_color_tex(device, "scene-tex", w, h, format);
         let (bat, bav) = create_rgba_tex(device, "bloom-a", bw, bh);
         let (bbt, bbv) = create_rgba_tex(device, "bloom-b", bw, bh);
         self.scene_tex = st;
@@ -444,13 +493,14 @@ impl GpuPipeline {
         let src = fb.detail().unwrap_or(fb);
         let sw = src.width.max(1) as u32;
         let sh = src.height.max(1) as u32;
-        self.ensure_scene_textures(device, sw, sh);
+        self.ensure_scene_textures(device, sw, sh, wgpu::TextureFormat::Rgba8Unorm);
 
         self.rgba_scratch.clear();
         self.rgba_scratch.reserve(src.pixels.len() * 4);
         for p in &src.pixels {
             self.rgba_scratch.extend_from_slice(&[p.r, p.g, p.b, 255]);
         }
+        self.scene_upload_bytes = self.rgba_scratch.len();
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.scene_tex,
@@ -471,12 +521,106 @@ impl GpuPipeline {
             },
         );
 
+        self.compose(
+            device,
+            queue,
+            surface_view,
+            (win_w, win_h),
+            viewport,
+            ui,
+            fx,
+            crt_strength,
+            time_secs,
+            corruption_intensity,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_native(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surface: &wgpu::TextureView,
+        window_size: (u32, u32),
+        viewport: ViewportRect,
+        world: &WorldView<'_>,
+        native_gpu: &mut NativeGpu,
+        ui: &UiCanvas,
+        fx: PostProcessConfig,
+        crt_strength: f32,
+        distortion: f32,
+        scale: u32,
+    ) -> Result<(), &'static str> {
+        let sw = world.camera[2] as u32 * scale;
+        let sh = world.camera[3] as u32 * scale;
+        native_gpu.prepare(device, queue, world, [sw, sh])?;
+        self.scene_upload_bytes = 0;
+        self.ensure_scene_textures(device, sw, sh, native::COLOR_FORMAT);
+        self.compose(
+            device,
+            queue,
+            surface,
+            window_size,
+            viewport,
+            ui,
+            fx,
+            crt_strength,
+            world.time,
+            distortion,
+            Some((native_gpu, world)),
+        );
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compose(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surface_view: &wgpu::TextureView,
+        (win_w, win_h): (u32, u32),
+        viewport: ViewportRect,
+        ui: &UiCanvas,
+        fx: PostProcessConfig,
+        crt_strength: f32,
+        time_secs: f32,
+        corruption_intensity: f32,
+        native: Option<(&NativeGpu, &WorldView<'_>)>,
+    ) {
+        let (sw, sh) = self.scene_size;
         let bloom_strength = if fx.enable_bloom { 0.24 } else { 0.0 };
         let uniforms = SceneUniforms {
             viewport_rect: viewport.normalized(win_w, win_h),
-            texel_and_grid: [1.0 / sw as f32, 1.0 / sh as f32, ui.cols as f32, ui.rows as f32],
-            fx_params: [0.74, bloom_strength, fx.vignette_strength * 0.45, crt_strength],
-            mood_params: [time_secs, 0.0, corruption_intensity, viewport.scale],
+            texel_and_grid: [
+                1.0 / sw as f32,
+                1.0 / sh as f32,
+                ui.cols as f32,
+                ui.rows as f32,
+            ],
+            fx_params: [
+                0.74,
+                bloom_strength,
+                fx.vignette_strength * 0.45,
+                crt_strength,
+            ],
+            mood_params: [time_secs, 0.0, corruption_intensity, 0.0],
+            native_params: native.map_or([0.0; 4], |(_, world)| {
+                [
+                    if self.surface_format.is_srgb() {
+                        2.0
+                    } else {
+                        1.0
+                    },
+                    world.fade,
+                    world.flash,
+                    if world.corruption >= 0.25 {
+                        world.corruption * 0.10
+                    } else {
+                        0.0
+                    },
+                ]
+            }),
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
 
@@ -510,7 +654,12 @@ impl GpuPipeline {
                     [0.0; 4]
                 };
                 self.glyph_scratch.push(GlyphInstance {
-                    cell_data: [col as u32, row as u32, glyph_atlas::lookup_glyph(cell.ch), flags],
+                    cell_data: [
+                        col as u32,
+                        row as u32,
+                        glyph_atlas::lookup_glyph(cell.ch),
+                        flags,
+                    ],
                     fg_color: [
                         cell.fg.r as f32 / 255.0,
                         cell.fg.g as f32 / 255.0,
@@ -531,12 +680,27 @@ impl GpuPipeline {
             });
         }
         if !self.glyph_scratch.is_empty() {
-            queue.write_buffer(&self.glyph_buf, 0, bytemuck::cast_slice(&self.glyph_scratch));
+            queue.write_buffer(
+                &self.glyph_buf,
+                0,
+                bytemuck::cast_slice(&self.glyph_scratch),
+            );
         }
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("atrocitus-frame-encoder"),
         });
+
+        if let Some(timestamps) = &mut self.timestamps {
+            timestamps.poll(device, queue);
+        }
+        let measure = self
+            .timestamps
+            .as_ref()
+            .filter(|times| native.is_some() && times.ready());
+        if let Some((renderer, _)) = native {
+            renderer.encode(&mut encoder, &self.scene_view, measure.map(|t| t.writes(0)));
+        }
 
         // 1. Half-res separable emissive bloom passes (skipped on Low/Medium presets).
         if fx.enable_bloom {
@@ -554,7 +718,7 @@ impl GpuPipeline {
                     })],
                     depth_stencil_attachment: None,
                     occlusion_query_set: None,
-                    timestamp_writes: None,
+                    timestamp_writes: measure.map(|t| t.writes(2)),
                     multiview_mask: None,
                 });
                 pass.set_pipeline(&self.bloom_h_pipeline);
@@ -575,7 +739,7 @@ impl GpuPipeline {
                     })],
                     depth_stencil_attachment: None,
                     occlusion_query_set: None,
-                    timestamp_writes: None,
+                    timestamp_writes: measure.map(|t| t.writes(4)),
                     multiview_mask: None,
                 });
                 pass.set_pipeline(&self.bloom_v_pipeline);
@@ -604,7 +768,7 @@ impl GpuPipeline {
                 })],
                 depth_stencil_attachment: None,
                 occlusion_query_set: None,
-                timestamp_writes: None,
+                timestamp_writes: measure.map(|t| t.writes(6)),
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.composite_pipeline);
@@ -620,7 +784,15 @@ impl GpuPipeline {
             }
         }
 
+        if let Some(timestamps) = measure {
+            timestamps.resolve(&mut encoder);
+        }
         queue.submit(std::iter::once(encoder.finish()));
+        if measure.is_some()
+            && let Some(timestamps) = &mut self.timestamps
+        {
+            timestamps.map(fx.enable_bloom);
+        }
     }
 }
 
@@ -629,6 +801,22 @@ fn create_rgba_tex(
     label: &str,
     width: u32,
     height: u32,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    create_color_tex(
+        device,
+        label,
+        width,
+        height,
+        wgpu::TextureFormat::Rgba8Unorm,
+    )
+}
+
+fn create_color_tex(
+    device: &wgpu::Device,
+    label: &str,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
 ) -> (wgpu::Texture, wgpu::TextureView) {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -640,7 +828,7 @@ fn create_rgba_tex(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::RENDER_ATTACHMENT,

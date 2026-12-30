@@ -169,8 +169,19 @@ impl FrameProfiler {
         fps: f32,
         backend_detail: &str,
     ) {
+        self.draw_overlay_details(ui, backend_label, quality, fps, &[backend_detail]);
+    }
+
+    pub fn draw_overlay_details(
+        &mut self,
+        ui: &mut UiCanvas,
+        backend_label: &str,
+        quality: &str,
+        fps: f32,
+        backend_details: &[&str],
+    ) {
         let w: usize = 36.min(ui.cols.saturating_sub(2));
-        let h: usize = 8.min(ui.rows.saturating_sub(2));
+        let h = (7 + backend_details.len()).min(ui.rows.saturating_sub(2));
         if w < 24 || h < 6 {
             return;
         }
@@ -199,19 +210,32 @@ impl FrameProfiler {
         ui.print(inner_x, y + 1, &clip_ascii(&l1, max_len), fg_hi, bg);
         ui.print(inner_x, y + 2, &clip_ascii(&l2, max_len), fg_ok, bg);
         ui.print(inner_x, y + 3, &clip_ascii(&l3, max_len), fg_dim, bg);
-        ui.print(inner_x, y + 4, &clip_ascii(backend_detail, max_len), fg_dim, bg);
-        if h >= 7 {
+        let details = &backend_details[..backend_details.len().min(h - 5)];
+        for (i, detail) in details.iter().enumerate() {
+            ui.print(inner_x, y + 4 + i, &clip_ascii(detail, max_len), fg_dim, bg);
+        }
+        let spark_row = 4 + details.len();
+        if spark_row + 1 < h {
             ui.print(
                 inner_x,
-                y + 5,
+                y + spark_row,
                 &clip_ascii(&summary.sparkline, max_len),
                 Color::rgb(220, 145, 75),
                 bg,
             );
         }
-        if h >= 8 {
-            let l6 = format!("n={}/{PROFILER_HISTORY_CAP} (16.7ms budget)", summary.sample_count);
-            ui.print(inner_x, y + 6, &clip_ascii(&l6, max_len), Color::rgb(110, 120, 140), bg);
+        if spark_row + 2 < h {
+            let l6 = format!(
+                "n={}/{PROFILER_HISTORY_CAP} (16.7ms budget)",
+                summary.sample_count
+            );
+            ui.print(
+                inner_x,
+                y + spark_row + 1,
+                &clip_ascii(&l6, max_len),
+                Color::rgb(110, 120, 140),
+                bg,
+            );
         }
     }
 }

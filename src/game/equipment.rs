@@ -1,6 +1,6 @@
 use super::classes::ClassKind;
 use crate::assets::sprites::{Direction4, Sprite};
-use crate::engine::framebuffer::Framebuffer;
+use crate::engine::{framebuffer::Framebuffer, world_ink::WorldInk};
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -21,13 +21,6 @@ pub struct LayeredGear {
     pub main_hand: Option<Sprite>,
     pub off_hand: Option<Sprite>,
     pub accessory: Option<Sprite>,
-}
-
-#[inline]
-fn draw_layer(fb: &mut Framebuffer, sp_opt: Option<&Sprite>, x: i32, y: i32, flip_x: bool) {
-    if let Some(sp) = sp_opt {
-        sp.draw(fb, x, y, flip_x);
-    }
 }
 
 impl LayeredGear {
@@ -74,44 +67,31 @@ impl LayeredGear {
         dir: Direction4,
         flip_x: bool,
     ) {
-        let head = gear_sprites[0];
-        let torso = gear_sprites[1];
-        let cape = gear_sprites[2];
-        let main = gear_sprites[3];
-        let off = gear_sprites[4];
-        let acc = gear_sprites[5];
+        self.draw_layers(fb, body_sprite, gear_sprites, (draw_x, draw_y), dir, flip_x);
+    }
 
-        match dir {
+    pub(crate) fn draw_layers(
+        &self,
+        target: &mut impl WorldInk,
+        body: &Sprite,
+        layers: &[Option<&Sprite>],
+        position: (i32, i32),
+        dir: Direction4,
+        flip: bool,
+    ) {
+        let (head, torso, cape, main, off, accessory) = (
+            layers[0], layers[1], layers[2], layers[3], layers[4], layers[5],
+        );
+        let body = Some(body);
+        let ordered = match dir {
             Direction4::South | Direction4::SouthEast => {
-                // Front / 3/4 front view: Cape behind, body, armor, weapons in front
-                draw_layer(fb, cape, draw_x, draw_y, flip_x);
-                body_sprite.draw(fb, draw_x, draw_y, flip_x);
-                draw_layer(fb, torso, draw_x, draw_y, flip_x);
-                draw_layer(fb, head, draw_x, draw_y, flip_x);
-                draw_layer(fb, off, draw_x, draw_y, flip_x);
-                draw_layer(fb, main, draw_x, draw_y, flip_x);
-                draw_layer(fb, acc, draw_x, draw_y, flip_x);
+                [cape, body, torso, head, off, main, accessory]
             }
-            Direction4::North => {
-                // Back view: Weapons behind, body, armor, cape draped over back
-                draw_layer(fb, main, draw_x, draw_y, flip_x);
-                draw_layer(fb, off, draw_x, draw_y, flip_x);
-                body_sprite.draw(fb, draw_x, draw_y, flip_x);
-                draw_layer(fb, torso, draw_x, draw_y, flip_x);
-                draw_layer(fb, head, draw_x, draw_y, flip_x);
-                draw_layer(fb, cape, draw_x, draw_y, flip_x);
-                draw_layer(fb, acc, draw_x, draw_y, flip_x);
-            }
-            Direction4::East => {
-                // Side view: Cape behind, far weapon, body, torso, head, near weapon
-                draw_layer(fb, cape, draw_x, draw_y, flip_x);
-                draw_layer(fb, off, draw_x, draw_y, flip_x);
-                body_sprite.draw(fb, draw_x, draw_y, flip_x);
-                draw_layer(fb, torso, draw_x, draw_y, flip_x);
-                draw_layer(fb, head, draw_x, draw_y, flip_x);
-                draw_layer(fb, main, draw_x, draw_y, flip_x);
-                draw_layer(fb, acc, draw_x, draw_y, flip_x);
-            }
+            Direction4::North => [main, off, body, torso, head, cape, accessory],
+            Direction4::East => [cape, off, body, torso, head, main, accessory],
+        };
+        for sprite in ordered.into_iter().flatten() {
+            target.sprite(sprite, position.0, position.1, flip, 255);
         }
     }
 }

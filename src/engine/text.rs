@@ -47,6 +47,17 @@ impl TextRenderer {
         size: FontSize,
         color: Color,
     ) {
+        Self::draw_world(fb, x, y, text, size, color);
+    }
+
+    pub(crate) fn draw_world(
+        fb: &mut impl super::world_ink::WorldInk,
+        x: i32,
+        y: i32,
+        text: &str,
+        size: FontSize,
+        color: Color,
+    ) {
         let mut cursor_x = x;
         for c in text.chars() {
             if c == '\n' {

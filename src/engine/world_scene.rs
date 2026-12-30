@@ -1,0 +1,254 @@
+//! Orthographic world submission in simulation units. The target resolution is
+//! chosen later by the presenter and never feeds into simulation or picking.
+
+use super::{Color, lighting::PointLight, world_ink::WorldInk};
+use crate::assets::{enemy_sprites::CharSprite, sprites::Sprite};
+
+pub struct Ground<'a> {
+    pub generation: u64,
+    pub size: [u32; 2],
+    pub pixels: &'a [Color],
+}
+
+pub struct WorldView<'a> {
+    pub ground: Ground<'a>,
+    pub camera: [f32; 4],
+    pub ambient: Color,
+    pub time: f32,
+    pub fade: f32,
+    pub corruption: f32,
+    pub flash: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct ImageId(pub u32);
+
+pub enum ImageSource<'a> {
+    Sprite(&'a Sprite),
+    Grid(&'static CharSprite, usize),
+}
+
+pub trait WorldImages {
+    fn resolve(&mut self, source: ImageSource<'_>) -> Option<ImageId>;
+}
+
+#[derive(Clone, Copy)]
+pub enum Shape {
+    Image(ImageId, bool),
+    Solid,
+    Ellipse,
+    Ring,
+    Line([f32; 4]),
+    GateMist,
+}
+
+pub struct Quad {
+    pub rect: [f32; 4],
+    pub shape: Shape,
+    pub color: Color,
+    pub depth: f32,
+    pub unlit: bool,
+    pub transparent: bool,
+    pub additive: bool,
+}
+
+#[derive(Default)]
+pub struct WorldDraws {
+    pub quads: Vec<Quad>,
+    pub lights: Vec<PointLight>,
+}
+
+pub struct WorldList<'a> {
+    pub draws: &'a mut WorldDraws,
+    images: &'a mut dyn WorldImages,
+    pub camera: [f32; 4],
+    layer: f32,
+    sequence: u32,
+    unlit: bool,
+}
+
+impl<'a> WorldList<'a> {
+    pub fn new(draws: &'a mut WorldDraws, images: &'a mut dyn WorldImages) -> Self {
+        draws.quads.clear();
+        draws.lights.clear();
+        Self {
+            draws,
+            images,
+            camera: [0.0; 4],
+            layer: 0.0,
+            sequence: 0,
+            unlit: false,
+        }
+    }
+
+    /// Depth decreases towards the camera. Base layers leave room for equipment
+    /// and effects to retain submission order when they share a foot position.
+    pub fn layer(&mut self, depth: f32, unlit: bool) {
+        self.layer = depth;
+        self.unlit = unlit;
+    }
+
+    fn visible(&self, [x, y, w, h]: [f32; 4]) -> bool {
+        let [left, top, width, height] = self.camera;
+        x + w > left && y + h > top && x < left + width && y < top + height
+    }
+
+    fn push(&mut self, rect: [f32; 4], shape: Shape, color: Color, additive: bool) {
+        if color.a == 0 || !self.visible(rect) {
+            return;
+        }
+        self.sequence += 1;
+        let depth = self.layer - self.sequence as f32 * 0.000_001;
+        self.draws.quads.push(Quad {
+            rect,
+            shape,
+            color,
+            depth,
+            unlit: self.unlit,
+            transparent: color.a < 255 || additive,
+            additive,
+        });
+    }
+
+    fn image(&mut self, source: ImageSource<'_>, rect: [f32; 4], flip: bool, alpha: u8) {
+        if self.visible(rect)
+            && let Some(id) = self.images.resolve(source)
+        {
+            self.push(
+                rect,
+                Shape::Image(id, flip),
+                Color::rgba(255, 255, 255, alpha),
+                false,
+            );
+        }
+    }
+
+    pub fn grid(
+        &mut self,
+        sprite: &'static CharSprite,
+        frame: usize,
+        feet: (i32, i32),
+        flip: bool,
+    ) {
+        let (w, h) = sprite.size();
+        self.image(
+            ImageSource::Grid(sprite, frame % sprite.frames.len()),
+            [
+                (feet.0 - w as i32 / 2) as f32,
+                (feet.1 - h as i32) as f32,
+                w as f32,
+                h as f32,
+            ],
+            flip,
+            255,
+        );
+    }
+
+    pub fn solid(&mut self, rect: [i32; 4], color: Color) {
+        self.push(rect.map(|v| v as f32), Shape::Solid, color, false);
+    }
+
+    pub fn gate_mist(&mut self, rect: [i32; 4]) {
+        self.push(
+            rect.map(|v| v as f32),
+            Shape::GateMist,
+            Color::rgba(119, 114, 183, 148),
+            false,
+        );
+    }
+}
+
+impl WorldInk for WorldList<'_> {
+    fn sprite(&mut self, sprite: &Sprite, x: i32, y: i32, flip: bool, alpha: u8) {
+        self.image(
+            ImageSource::Sprite(sprite),
+            [
+                x as f32,
+                y as f32,
+                sprite.width as f32,
+                sprite.height as f32,
+            ],
+            flip,
+            alpha,
+        );
+    }
+
+    fn set_pixel(&mut self, x: i32, y: i32, color: Color) {
+        self.solid([x, y, 1, 1], color);
+    }
+
+    fn set_pixel_blend(&mut self, x: i32, y: i32, color: Color) {
+        self.set_pixel(x, y, color);
+    }
+
+    fn set_pixel_add(&mut self, x: i32, y: i32, color: Color) {
+        self.push([x as f32, y as f32, 1.0, 1.0], Shape::Solid, color, true);
+    }
+
+    fn in_bounds(&self, x: i32, y: i32) -> bool {
+        self.visible([x as f32, y as f32, 1.0, 1.0])
+    }
+
+    fn draw_ellipse(&mut self, x: i32, y: i32, rx: i32, ry: i32, color: Color) {
+        self.push(
+            [
+                (x - rx) as f32,
+                (y - ry) as f32,
+                (2 * rx + 1) as f32,
+                (2 * ry + 1) as f32,
+            ],
+            Shape::Ellipse,
+            color,
+            false,
+        );
+    }
+
+    fn draw_circle(&mut self, x: i32, y: i32, r: i32, color: Color, filled: bool) {
+        if filled {
+            self.draw_ellipse(x, y, r, r, color);
+        } else {
+            self.push(
+                [
+                    (x - r) as f32,
+                    (y - r) as f32,
+                    (2 * r + 1) as f32,
+                    (2 * r + 1) as f32,
+                ],
+                Shape::Ring,
+                color,
+                false,
+            );
+        }
+    }
+
+    fn draw_line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) {
+        let (x, y) = (x0.min(x1), y0.min(y1));
+        self.push(
+            [
+                (x - 1) as f32,
+                (y - 1) as f32,
+                ((x0 - x1).abs() + 3) as f32,
+                ((y0 - y1).abs() + 3) as f32,
+            ],
+            Shape::Line([
+                x0 as f32 + 0.5,
+                y0 as f32 + 0.5,
+                x1 as f32 + 0.5,
+                y1 as f32 + 0.5,
+            ]),
+            color,
+            false,
+        );
+    }
+
+    fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: Color, filled: bool) {
+        if filled {
+            self.solid([x, y, w, h], color);
+        } else {
+            self.solid([x, y, w, 1], color);
+            self.solid([x, y + h - 1, w, 1], color);
+            self.solid([x, y + 1, 1, h - 2], color);
+            self.solid([x + w - 1, y + 1, 1, h - 2], color);
+        }
+    }
+}

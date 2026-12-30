@@ -4,6 +4,7 @@
 use super::GpuOptions;
 use super::device::GpuContext;
 use super::input_winit::{apply_key_event, apply_mouse_button, apply_scroll};
+use super::native::NativeGpu;
 use super::pipeline::GpuPipeline;
 use super::viewport::ViewportRect;
 use crate::assets::SpriteBank;
@@ -12,7 +13,7 @@ use crate::engine::cursor::{CursorRenderer, CursorStyle};
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
 use crate::engine::profiler::{FrameProfiler, ProfilerSample};
-use crate::engine::render_backend::{QualityPreset, RenderError};
+use crate::engine::render_backend::{GpuPipelineChoice, QualityPreset, RenderError};
 use crate::engine::timing::{FIXED_DT_SECS, Time};
 use crate::engine::{self, MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS};
 use crate::scenes::{SceneManager, TitleScene};
@@ -39,6 +40,9 @@ pub struct GpuApp {
     window: Option<Arc<Window>>,
     gpu: Option<GpuContext>,
     pipeline: Option<GpuPipeline>,
+    native: Option<NativeGpu>,
+    displayed_mode: Option<&'static str>,
+    present_ms: f32,
     init_error: Option<RenderError>,
 
     _audio: Option<rodio::MixerDeviceSink>,
@@ -81,6 +85,9 @@ impl GpuApp {
             window: None,
             gpu: None,
             pipeline: None,
+            native: None,
+            displayed_mode: None,
+            present_ms: 0.0,
             init_error: None,
             _audio: None,
             sprite_bank,
@@ -140,54 +147,12 @@ impl GpuApp {
             return;
         }
 
-        let render_start = Instant::now();
-        self.framebuffer.clear(Color::BLACK);
-        self.ui.clear();
-        self.scene_mgr
-            .render(&mut self.framebuffer, &mut self.ui, &self.sprite_bank);
-        if self.debug_layout {
-            self.ui.draw_debug_rects();
-        }
-        CursorRenderer::draw(
-            &mut self.framebuffer,
-            self.input.mouse_pos.0,
-            self.input.mouse_pos.1,
-            CursorStyle::Default,
-            self.total_time,
-            self.input.mouse_ever_detected,
-        );
-        let render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
-
         let (Some(gpu), Some(pipeline)) = (&mut self.gpu, &mut self.pipeline) else {
             return;
         };
-
-        if self.debug_render {
-            let label = format!("gpu:{}", gpu.backend_label);
-            let detail = format!("View: {}x{} (no ANSI)", gpu.config.width, gpu.config.height);
-            self.profiler.draw_overlay(
-                &mut self.ui,
-                &label,
-                self.quality.as_str(),
-                self.time.current_fps,
-                &detail,
-            );
-        } else if self.debug_layout {
-            let hud = format!("{:.0} FPS", self.time.current_fps);
-            let col = self.ui.cols.saturating_sub(hud.len() + 2);
-            self.ui.print(col, 0, &hud, Color::rgb(130, 145, 175), None);
-        }
-
         let win_w = gpu.config.width;
         let win_h = gpu.config.height;
-        self.last_viewport = ViewportRect::fit(
-            win_w,
-            win_h,
-            self.framebuffer.width as f32,
-            self.framebuffer.height as f32,
-            self.opts.integer_scale,
-        );
-
+        let acquire_start = Instant::now();
         let (output, reconfigure_after) = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(tex) => (tex, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(tex) => (tex, true),
@@ -200,33 +165,175 @@ impl GpuApp {
             | wgpu::CurrentSurfaceTexture::Validation => return,
         };
 
-        let encode_start = Instant::now();
+        let acquire_ms = ms(acquire_start);
+        let render_start = Instant::now();
+        self.ui.clear();
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        pipeline.render(
-            &gpu.device,
-            &gpu.queue,
-            &view,
-            win_w,
-            win_h,
-            self.last_viewport,
-            &self.framebuffer,
-            &self.ui,
-            self.quality.post_process_config(),
-            if self.opts.crt { 0.45 } else { 0.0 },
-            self.total_time,
-            if self.scene_mgr.user_settings().accessibility.reduced_motion {
-                0.0
-            } else {
-                self.scene_mgr.corruption_intensity()
-            },
-        );
+        let fx = self.quality.post_process_config();
+        let crt = if self.opts.crt { 0.45 } else { 0.0 };
+        let distortion = if self.scene_mgr.user_settings().accessibility.reduced_motion {
+            0.0
+        } else {
+            self.scene_mgr.corruption_intensity()
+        };
+        let mut mode = "legacy";
+        let mut render_ms = 0.0;
+        let mut encode_ms = 0.0;
+
+        if let Some(native) = &mut self.native {
+            let previous_stats = native.stats;
+            match native.extract(
+                &gpu.queue,
+                &self.scene_mgr,
+                &self.sprite_bank,
+                &mut self.ui,
+                &self.input,
+                self.total_time,
+            ) {
+                Ok(Some(world)) => {
+                    if self.debug_layout {
+                        self.ui.draw_debug_rects();
+                    }
+                    if self.debug_render {
+                        let stats = previous_stats;
+                        let geometry =
+                            format!("Sprites {} / draws {}", stats.sprites, stats.draw_calls);
+                        let upload = format!(
+                            "Instances {} B / frame {} B",
+                            stats.instance_bytes, pipeline.scene_upload_bytes
+                        );
+                        let resources = format!(
+                            "Atlas {} B / ground {} B",
+                            stats.atlas_bytes, stats.terrain_bytes
+                        );
+                        let surface = format!(
+                            "Acquire {:.2} / present {:.2} ms",
+                            acquire_ms, self.present_ms
+                        );
+                        let build = format!("Depth target rebuilds {}", stats.target_rebuilds);
+                        let gpu_times = pipeline.pass_times().map_or_else(
+                            || "GPU timestamps pending/unavailable".to_owned(),
+                            |times| {
+                                format!(
+                                    "GPU W:{:.2} B:{:.2} C:{:.2} ms",
+                                    times.world_ms, times.bloom_ms, times.composite_ms
+                                )
+                            },
+                        );
+                        self.profiler.draw_overlay_details(
+                            &mut self.ui,
+                            "gpu:native",
+                            self.quality.as_str(),
+                            self.time.current_fps,
+                            &[&geometry, &upload, &resources, &surface, &build, &gpu_times],
+                        );
+                    } else if self.debug_layout {
+                        draw_fps(&mut self.ui, self.time.current_fps);
+                    }
+                    render_ms = ms(render_start);
+                    let encode_start = Instant::now();
+                    let scale = match self.quality {
+                        QualityPreset::Low => 2,
+                        QualityPreset::Medium | QualityPreset::High => 3,
+                        QualityPreset::Ultra => 4,
+                    };
+                    match pipeline.render_native(
+                        &gpu.device,
+                        &gpu.queue,
+                        &view,
+                        (win_w, win_h),
+                        self.last_viewport,
+                        &world,
+                        native,
+                        &self.ui,
+                        fx,
+                        crt,
+                        distortion,
+                        scale,
+                    ) {
+                        Ok(()) => mode = "native-chapel",
+                        Err(reason) => mode = reason,
+                    }
+                    encode_ms = ms(encode_start);
+                }
+                Ok(None) => mode = "legacy fallback (scene or overlay)",
+                Err(reason) => mode = reason,
+            }
+        }
+        if mode != "native-chapel" {
+            self.framebuffer.clear(Color::BLACK);
+            self.ui.clear();
+            self.scene_mgr
+                .render(&mut self.framebuffer, &mut self.ui, &self.sprite_bank);
+            if self.debug_layout {
+                self.ui.draw_debug_rects();
+            }
+            CursorRenderer::draw(
+                &mut self.framebuffer,
+                self.input.mouse_pos.0,
+                self.input.mouse_pos.1,
+                CursorStyle::Default,
+                self.total_time,
+                self.input.mouse_ever_detected,
+            );
+            if self.debug_render {
+                let source = self.framebuffer.detail().unwrap_or(&self.framebuffer);
+                let label = if self.opts.pipeline == GpuPipelineChoice::Native {
+                    "gpu:legacy fallback"
+                } else {
+                    "gpu:legacy"
+                };
+                let geometry = format!(
+                    "{} {}x{} / {} B frame",
+                    gpu.backend_label,
+                    win_w,
+                    win_h,
+                    source.pixels.len() * 4
+                );
+                let surface = format!(
+                    "Acquire {:.2} / present {:.2} ms",
+                    acquire_ms, self.present_ms
+                );
+                self.profiler.draw_overlay_details(
+                    &mut self.ui,
+                    label,
+                    self.quality.as_str(),
+                    self.time.current_fps,
+                    &[&geometry, &surface],
+                );
+            } else if self.debug_layout {
+                draw_fps(&mut self.ui, self.time.current_fps);
+            }
+            render_ms = ms(render_start);
+            let encode_start = Instant::now();
+            pipeline.render(
+                &gpu.device,
+                &gpu.queue,
+                &view,
+                win_w,
+                win_h,
+                self.last_viewport,
+                &self.framebuffer,
+                &self.ui,
+                fx,
+                crt,
+                self.total_time,
+                distortion,
+            );
+            encode_ms = ms(encode_start);
+        }
+        if self.opts.pipeline == GpuPipelineChoice::Native && self.displayed_mode != Some(mode) {
+            eprintln!("GPU pipeline: {mode}");
+            self.displayed_mode = Some(mode);
+        }
+        let present_start = Instant::now();
         gpu.queue.present(output);
+        self.present_ms = ms(present_start);
         if reconfigure_after {
             gpu.reconfigure();
         }
-        let encode_ms = encode_start.elapsed().as_secs_f32() * 1000.0;
         let frame_ms = now.elapsed().as_secs_f32() * 1000.0;
         self.profiler.push(ProfilerSample {
             frame_ms,
@@ -239,6 +346,16 @@ impl GpuApp {
             particles: 0,
         });
     }
+}
+
+fn draw_fps(ui: &mut UiCanvas, fps: f32) {
+    let hud = format!("{fps:.0} FPS");
+    let col = ui.cols.saturating_sub(hud.len() + 2);
+    ui.print(col, 0, &hud, Color::rgb(130, 145, 175), None);
+}
+
+fn ms(start: Instant) -> f32 {
+    start.elapsed().as_secs_f32() * 1000.0
 }
 
 impl ApplicationHandler for GpuApp {
@@ -271,6 +388,16 @@ impl ApplicationHandler for GpuApp {
             }
         };
         let pipeline = GpuPipeline::new(&gpu.device, &gpu.queue, gpu.config.format);
+        self.last_viewport = ViewportRect::fit(
+            gpu.config.width,
+            gpu.config.height,
+            self.framebuffer.width as f32,
+            self.framebuffer.height as f32,
+            self.opts.integer_scale,
+        );
+        if self.opts.pipeline == GpuPipelineChoice::Native {
+            self.native = Some(NativeGpu::new(&gpu.device, &gpu.queue));
+        }
         self._audio = engine::audio::initialize_with_mute(self.mute);
         self.gpu = Some(gpu);
         self.pipeline = Some(pipeline);
@@ -288,6 +415,13 @@ impl ApplicationHandler for GpuApp {
             WindowEvent::Resized(size) => {
                 if let Some(gpu) = &mut self.gpu {
                     gpu.resize(size.width, size.height);
+                    self.last_viewport = ViewportRect::fit(
+                        gpu.config.width,
+                        gpu.config.height,
+                        self.framebuffer.width as f32,
+                        self.framebuffer.height as f32,
+                        self.opts.integer_scale,
+                    );
                 }
             }
             WindowEvent::Focused(false) => {

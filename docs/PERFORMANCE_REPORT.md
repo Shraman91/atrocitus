@@ -5,3 +5,16 @@
 Windows, Intel Core i5-1235U and Iris Xe, release build at `fbbbe2f`. Each workload used 10 warm-up and 60 measured frames. See the [headless benchmark](ascension-baseline/headless-benchmark.txt), [GPU timing log](ascension-baseline/gpu-instrumented.txt), and [offscreen working-set sample](ascension-baseline/gpu-instrumented-memory.txt).
 
 Greatwood at terminal 200×60 took 17.136 ms p50, 19.466 ms p95, and 19.839 ms p99 for CPU update, framebuffer construction, and ANSI encoding to memory. The legacy GPU Greatwood fixture at a 1280×800 offscreen target took 0.705 ms p50, 0.712 ms p95, and 0.712 ms p99 across the timestamped GPU passes after upload. Its per-frame detail-image payload was 256,000 bytes. Legacy GPU submission and completion are recorded separately from frame presentation. Neither benchmark measures desktop or terminal-emulator presentation.
+
+## Phase 1 Chapel
+
+Windows, Intel Iris Xe, Vulkan. The debug offscreen test used a 480×300 world image and a 1280×800 destination with High effects. It submitted one warm-up and 300 measured scene extracts from the same Chapel state. Initial texture traffic was 34,360 bytes for visible sprite frames and 1,165,800 bytes for the Chapel ground. During the measured frames both texture upload counts stayed at zero. The test counted zero full-world uploads and zero software scene raster calls. This run showed 13 visible sprite instances, five world draw calls, and 3,120 instance bytes per frame. Dynamic draw costs depend on the visible sprites and effects.
+
+| Measurement | p50 | p95 | p99 |
+|---|---:|---:|---:|
+| CPU scene extraction | 0.214 ms | 0.317 ms | 0.454 ms |
+| GPU world pass | 0.345 ms | 0.510 ms | 0.511 ms |
+| GPU bloom passes | 0.251 ms | 0.370 ms | 0.371 ms |
+| GPU composite and glyphs | 0.472 ms | 0.703 ms | 0.703 ms |
+
+The GPU rows use periodic device timestamp samples. The CPU row measures extraction only. The test does not measure VSync pacing or live desktop presentation. F10 shows CPU acquire and present-call timings in the window runner and the GPU world, bloom, and composite pass timings on supported devices.

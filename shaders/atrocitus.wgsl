@@ -13,6 +13,8 @@ struct SceneUniforms {
     fx_params: vec4<f32>,
     // x = time_secs, y = damage_flash, z = corruption, w = integer_pixel_hint
     mood_params: vec4<f32>,
+    // x = native transfer mode (0 legacy, 1 UNORM surface, 2 sRGB surface), y = fade, z = traversal flash, w = tint
+    native_params: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u_scene: SceneUniforms;
@@ -119,8 +121,15 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
         color = color + glow * bloom_strength;
     }
 
-    // Soft-shoulder rolloff preserves warm fire hues on overlapping glow.
-    color = (color * (2.51 * color + vec3<f32>(0.03))) / (color * (2.43 * color + vec3<f32>(0.59)) + vec3<f32>(0.14));
+    let native_transfer = u_scene.native_params.x;
+    if native_transfer > 0.0 {
+        // Preserve linear midtones and compress only the upper range.
+        let peak = max(color.r, max(color.g, color.b));
+        color /= 1.0 + max(peak - 0.72, 0.0) * 0.85;
+    } else {
+        // Legacy footage was lit and encoded by the CPU before this pass.
+        color = (color * (2.51 * color + vec3<f32>(0.03))) / (color * (2.43 * color + vec3<f32>(0.59)) + vec3<f32>(0.14));
+    }
 
     let vig_strength = u_scene.fx_params.z;
     if (vig_strength > 0.001) {
@@ -140,6 +149,20 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     let flash = u_scene.mood_params.y;
     if (flash > 0.001) {
         color = mix(color, vec3<f32>(0.78, 0.14, 0.16), clamp(flash, 0.0, 0.65));
+    }
+
+    if native_transfer > 0.0 {
+        color = mix(color, vec3<f32>(0.86, 0.90, 0.93), u_scene.native_params.z);
+        color = mix(color, vec3<f32>(0.084, 0.015, 0.209), u_scene.native_params.w);
+        color *= 1.0 - u_scene.native_params.y;
+        if native_transfer < 1.5 {
+            let linear = max(color, vec3<f32>(0.0));
+            color = select(
+                1.055 * pow(linear, vec3<f32>(1.0 / 2.4)) - 0.055,
+                linear * 12.92,
+                linear <= vec3<f32>(0.0031308),
+            );
+        }
     }
 
     return vec4<f32>(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);

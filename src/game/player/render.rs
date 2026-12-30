@@ -4,7 +4,7 @@ use super::{direction_from_angle, wrap_angle, Player, ROLL_DURATION};
 use crate::assets::palette::Palette;
 use crate::assets::sprites::{Direction4, SpriteBank};
 use crate::engine::color::Color;
-use crate::engine::framebuffer::Framebuffer;
+use crate::engine::{framebuffer::Framebuffer, world_ink::WorldInk};
 use crate::game::classes::ClassKind;
 use std::f32::consts::PI;
 
@@ -16,6 +16,17 @@ impl Player {
     pub fn draw_in_view(
         &self,
         fb: &mut Framebuffer,
+        bank: &SpriteBank,
+        cam_x: i32,
+        cam_y: i32,
+        view_yaw: f32,
+    ) {
+        self.draw_world(fb, bank, cam_x, cam_y, view_yaw);
+    }
+
+    pub(crate) fn draw_world(
+        &self,
+        fb: &mut impl WorldInk,
         bank: &SpriteBank,
         cam_x: i32,
         cam_y: i32,
@@ -38,9 +49,9 @@ impl Player {
         // Draw death collapse
         if self.is_dead {
             if let Some(gear_set) = self.equipped_class.and_then(|c| bank.get_class_gear(c)) {
-                gear_set.death_frame.draw(fb, draw_x, draw_y, draw_flip);
+                fb.sprite(&gear_set.death_frame, draw_x, draw_y, draw_flip, 255);
             } else {
-                bank.body_idle[0][0].draw(fb, draw_x, draw_y, draw_flip);
+                fb.sprite(&bank.body_idle[0][0], draw_x, draw_y, draw_flip, 255);
             }
             return;
         }
@@ -65,7 +76,7 @@ impl Player {
             };
             let body = &bank.body_roll[g_dir_idx][2];
             let alpha = (glife * 110.0).clamp(0.0, 255.0) as u8;
-            body.draw_alpha(fb, g_sx, g_sy, gflip, alpha);
+            fb.sprite(body, g_sx, g_sy, gflip, alpha);
         }
 
         let dir_idx = match draw_dir {
@@ -112,7 +123,7 @@ impl Player {
                 let py = ((shadow_cy - 12) as f32 + a.sin() * 9.0).round() as i32;
                 fb.set_pixel_blend(px, py, core_col);
             }
-            body_sprite.draw(fb, draw_x, draw_y, draw_flip);
+            fb.sprite(body_sprite, draw_x, draw_y, draw_flip, 255);
             return;
         }
 
@@ -120,9 +131,15 @@ impl Player {
         if self.is_blocking {
             if let Some(gear_set) = self.equipped_class.and_then(|class| bank.get_class_gear(class))
             {
-                gear_set.block_frame[dir_idx].draw(fb, draw_x, draw_y, draw_flip);
+                fb.sprite(
+                    &gear_set.block_frame[dir_idx],
+                    draw_x,
+                    draw_y,
+                    draw_flip,
+                    255,
+                );
             } else {
-                bank.body_block[dir_idx].draw(fb, draw_x, draw_y, draw_flip);
+                fb.sprite(&bank.body_block[dir_idx], draw_x, draw_y, draw_flip, 255);
             }
 
             // Draw Frontal Shield Barrier Arc in facing aim direction (rotated by view_yaw)
@@ -166,14 +183,20 @@ impl Player {
         // Layered gear composite rendering
         if let Some(gear_set) = self.equipped_class.and_then(|class| bank.get_class_gear(class)) {
             if self.flinch_timer > 0.0 {
-                gear_set.hit_frame[dir_idx].draw(fb, draw_x, draw_y, draw_flip);
+                fb.sprite(&gear_set.hit_frame[dir_idx], draw_x, draw_y, draw_flip, 255);
                 return;
             }
             if self.is_attacking {
                 let f = ((1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0)) * 4.0)
                     as usize
                     % 4;
-                gear_set.lmb_frames[dir_idx][f].draw(fb, draw_x, draw_y, draw_flip);
+                fb.sprite(
+                    &gear_set.lmb_frames[dir_idx][f],
+                    draw_x,
+                    draw_y,
+                    draw_flip,
+                    255,
+                );
 
                 self.draw_attack_trail(fb, cam_x, cam_y, view_yaw);
                 return;
@@ -187,12 +210,11 @@ impl Player {
                 gear_set.off_hand[dir_idx].as_ref(),
                 gear_set.accessory[dir_idx].as_ref(),
             ];
-            self.gear.draw_composite(
+            self.gear.draw_layers(
                 fb,
                 body_sprite,
                 &gear_sprites,
-                draw_x,
-                draw_y,
+                (draw_x, draw_y),
                 draw_dir,
                 draw_flip,
             );
@@ -202,12 +224,11 @@ impl Player {
         // Unarmored Wanderer default
         let empty_gear: [Option<&crate::assets::sprites::Sprite>; 6] =
             [None, None, None, None, None, None];
-        self.gear.draw_composite(
+        self.gear.draw_layers(
             fb,
             body_sprite,
             &empty_gear,
-            draw_x,
-            draw_y,
+            (draw_x, draw_y),
             draw_dir,
             draw_flip,
         );
@@ -217,7 +238,7 @@ impl Player {
         }
     }
 
-    fn draw_attack_trail(&self, fb: &mut Framebuffer, cam_x: i32, cam_y: i32, view_yaw: f32) {
+    fn draw_attack_trail(&self, fb: &mut impl WorldInk, cam_x: i32, cam_y: i32, view_yaw: f32) {
         let Some((reach, spread)) = self.melee_arc else {
             return;
         };
@@ -276,7 +297,7 @@ impl Player {
         }
     }
 
-    fn draw_cloth_trail(&self, fb: &mut Framebuffer, cam_x: i32, cam_y: i32, view_yaw: f32) {
+    fn draw_cloth_trail(&self, fb: &mut impl WorldInk, cam_x: i32, cam_y: i32, view_yaw: f32) {
         let speed = self.vx.hypot(self.vy);
         if speed < 10.0 {
             return;

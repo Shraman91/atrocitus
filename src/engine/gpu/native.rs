@@ -1,0 +1,575 @@
+use super::world_atlas::{AtlasWriter, WorldAtlas, extent, upload};
+use crate::assets::SpriteBank;
+use crate::engine::Color;
+use crate::engine::cursor::{CursorRenderer, CursorStyle};
+use crate::engine::input::InputState;
+use crate::engine::world_scene::{Ground, Quad, Shape, WorldDraws, WorldList, WorldView};
+use crate::scenes::SceneManager;
+use crate::ui::UiCanvas;
+use bytemuck::{Pod, Zeroable};
+use std::ops::Range;
+
+pub(super) const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const MAX_LIGHTS: usize = 24;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Instance {
+    rect: [f32; 4],
+    uv: [f32; 4],
+    tint: [f32; 4],
+    mode: [f32; 4],
+    shape: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Uniforms {
+    camera: [f32; 4],
+    ambient: [f32; 4],
+    time_and_light_count: [f32; 4],
+    lights: [[[f32; 4]; 2]; MAX_LIGHTS],
+}
+
+#[derive(Default, Clone, Copy, Debug)]
+pub(super) struct NativeStats {
+    pub sprites: usize,
+    pub draw_calls: usize,
+    pub instance_bytes: usize,
+    pub atlas_bytes: usize,
+    pub terrain_bytes: usize,
+    pub target_rebuilds: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum DrawMode {
+    Cutout,
+    Transparent,
+    Additive,
+}
+
+struct Target {
+    size: [u32; 2],
+    view: wgpu::TextureView,
+}
+
+pub(super) struct NativeGpu {
+    atlas: WorldAtlas,
+    draws: WorldDraws,
+    uniform: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    bind_group: Option<wgpu::BindGroup>,
+    terrain_generation: Option<u64>,
+    neutral_normal: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    cutout: wgpu::RenderPipeline,
+    transparent: wgpu::RenderPipeline,
+    additive: wgpu::RenderPipeline,
+    depth: Option<Target>,
+    instances: Vec<Instance>,
+    alpha: Vec<(Instance, DrawMode)>,
+    batches: Vec<(DrawMode, Range<u32>)>,
+    buffer: wgpu::Buffer,
+    capacity: usize,
+    pub stats: NativeStats,
+}
+
+impl NativeGpu {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let atlas = WorldAtlas::new(device);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("native-world-wgsl"),
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("../../../shaders/native_world.wgsl").into(),
+            ),
+        });
+        let texture_slot = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("native-world-bindings"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                texture_slot(1),
+                texture_slot(2),
+                texture_slot(3),
+                texture_slot(4),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("native-world-layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = |label, blend: Option<wgpu::BlendState>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_world"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Instance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
+                        ],
+                    })],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(if blend.is_none() { "fs_cutout" } else { "fs_transparent" }),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOR_FORMAT,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(blend.is_none()),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let blend_add = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
+        let neutral = texture(
+            device,
+            "native-neutral-normal",
+            [1, 1],
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
+        upload(queue, &neutral, [0, 0], [1, 1], 4, &[128, 128, 255, 255]);
+        Self {
+            atlas,
+            draws: WorldDraws::default(),
+            uniform: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("native-world-uniforms"),
+                size: std::mem::size_of::<Uniforms>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            bind_group: None,
+            terrain_generation: None,
+            neutral_normal: neutral.create_view(&Default::default()),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor::default()),
+            cutout: pipeline("native-cutout", None),
+            transparent: pipeline("native-transparent", Some(wgpu::BlendState::ALPHA_BLENDING)),
+            additive: pipeline("native-additive", Some(blend_add)),
+            layout,
+            depth: None,
+            instances: Vec::new(),
+            alpha: Vec::new(),
+            batches: Vec::new(),
+            buffer: instance_buffer(device, 256),
+            capacity: 256,
+            stats: NativeStats::default(),
+        }
+    }
+
+    pub fn extract<'a>(
+        &mut self,
+        queue: &wgpu::Queue,
+        manager: &'a SceneManager,
+        bank: &SpriteBank,
+        ui: &mut UiCanvas,
+        input: &InputState,
+        time: f32,
+    ) -> Result<Option<WorldView<'a>>, &'static str> {
+        self.stats = NativeStats::default();
+        let mut images = AtlasWriter {
+            atlas: &mut self.atlas,
+            queue,
+            bytes: 0,
+            overflow: false,
+        };
+        let mut list = WorldList::new(&mut self.draws, &mut images);
+        let Some(world) = manager.world_view(bank, ui, &mut list) else {
+            return Ok(None);
+        };
+        let [x, y, w, h] = world.camera.map(|v| v as i32);
+        list.layer(0.02, true);
+        CursorRenderer::draw_world(
+            &mut list,
+            (w, h),
+            (x, y),
+            input.mouse_pos,
+            CursorStyle::Default,
+            time,
+            input.mouse_ever_detected,
+        );
+        if images.overflow {
+            return Err("sprite atlas capacity exceeded");
+        }
+        self.stats.atlas_bytes = images.bytes;
+        Ok(Some(world))
+    }
+
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &WorldView<'_>,
+        size: [u32; 2],
+    ) -> Result<(), &'static str> {
+        self.ensure_ground(device, queue, &view.ground)?;
+        if self.depth.as_ref().is_none_or(|depth| depth.size != size) {
+            let texture = texture(
+                device,
+                "native-depth",
+                size,
+                DEPTH_FORMAT,
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
+            );
+            self.depth = Some(Target {
+                size,
+                view: texture.create_view(&Default::default()),
+            });
+            self.stats.target_rebuilds += 1;
+        }
+
+        let mut uniforms = Uniforms::zeroed();
+        uniforms.camera = view.camera;
+        // The lighting values here are multipliers, independent of display transfer.
+        uniforms.ambient = [
+            view.ambient.r.max(76) as f32 / 255.0,
+            view.ambient.g.max(82) as f32 / 255.0,
+            view.ambient.b.max(102) as f32 / 255.0,
+            0.0,
+        ];
+        let [x, y, w, h] = view.camera;
+        let mut count = 0;
+        for (light, slot) in self
+            .draws
+            .lights
+            .iter()
+            .filter(|light| {
+                light.radius > 0.0
+                    && light.x + light.radius >= x
+                    && light.x - light.radius <= x + w
+                    && light.y + light.radius >= y
+                    && light.y - light.radius <= y + h
+            })
+            .zip(uniforms.lights.iter_mut())
+        {
+            let flicker = (view.time * 9.0 + light.x * 0.27).sin() * light.flicker_amount;
+            *slot = [
+                [
+                    light.x,
+                    light.y,
+                    light.radius,
+                    (light.intensity + flicker).max(0.0),
+                ],
+                linear(light.color),
+            ];
+            count += 1;
+        }
+        uniforms.time_and_light_count = [view.time, count as f32, 0.0, 0.0];
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniforms));
+
+        self.instances.clear();
+        self.alpha.clear();
+        self.batches.clear();
+        self.instances.push(Instance {
+            rect: [
+                0.0,
+                0.0,
+                view.ground.size[0] as f32,
+                view.ground.size[1] as f32,
+            ],
+            uv: [0.0, 0.0, 1.0, 1.0],
+            tint: [1.0; 4],
+            mode: [1.0, 0.995, 0.0, 0.0],
+            shape: [0.0; 4],
+        });
+        for quad in &self.draws.quads {
+            let (mut instance, edge) = instance(quad, &self.atlas);
+            if matches!(quad.shape, Shape::Image(..)) {
+                self.stats.sprites += 1;
+            }
+            if !quad.transparent {
+                self.instances.push(instance);
+            }
+            if quad.transparent || edge {
+                instance.mode[3] = if quad.transparent { 0.0 } else { 1.0 };
+                self.alpha.push((
+                    instance,
+                    if quad.additive {
+                        DrawMode::Additive
+                    } else {
+                        DrawMode::Transparent
+                    },
+                ));
+            }
+        }
+        self.batches
+            .push((DrawMode::Cutout, 0..self.instances.len() as u32));
+        self.alpha
+            .sort_by(|a, b| b.0.mode[1].total_cmp(&a.0.mode[1]));
+        for &(instance, mode) in &self.alpha {
+            let index = self.instances.len() as u32;
+            if let Some((last_mode, range)) = self.batches.last_mut()
+                && *last_mode == mode
+            {
+                range.end += 1;
+            } else {
+                self.batches.push((mode, index..index + 1));
+            }
+            self.instances.push(instance);
+        }
+        if self.instances.len() > self.capacity {
+            self.capacity = self.instances.len().next_power_of_two();
+            self.buffer = instance_buffer(device, self.capacity);
+        }
+        let bytes = bytemuck::cast_slice(&self.instances);
+        queue.write_buffer(&self.buffer, 0, bytes);
+        self.stats.instance_bytes = bytes.len();
+        self.stats.draw_calls = self.batches.len();
+        Ok(())
+    }
+
+    fn ensure_ground(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ground: &Ground<'_>,
+    ) -> Result<(), &'static str> {
+        if self.terrain_generation == Some(ground.generation) {
+            return Ok(());
+        }
+        let max = device.limits().max_texture_dimension_2d;
+        let [w, h] = ground.size;
+        if w == 0 || h == 0 || w > max || h > max || w as usize * h as usize != ground.pixels.len()
+        {
+            return Err("terrain texture dimensions exceed the native renderer's limits");
+        }
+        let ground_texture = texture(
+            device,
+            "native-ground",
+            ground.size,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let rgba: Vec<_> = ground
+            .pixels
+            .iter()
+            .flat_map(|c| [c.r, c.g, c.b, 255])
+            .collect();
+        upload(queue, &ground_texture, [0, 0], ground.size, 4, &rgba);
+        self.stats.terrain_bytes = rgba.len();
+        let color = self.atlas.color.create_view(&Default::default());
+        let emissive = self.atlas.emission.create_view(&Default::default());
+        let ground_view = ground_texture.create_view(&Default::default());
+        let tex = |binding, view| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(view),
+        };
+        self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("native-world-textures"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                tex(1, &color),
+                tex(2, &emissive),
+                tex(3, &self.neutral_normal),
+                tex(4, &ground_view),
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        }));
+        self.terrain_generation = Some(ground.generation);
+        Ok(())
+    }
+
+    pub fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color: &wgpu::TextureView,
+        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("native-world-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.014,
+                        g: 0.015,
+                        b: 0.026,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self
+                    .depth
+                    .as_ref()
+                    .expect("native depth target prepared")
+                    .view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_bind_group(
+            0,
+            self.bind_group
+                .as_ref()
+                .expect("native terrain binding prepared"),
+            &[],
+        );
+        pass.set_vertex_buffer(0, self.buffer.slice(..));
+        for (mode, range) in &self.batches {
+            pass.set_pipeline(match mode {
+                DrawMode::Cutout => &self.cutout,
+                DrawMode::Transparent => &self.transparent,
+                DrawMode::Additive => &self.additive,
+            });
+            pass.draw(0..6, range.clone());
+        }
+    }
+}
+
+fn instance(quad: &Quad, atlas: &WorldAtlas) -> (Instance, bool) {
+    let mut uv = [0.0, 0.0, 1.0, 1.0];
+    let mut shape = [0.0; 4];
+    let mut edge = false;
+    let kind = match quad.shape {
+        Shape::Image(id, flip) => {
+            let entry = &atlas.entries[id.0 as usize];
+            uv = entry.uv;
+            edge = entry.alpha_edges;
+            if flip {
+                uv.swap(0, 2);
+            }
+            0.0
+        }
+        Shape::Solid => 2.0,
+        Shape::Ellipse => 3.0,
+        Shape::Ring => {
+            shape[0] = 2.0 / quad.rect[2].max(1.0);
+            4.0
+        }
+        Shape::Line(points) => {
+            shape = points;
+            5.0
+        }
+        Shape::GateMist => 6.0,
+    };
+    (
+        Instance {
+            rect: quad.rect,
+            uv,
+            tint: linear(quad.color),
+            mode: [
+                kind,
+                quad.depth,
+                if quad.unlit || quad.additive {
+                    1.0
+                } else {
+                    0.0
+                },
+                0.0,
+            ],
+            shape,
+        },
+        edge,
+    )
+}
+
+fn linear(color: Color) -> [f32; 4] {
+    let convert = |v: u8| {
+        let c = v as f32 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [
+        convert(color.r),
+        convert(color.g),
+        convert(color.b),
+        color.a as f32 / 255.0,
+    ]
+}
+
+fn texture(
+    device: &wgpu::Device,
+    label: &str,
+    [width, height]: [u32; 2],
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: extent(width, height),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+}
+
+fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("native-world-instances"),
+        size: (capacity * std::mem::size_of::<Instance>()) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::VERTEX,
+        mapped_at_creation: false,
+    })
+}

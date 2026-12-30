@@ -1,12 +1,13 @@
 //! Lightweight zero-dependency CLI flag parser for launch configuration.
 
-use super::render_backend::{QualityPreset, RendererChoice};
+use super::render_backend::{GpuPipelineChoice, QualityPreset, RendererChoice};
 use super::renderer::SubcellMode;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchConfig {
     pub renderer: RendererChoice,
+    pub gpu_pipeline: GpuPipelineChoice,
     pub quality: QualityPreset,
     pub subcell: SubcellMode,
     pub sync_output: bool,
@@ -25,6 +26,7 @@ impl Default for LaunchConfig {
     fn default() -> Self {
         Self {
             renderer: RendererChoice::Auto,
+            gpu_pipeline: GpuPipelineChoice::Legacy,
             quality: QualityPreset::High,
             subcell: SubcellMode::Auto,
             sync_output: true,
@@ -50,6 +52,7 @@ USAGE:
 
 OPTIONS:
     --renderer <terminal|gpu|auto>    Select rendering backend (default: auto)
+    --gpu-pipeline <legacy|native>  Select GPU world pipeline (default: legacy)
     --quality <low|medium|high|ultra> Set presentation quality preset (default: high)
     --subcell <auto|half|quadrant|braille> Select terminal glyph mode (default: auto)
     --color-step <1|2|4|8>            Quantize terminal RGB channels to curb ANSI churn (default: 1)
@@ -104,6 +107,23 @@ OPTIONS:
                             return Err(format!(
                                 "invalid --quality value '{other}' (expected low, medium, high, or ultra)"
                             ));
+                        }
+                    };
+                }
+                "--gpu-pipeline" => {
+                    cfg.gpu_pipeline = match iter.next().as_deref() {
+                        Some("legacy") => GpuPipelineChoice::Legacy,
+                        Some("native") => GpuPipelineChoice::Native,
+                        Some(value) => {
+                            return Err(format!(
+                                "invalid --gpu-pipeline value '{value}' (expected legacy or native)"
+                            ));
+                        }
+                        None => {
+                            return Err(
+                                "missing value for --gpu-pipeline (expected legacy or native)"
+                                    .into(),
+                            );
                         }
                     };
                 }
@@ -206,6 +226,18 @@ mod tests {
         assert!(LaunchConfig::parse(["--mods-dir"]).is_err());
 
         assert!(LaunchConfig::parse(["--renderer", "vulkan"]).is_err());
+        assert_eq!(
+            LaunchConfig::parse(["--gpu-pipeline", "native"])
+                .unwrap()
+                .gpu_pipeline,
+            GpuPipelineChoice::Native
+        );
+        assert_eq!(
+            LaunchConfig::default().gpu_pipeline,
+            GpuPipelineChoice::Legacy
+        );
+        assert!(LaunchConfig::parse(["--gpu-pipeline", "other"]).is_err());
+        assert!(LaunchConfig::parse(["--gpu-pipeline"]).is_err());
         assert!(LaunchConfig::parse(["--subcell", "sixel"]).is_err());
         assert!(LaunchConfig::parse(["--color-step", "3"]).is_err());
         assert!(LaunchConfig::parse(["--quality"]).is_err());

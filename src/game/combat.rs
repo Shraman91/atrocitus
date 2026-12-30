@@ -154,6 +154,15 @@ impl Projectile {
     }
 
     pub fn draw(&self, fb: &mut Framebuffer, cam_x: i32, cam_y: i32) {
+        self.draw_world(fb, cam_x, cam_y);
+    }
+
+    pub(crate) fn draw_world(
+        &self,
+        fb: &mut impl crate::engine::world_ink::WorldInk,
+        cam_x: i32,
+        cam_y: i32,
+    ) {
         let sx = (self.x - cam_x as f32).round() as i32;
         let sy = (self.y - cam_y as f32).round() as i32;
 
@@ -229,6 +238,16 @@ impl HazardPuddle {
     }
 
     pub fn draw(&self, fb: &mut Framebuffer, cam_x: i32, cam_y: i32, time: f32) {
+        self.draw_world(fb, cam_x, cam_y, time);
+    }
+
+    pub(crate) fn draw_world(
+        &self,
+        fb: &mut impl crate::engine::world_ink::WorldInk,
+        cam_x: i32,
+        cam_y: i32,
+        time: f32,
+    ) {
         let sx = (self.x - cam_x as f32).round() as i32;
         let sy = (self.y - cam_y as f32).round() as i32;
         let r = self.radius.round() as i32;
@@ -290,6 +309,16 @@ impl Bloodstain {
     }
 
     pub fn draw(&self, fb: &mut Framebuffer, cam_x: i32, cam_y: i32, time: f32) {
+        self.draw_world(fb, cam_x, cam_y, time);
+    }
+
+    pub(crate) fn draw_world(
+        &self,
+        fb: &mut impl crate::engine::world_ink::WorldInk,
+        cam_x: i32,
+        cam_y: i32,
+        time: f32,
+    ) {
         if !self.active {
             return;
         }

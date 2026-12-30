@@ -1,6 +1,8 @@
 mod arena;
 mod arena_view;
 mod checkpoint;
+#[cfg(feature = "gpu")]
+mod native;
 use arena::{Encounter, Phase};
 use super::backpack::BackpackScene;
 use super::blight_rite::BlightRiteScene;
@@ -69,6 +71,8 @@ pub struct ForestScene {
     boss: Encounter,
     visited: Vec<(ForestPartId, MapGrid, Vec<GroundItem>)>,
     world: World,
+    #[cfg(feature = "gpu")]
+    ground_generation: u64,
     player: Player,
     camera: Camera,
     bonfire: Option<Bonfire>,
@@ -180,6 +184,8 @@ impl ForestScene {
             boss: Encounter::new(combat_data.greatwood),
             visited: Vec::new(),
             world,
+            #[cfg(feature = "gpu")]
+            ground_generation: native::next_ground_generation(),
             player,
             camera,
             bonfire,
@@ -290,6 +296,10 @@ impl ForestScene {
             .unwrap_or_else(|| self.area_config.parts[0].clone());
 
         self.world = World::build_forest_part(&part_cfg);
+        #[cfg(feature = "gpu")]
+        {
+            self.ground_generation = native::next_ground_generation();
+        }
         self.spatial_hash = SpatialHash::with_bounds(self.world.width as f32, self.world.height as f32);
         self.lighting = Self::lighting_for(&part_cfg);
         self.camera = Camera::new(
@@ -1074,6 +1084,16 @@ impl Scene for ForestScene {
         SceneTransition::None
     }
 
+    #[cfg(feature = "gpu")]
+    fn world_view<'a>(
+        &'a self,
+        bank: &SpriteBank,
+        ui: &mut UiCanvas,
+        list: &mut crate::engine::world_scene::WorldList<'_>,
+    ) -> Option<crate::engine::world_scene::WorldView<'a>> {
+        self.extract_chapel(bank, ui, list)
+    }
+
     fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, bank: &SpriteBank) {
         let part_cfg = self
             .area_config
@@ -1124,17 +1144,15 @@ impl ForestScene {
         fb.resolve_detail();
     }
 
-    fn render_exploration(&self, fb: &mut Framebuffer, bank: &SpriteBank, part_cfg: &ForestPartConfig) {
-        let cam_x = self.camera.x.round() as i32;
-        let cam_y = self.camera.y.round() as i32;
-
-        // Build lights early so entities receive a 1 px Fresnel-style rim highlight
-        // facing the nearest torch, bonfire, or soul orb.
-        let mut all_lights = Vec::with_capacity(4 + self.world.torch_lights.len());
+    fn exploration_lights(
+        &self,
+        part_cfg: &ForestPartConfig,
+        lights: &mut Vec<crate::engine::lighting::PointLight>,
+    ) {
         if let Some(bonfire) = &self.bonfire {
-            all_lights.push(bonfire.get_light());
+            lights.push(bonfire.get_light());
         }
-        all_lights.push(crate::engine::lighting::PointLight {
+        lights.push(crate::engine::lighting::PointLight {
             x: self.player.x,
             y: self.player.y - 10.0,
             radius: 52.0,
@@ -1142,9 +1160,9 @@ impl ForestScene {
             color: Color::rgb(205, 220, 245),
             flicker_amount: 0.02,
         });
-        all_lights.extend_from_slice(&self.world.torch_lights);
+        lights.extend_from_slice(&self.world.torch_lights);
         if let Some((x, y)) = part_cfg.stage_center {
-            all_lights.push(crate::engine::lighting::PointLight {
+            lights.push(crate::engine::lighting::PointLight {
                 x,
                 y: y - 48.,
                 radius: 95.,
@@ -1155,7 +1173,7 @@ impl ForestScene {
         }
         for item in &self.ground_items {
             if !item.collected {
-                all_lights.push(crate::engine::lighting::PointLight {
+                lights.push(crate::engine::lighting::PointLight {
                     x: item.x,
                     y: item.y,
                     radius: 22.0,
@@ -1165,6 +1183,21 @@ impl ForestScene {
                 });
             }
         }
+    }
+
+    fn render_exploration(
+        &self,
+        fb: &mut Framebuffer,
+        bank: &SpriteBank,
+        part_cfg: &ForestPartConfig,
+    ) {
+        let cam_x = self.camera.x.round() as i32;
+        let cam_y = self.camera.y.round() as i32;
+
+        // Build lights early so entities receive a 1 px Fresnel-style rim highlight
+        // facing the nearest torch, bonfire, or soul orb.
+        let mut all_lights = Vec::with_capacity(4 + self.world.torch_lights.len());
+        self.exploration_lights(part_cfg, &mut all_lights);
 
         // Distant scenery scrolls at subpixel precision while nearby ground remains
         // aligned with the top-down sprites and their shadows.

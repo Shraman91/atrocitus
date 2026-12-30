@@ -105,6 +105,11 @@ pub fn world_line_of_sight(world: &World, from: (f32, f32), to: (f32, f32)) -> b
     true
 }
 
+enum EnemySprite<'a> {
+    Raster(&'a crate::assets::sprites::Sprite, i32, i32, u8),
+    Grid(&'static enemy_sprites::CharSprite, usize),
+}
+
 impl Enemy {
     pub fn new(id: usize, kind: EnemyKind, x: f32, y: f32, combat_data: &CombatData) -> Self {
         let (hp, souls, speed, contact_dmg) = match kind {
@@ -749,51 +754,67 @@ impl Enemy {
         let ground_sy = (self.y - cam_y as f32).round() as i32;
         let spr_sy = ground_sy - (self.z.round() as i32);
 
-        // Ground shadow
-        match self.kind {
-            EnemyKind::Fly => {
-                // Dim ground shadow under aerial fly
-                fb.draw_ellipse(sx, ground_sy, 5, 2, Color::rgba(5, 8, 14, 110));
+        let (rx, ry, shadow) = self.shadow_ink();
+        fb.draw_ellipse(sx, ground_sy, rx, ry, shadow);
+        let Some(sprite) = self.sprite(bank) else {
+            return;
+        };
+        match sprite {
+            EnemySprite::Raster(sprite, x, y, 255) => {
+                sprite.draw(fb, sx + x, spr_sy + y, self.flip_x)
             }
-            EnemyKind::Sludge => {
-                fb.draw_ellipse(sx, ground_sy, 11, 4, Color::rgba(10, 20, 10, 130));
+            EnemySprite::Raster(sprite, x, y, alpha) => {
+                sprite.draw_alpha(fb, sx + x, ground_sy + y, self.flip_x, alpha);
             }
-            EnemyKind::Skeleton => {
-                fb.draw_ellipse(sx, ground_sy, 8, 3, Color::rgba(8, 10, 16, 130));
-            }
-            EnemyKind::Worm => {
-                fb.draw_ellipse(sx, ground_sy, 6, 2, Color::rgba(12, 10, 14, 120));
+            EnemySprite::Grid(sprite, frame) => {
+                sprite.draw_frame(frame, sx, spr_sy, self.flip_x, |px, py, rgb, emissive| {
+                    let col = Color::rgb(rgb[0], rgb[1], rgb[2]);
+                    fb.set_pixel(px, py, col);
+                    if emissive && fb.in_bounds(px, py) {
+                        glows.push((py as usize * fb.width + px as usize, col));
+                    }
+                });
             }
         }
+        if let Some(fill) = self.health_bar_fill() {
+            fb.draw_rect(sx - 8, spr_sy - 23, 16, 4, Color::rgb(20, 20, 25), true);
+            fb.draw_rect(sx - 7, spr_sy - 22, fill, 2, Color::rgb(220, 50, 50), true);
+        }
+    }
 
-        // Draw corpse
+    fn shadow_ink(&self) -> (i32, i32, Color) {
+        match self.kind {
+            EnemyKind::Fly => (5, 2, Color::rgba(5, 8, 14, 110)),
+            EnemyKind::Sludge => (11, 4, Color::rgba(10, 20, 10, 130)),
+            EnemyKind::Skeleton => (8, 3, Color::rgba(8, 10, 16, 130)),
+            EnemyKind::Worm => (6, 2, Color::rgba(12, 10, 14, 120)),
+        }
+    }
+
+    fn health_bar_fill(&self) -> Option<i32> {
+        (self.hp < self.max_hp && self.hp > 0 && self.state != EnemyState::Dead).then(|| {
+            ((self.hp as f32 / self.max_hp as f32) * 14.0)
+                .ceil()
+                .max(1.0) as i32
+        })
+    }
+
+    fn sprite<'a>(&self, bank: &'a SpriteBank) -> Option<EnemySprite<'a>> {
+        use EnemySprite::{Grid, Raster};
         if self.state == EnemyState::Dead {
-            match self.kind {
-                EnemyKind::Sludge => {
-                    let death_frame = &bank.sludge_death[2];
-                    death_frame.draw_alpha(fb, sx - 13, ground_sy - 12, self.flip_x, 180);
-                }
-                EnemyKind::Skeleton => {
-                    bank.skeleton_death.draw_alpha(fb, sx - 8, ground_sy - 16, self.flip_x, 180);
-                }
-                EnemyKind::Fly => {
-                    bank.fly_death.draw_alpha(fb, sx - 6, ground_sy - 8, self.flip_x, 160);
-                }
-                EnemyKind::Worm => {
-                    bank.worm_death.draw_alpha(fb, sx - 6, ground_sy - 7, self.flip_x, 160);
-                }
-            }
-            return;
+            return Some(match self.kind {
+                EnemyKind::Sludge => Raster(&bank.sludge_death[2], -13, -12, 180),
+                EnemyKind::Skeleton => Raster(&bank.skeleton_death, -8, -16, 180),
+                EnemyKind::Fly => Raster(&bank.fly_death, -6, -8, 160),
+                EnemyKind::Worm => Raster(&bank.worm_death, -6, -7, 160),
+            });
         }
-
-        // Flinch blink
-        if matches!(self.state, EnemyState::Flinch { .. }) && ((self.flinch_timer * 30.0) as usize).is_multiple_of(2) {
-            // Blink frame
-            return;
+        if matches!(self.state, EnemyState::Flinch { .. })
+            && ((self.flinch_timer * 30.0) as usize).is_multiple_of(2)
+        {
+            return None;
         }
-
-        // Draw living enemy
-        match self.kind {
+        Some(match self.kind {
             EnemyKind::Sludge => {
                 let frame = match self.state {
                     EnemyState::AttackWindup { .. } => &bank.sludge_vomit_windup,
@@ -802,60 +823,59 @@ impl Enemy {
                     EnemyState::Chase => &bank.sludge_walk[(self.anim_timer as usize) % 4],
                     _ => &bank.sludge_idle[(self.anim_timer as usize) % 4],
                 };
-                frame.draw(fb, sx - 13, spr_sy - 16, self.flip_x);
+                Raster(frame, -13, -16, 255)
             }
-            EnemyKind::Skeleton => {
-                let spr = &enemy_sprites::SKELETON;
-                let frame_idx = match self.state {
-                    EnemyState::AttackWindup { .. } => 2, // Drawn bow with poison glow
+            EnemyKind::Skeleton => Grid(
+                &enemy_sprites::SKELETON,
+                match self.state {
+                    EnemyState::AttackWindup { .. } => 2,
                     EnemyState::Flinch { .. } => 1,
                     EnemyState::Chase => (self.anim_timer as usize) % 2,
                     _ => 0,
-                };
-                spr.draw_frame(frame_idx, sx, spr_sy, self.flip_x, |px, py, rgb, emissive| {
-                    let col = Color::rgb(rgb[0], rgb[1], rgb[2]);
-                    fb.set_pixel(px, py, col);
-                    if emissive && fb.in_bounds(px, py) {
-                        glows.push((py as usize * fb.width + px as usize, col));
-                    }
-                });
-            }
-            EnemyKind::Fly => {
-                let spr = &enemy_sprites::FLY;
-                let frame_idx = (self.anim_timer * 12.0) as usize % 2; // Wings flutter rapidly
-                spr.draw_frame(frame_idx, sx, spr_sy, self.flip_x, |px, py, rgb, emissive| {
-                    let col = Color::rgb(rgb[0], rgb[1], rgb[2]);
-                    fb.set_pixel(px, py, col);
-                    if emissive && fb.in_bounds(px, py) {
-                        glows.push((py as usize * fb.width + px as usize, col));
-                    }
-                });
-            }
-            EnemyKind::Worm => {
-                let spr = &enemy_sprites::WORM;
-                let frame_idx = match self.state {
+                },
+            ),
+            EnemyKind::Fly => Grid(&enemy_sprites::FLY, (self.anim_timer * 12.0) as usize % 2),
+            EnemyKind::Worm => Grid(
+                &enemy_sprites::WORM,
+                match self.state {
                     EnemyState::AttackWindup { .. } | EnemyState::Attacking { .. } => 2,
                     _ => (self.anim_timer * 7.0) as usize % 3,
-                };
-                spr.draw_frame(frame_idx, sx, spr_sy, self.flip_x, |px, py, rgb, emissive| {
-                    let col = Color::rgb(rgb[0], rgb[1], rgb[2]);
-                    fb.set_pixel(px, py, col);
-                    if emissive && fb.in_bounds(px, py) {
-                        glows.push((py as usize * fb.width + px as usize, col));
-                    }
-                });
-            }
-        }
+                },
+            ),
+        })
+    }
 
-        // Draw floating HP bar if damaged
-        if self.hp < self.max_hp && self.hp > 0 {
-            let bar_w = 14;
-            let bar_h = 2;
-            let bx = sx - bar_w / 2;
-            let by = spr_sy - 22;
-            fb.draw_rect(bx - 1, by - 1, bar_w + 2, bar_h + 2, Color::rgb(20, 20, 25), true);
-            let fill_w = ((self.hp as f32 / self.max_hp as f32) * bar_w as f32).ceil() as i32;
-            fb.draw_rect(bx, by, fill_w.max(1), bar_h, Color::rgb(220, 50, 50), true);
+    #[cfg(feature = "gpu")]
+    pub(crate) fn extract_world(
+        &self,
+        draws: &mut crate::engine::world_scene::WorldList<'_>,
+        bank: &SpriteBank,
+    ) {
+        use crate::engine::world_ink::WorldInk;
+        if self.is_corpse_consumed {
+            return;
+        }
+        let (x, y) = (self.x.round() as i32, self.y.round() as i32);
+        let py = y - self.z.round() as i32;
+        let (rx, ry, shadow) = self.shadow_ink();
+        draws.draw_ellipse(x, y, rx, ry, shadow);
+        let Some(sprite) = self.sprite(bank) else {
+            return;
+        };
+        match sprite {
+            EnemySprite::Raster(sprite, dx, dy, alpha) => {
+                let anchor = if self.state == EnemyState::Dead {
+                    y
+                } else {
+                    py
+                };
+                draws.sprite(sprite, x + dx, anchor + dy, self.flip_x, alpha);
+            }
+            EnemySprite::Grid(sprite, frame) => draws.grid(sprite, frame, (x, py), self.flip_x),
+        }
+        if let Some(fill) = self.health_bar_fill() {
+            draws.solid([x - 8, py - 23, 16, 4], Color::rgb(20, 20, 25));
+            draws.solid([x - 7, py - 22, fill, 2], Color::rgb(220, 50, 50));
         }
     }
 

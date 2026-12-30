@@ -188,6 +188,14 @@ impl ParticleSystem {
     }
 
     pub fn draw_projected(&self,fb:&mut Framebuffer,project:impl Fn(f32,f32)->(f32,f32)){
+        self.draw_world(fb, project);
+    }
+
+    pub(crate) fn draw_world(
+        &self,
+        fb: &mut impl crate::engine::world_ink::WorldInk,
+        project: impl Fn(f32, f32) -> (f32, f32),
+    ) {
         for p in self.pool.iter().filter(|p| p.active) {
             let (x,y)=project(p.x,p.y);
             let (sx,sy)=(x.round() as i32,y.round() as i32);
