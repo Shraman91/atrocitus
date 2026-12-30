@@ -32,7 +32,7 @@ impl ForestScene {
         ];
         list.camera = camera;
         self.exploration_lights(part, &mut list.draws.lights);
-        list.layer(0.97, false);
+        list.ground();
         if let Some(stain) = self
             .bloodstain
             .as_ref()
@@ -41,6 +41,7 @@ impl ForestScene {
             stain.draw_world(list, 0, 0, self.time);
         }
         if let Some(fire) = &self.bonfire {
+            list.billboard(fire.y.round());
             list.sprite(
                 &bank.bonfire_anim[fire.anim_frame],
                 (fire.x - 9.0).round() as i32,
@@ -49,6 +50,7 @@ impl ForestScene {
                 255,
             );
         }
+        list.ground();
         for puddle in &self.puddles {
             puddle.draw_world(list, 0, 0, self.time);
         }
@@ -77,12 +79,24 @@ impl ForestScene {
             }
         }
 
-        let world_height = self.world.height.max(1) as f32;
-        let depth = |y: f32| 0.90 - (y / world_height).clamp(0.0, 1.0) * 0.65;
-        for prop in &self.world.props {
+        for prop in self
+            .world
+            .props
+            .iter()
+            .filter(|prop| !super::chapel_mesh::has_mesh(prop.sprite_index))
+        {
             let sprite =
                 self.world
                     .get_prop_sprite(bank, prop.sprite_index, (self.time * 2.0) as usize);
+            if matches!(
+                prop.sprite_index,
+                crate::game::world::PropType::BonePile
+                    | crate::game::world::PropType::RottingCorpse
+            ) {
+                list.ground();
+                list.sprite(sprite, prop.x, prop.y, false, 255);
+                continue;
+            }
             let fades = sprite.occludes_standing_entity(
                 prop.x,
                 prop.y,
@@ -90,7 +104,7 @@ impl ForestScene {
                 self.player.x,
                 self.player.y,
             );
-            list.layer(depth(prop.base_y as f32), false);
+            list.billboard(prop.base_y as f32);
             list.sprite(sprite, prop.x, prop.y, false, if fades { 118 } else { 255 });
         }
         for (x, y) in part
@@ -99,7 +113,7 @@ impl ForestScene {
             .chain(part.fog_wall.iter().map(|fog| (fog.x, fog.y)))
             .chain(part.return_fog_wall.iter().map(|fog| (fog.x, fog.y)))
         {
-            list.layer(depth(y.round()), false);
+            list.billboard(y.round());
             let left = x.round() as i32 - FOG_GATE_HALF_W;
             let top = y.round() as i32 - FOG_GATE_BASE_Y;
             list.gate_mist([
@@ -111,20 +125,22 @@ impl ForestScene {
             list.sprite(&bank.fog_wall_gate, left, top, false, 255);
         }
         for enemy in &self.enemies {
-            list.layer(depth(enemy.y.round()), false);
+            list.billboard(enemy.y.round());
             enemy.extract_world(list, bank);
         }
-        list.layer(depth(self.player.y.round()), false);
+        list.billboard(self.player.y.round());
         self.player.draw_world(list, bank, 0, 0, 0.0);
 
-        list.layer(0.18, false);
         for projectile in &self.projectiles {
+            list.billboard(projectile.y.round());
             projectile.draw_world(list, 0, 0);
         }
+        list.ground();
         self.particles.draw_world(list, |x, y| (x, y));
         if let Some(enemy) = self.locked_enemy.and_then(|idx| self.enemies.get(idx))
             && enemy.state != EnemyState::Dead
         {
+            list.billboard(enemy.y.round());
             let (x, y) = (
                 enemy.x.round() as i32,
                 (enemy.y - enemy.z - 26.0).round() as i32,
@@ -133,7 +149,7 @@ impl ForestScene {
             list.draw_line(x, y - 3, x, y + 3, Palette::TEXT_GOLD);
         }
 
-        list.layer(0.10, true);
+        list.overlay(0.06);
         for text in &self.floating_texts {
             let x = text.x.round() as i32
                 - TextRenderer::measure_width(&text.text, FontSize::Tiny3x5) / 2;
@@ -178,6 +194,10 @@ impl ForestScene {
                 size: [self.world.width as u32, self.world.height as u32],
                 pixels: &self.world.ground_pixels,
             },
+            mesh: self
+                .chapel_mesh
+                .get_or_init(|| super::chapel_mesh::build(&self.world)),
+            player_anchor: [self.player.x, self.player.y],
             camera,
             ambient: self.lighting.ambient,
             time: self.time,

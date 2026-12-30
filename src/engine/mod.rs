@@ -17,6 +17,8 @@ pub mod text;
 pub mod timing;
 pub(crate) mod world_ink;
 #[cfg(feature = "gpu")]
+pub mod world_mesh;
+#[cfg(feature = "gpu")]
 pub mod world_scene;
 
 pub use color::Color;

@@ -1,6 +1,7 @@
 //! Orthographic world submission in simulation units. The target resolution is
 //! chosen later by the presenter and never feeds into simulation or picking.
 
+use super::world_mesh::WorldMesh;
 use super::{Color, lighting::PointLight, world_ink::WorldInk};
 use crate::assets::{enemy_sprites::CharSprite, sprites::Sprite};
 
@@ -12,6 +13,8 @@ pub struct Ground<'a> {
 
 pub struct WorldView<'a> {
     pub ground: Ground<'a>,
+    pub mesh: &'a WorldMesh,
+    pub player_anchor: [f32; 2],
     pub camera: [f32; 4],
     pub ambient: Color,
     pub time: f32,
@@ -46,10 +49,18 @@ pub struct Quad {
     pub rect: [f32; 4],
     pub shape: Shape,
     pub color: Color,
-    pub depth: f32,
+    pub placement: Placement,
+    pub bias: f32,
     pub unlit: bool,
     pub transparent: bool,
     pub additive: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Placement {
+    Ground,
+    Billboard { z: f32 },
+    Overlay { depth: f32 },
 }
 
 #[derive(Default)]
@@ -62,7 +73,7 @@ pub struct WorldList<'a> {
     pub draws: &'a mut WorldDraws,
     images: &'a mut dyn WorldImages,
     pub camera: [f32; 4],
-    layer: f32,
+    placement: Placement,
     sequence: u32,
     unlit: bool,
 }
@@ -75,17 +86,26 @@ impl<'a> WorldList<'a> {
             draws,
             images,
             camera: [0.0; 4],
-            layer: 0.0,
+            placement: Placement::Ground,
             sequence: 0,
             unlit: false,
         }
     }
 
-    /// Depth decreases towards the camera. Base layers leave room for equipment
-    /// and effects to retain submission order when they share a foot position.
-    pub fn layer(&mut self, depth: f32, unlit: bool) {
-        self.layer = depth;
-        self.unlit = unlit;
+    pub fn ground(&mut self) {
+        self.placement = Placement::Ground;
+        self.unlit = false;
+    }
+
+    /// An upright sheet in the X/height plane with its feet at world Z.
+    pub fn billboard(&mut self, z: f32) {
+        self.placement = Placement::Billboard { z };
+        self.unlit = false;
+    }
+
+    pub fn overlay(&mut self, depth: f32) {
+        self.placement = Placement::Overlay { depth };
+        self.unlit = true;
     }
 
     fn visible(&self, [x, y, w, h]: [f32; 4]) -> bool {
@@ -98,12 +118,12 @@ impl<'a> WorldList<'a> {
             return;
         }
         self.sequence += 1;
-        let depth = self.layer - self.sequence as f32 * 0.000_001;
         self.draws.quads.push(Quad {
             rect,
             shape,
             color,
-            depth,
+            placement: self.placement,
+            bias: 0.000_08 + self.sequence as f32 * 0.000_000_4,
             unlit: self.unlit,
             transparent: color.a < 255 || additive,
             additive,
@@ -177,6 +197,20 @@ impl WorldInk for WorldList<'_> {
         self.solid([x, y, 1, 1], color);
     }
 
+    fn sprite_at_ground(
+        &mut self,
+        sprite: &Sprite,
+        position: (i32, i32),
+        ground_z: f32,
+        flip: bool,
+        alpha: u8,
+    ) {
+        let placement = self.placement;
+        self.placement = Placement::Billboard { z: ground_z };
+        self.sprite(sprite, position.0, position.1, flip, alpha);
+        self.placement = placement;
+    }
+
     fn set_pixel_blend(&mut self, x: i32, y: i32, color: Color) {
         self.set_pixel(x, y, color);
     }
@@ -201,6 +235,13 @@ impl WorldInk for WorldList<'_> {
             color,
             false,
         );
+    }
+
+    fn contact_shadow(&mut self, x: i32, y: i32, rx: i32, ry: i32, color: Color) {
+        let placement = self.placement;
+        self.placement = Placement::Ground;
+        self.draw_ellipse(x, y, rx, ry, color);
+        self.placement = placement;
     }
 
     fn draw_circle(&mut self, x: i32, y: i32, r: i32, color: Color, filled: bool) {

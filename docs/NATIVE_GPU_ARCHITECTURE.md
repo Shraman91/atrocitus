@@ -16,3 +16,9 @@ At the reference 160×100 logical view, Low renders the world at 320×200, Mediu
 Device resources, scene targets, and swapchain configuration have distinct lifetimes. Buffers grow to accommodate visible work and then reuse capacity. The presenter rebuilds the color and bloom targets when the internal dimensions or pipeline format change. Native depth depends only on internal dimensions. Timestamp queries are optional and read back asynchronously. Offscreen samples and limits are recorded in the [performance report](PERFORMANCE_REPORT.md).
 
 The [approved Phase 1 gate](ASCENSION_PLAN.md#phase-1-acceptance-tests) describes fallback, upload, projection, and frame-equivalence checks.
+
+## Phase 2 mesh submission
+
+Scenes can now supply an immutable visual mesh beside their quad and light lists. [The native mesh renderer](../src/engine/gpu/native_mesh.rs) caches indexed geometry by terrain generation, culls projected piece bounds, and batches contiguous visible ranges with the same coverage mode. A world-space material shader samples the room's ground texture and a small atlas for architecture. It runs in the native color and depth pass before billboards. The F10 overlay shows visible parts, submitted triangles, and geometry upload bytes.
+
+Only the Chapel supplies geometry at this stage. The [projection and footprint rules](HD2D_RENDER_PIPELINE.md#phase-2-chapel-geometry) keep physical rendering coordinates independent of simulation and asset persistence.

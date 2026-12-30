@@ -93,6 +93,12 @@ Start with the **Desecrated Chapel**. Its player, enemy, props, emissive gate, a
 - Run the three mandated terminal grid sizes and exercise native resize, minimize/restore, fullscreen, and fallback reporting. Use compatible hardware or offscreen adapters as available, with explicit evidence for each. Check emissive edges, depth/alpha ordering, text layers, visual comparison frames, and preview cutouts.
 - Pass terminal and GPU check/test/Clippy/release matrices. Keep default dependencies GPU-free, retain save/editor/mod compatibility, and capture a side-by-side visual fixture from each active renderer.
 
+## Phase 2 approved Chapel geometry
+
+Use the existing Chapel prop anchors and room dimensions to build indexed geometry. Keep the existing ground art and routes as texture data across 64-unit chunks. Use textured height-bearing masonry, furniture, and retaining walls in the existing footprints. Shade meshes with face normals. Place paper sprites on upright world-space planes with their existing projected foot pivots and use the same depth buffer as the meshes. Compensate the 52-degree orthographic projection so the ground plane keeps the same scale and aim mapping.
+
+The primary risks are altered route cues, sprite clipping, foreground obstruction, texture seams, and excess per-frame GPU traffic. The gates are a fixed-step replay across render paths, a pixel-level GPU test of wall occlusion and foreground fading, stable texture and mesh residency after warm-up, comparison captures of the Chapel, and independent terminal and GPU builds. The first geometry rollout is scoped to the Chapel. Other regions and the boss perspective keep their existing presentation paths.
+
 ## Later dependencies and gates
 
 | Phase | Depends on | Gate |

@@ -21,3 +21,13 @@ The terminal release passed Windows ConPTY smoke tests at 120×40, 160×50, and 
 The GPU test read back a second physical size at 1024×720 with integer letterboxing and a changed internal scene resolution. It verified matching logical pointer coordinates, letterbox clamping, and reuse of terrain and atlas assets.
 
 A separate Windows smoke test launched the actual GPU game on an isolated desktop. It entered the Chapel from a fixture save, resized the client area from 1280×800 to 1009×682, minimized and restored, entered 1536×864 borderless fullscreen, and returned to the prior client size. After each change, opening the map presented legacy mode and closing it returned to native Chapel rendering. Live DPI changes and other operating systems remain unverified.
+
+## Phase 2 Chapel geometry
+
+The same Chapel gameplay fixture captured indexed geometry in both the courtyard and nave at 1280×800. The nave shows the extruded limestone arch openings and pew seats and backs. Meshes retain the Chapel route and sprite scale. The courtyard remains dim near spawn. [Phase 1 nave](ascension-phase-1/chapel-nave-native.png) · [Phase 2 nave](ascension-phase-2/chapel-nave.png) · [Phase 2 courtyard](ascension-phase-2/chapel-courtyard.png)
+
+An offscreen GPU pixel test places an upright sprite behind a raised wall. It checks that the head remains visible, the wall occludes the feet, and the foreground coverage reveals the silhouette when the player is obstructed. The fixed-step Chapel fixture also compares world positions, combat timers, aim, enemies, and save payload across terminal, legacy GPU, and native rendering.
+
+The Phase 2 terminal release passed the same Windows ConPTY sequence at 120×40, 160×50, and 200×60. Each session entered the Chapel, opened the pause menu, returned to the title, and exited with TrueColor output and alternate-screen restoration.
+
+The optimized Phase 2 GPU build passed the isolated Windows window probe. Native Chapel presentation recovered after resize, minimize and restore, borderless fullscreen, and return to windowed mode. The map overlay presented through legacy GPU and returned to native after each transition. Cross-platform and mixed-DPI presentation remain unverified.

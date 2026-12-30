@@ -16,6 +16,16 @@ cargo run --release --features gpu -- --renderer gpu --gpu-pipeline legacy
 cargo run --release -- --renderer terminal
 ```
 
-Enter the Chapel through the Gate of Trials in the Ashen Colosseum or continue a Chapel save. F10 displays the active pipeline and diagnostics. Phase 2 awaits approval.
+Enter the Chapel through the Gate of Trials in the Ashen Colosseum or continue a Chapel save. F10 displays the active pipeline and diagnostics.
 
 Windows verification passed workspace checks, strict Clippy, and release builds in both feature configurations. The terminal workspace passed 116 tests and the GPU workspace passed 122 tests, with one benchmark ignored in each. The terminal build's normal dependency tree contains neither wgpu nor winit. The existing repository-wide formatting check still reports pre-existing drift.
+
+## Phase 2 — HD-2D geometry and world rendering
+
+The native Chapel now draws indexed floor chunks, pointed arches, pews, an altar with steps, broken columns, graves, rubble, and perimeter retaining walls. The mesh and billboard passes share depth. The new geometry uses the existing layout, simulated positions, and collision. The render architecture, capture comparison, and measured GPU workloads are documented below.
+
+- [World coordinates, anchors, and mesh lifecycle](HD2D_RENDER_PIPELINE.md#phase-2-chapel-geometry)
+- [Native Chapel screenshots and depth verification](VISUAL_QA_REPORT.md#phase-2-chapel-geometry)
+- [GPU geometry workload and timings](PERFORMANCE_REPORT.md#phase-2-chapel-geometry)
+
+Windows verification passed workspace checks, strict Clippy, independent release builds, and 116 terminal plus 122 GPU workspace tests. The Phase 2 terminal release passed all three required grid sizes through ConPTY. The repository-wide formatter reports the same 64 paths as the Phase 1 baseline. Phase 3 awaits approval.

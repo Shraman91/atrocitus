@@ -200,6 +200,10 @@ impl GpuApp {
                         let stats = previous_stats;
                         let geometry =
                             format!("Sprites {} / draws {}", stats.sprites, stats.draw_calls);
+                        let meshes = format!(
+                            "Mesh parts {} / tris {}",
+                            stats.mesh_pieces, stats.mesh_triangles
+                        );
                         let upload = format!(
                             "Instances {} B / frame {} B",
                             stats.instance_bytes, pipeline.scene_upload_bytes
@@ -213,6 +217,7 @@ impl GpuApp {
                             acquire_ms, self.present_ms
                         );
                         let build = format!("Depth target rebuilds {}", stats.target_rebuilds);
+                        let mesh_upload = format!("Mesh upload {} B", stats.mesh_bytes);
                         let gpu_times = pipeline.pass_times().map_or_else(
                             || "GPU timestamps pending/unavailable".to_owned(),
                             |times| {
@@ -227,7 +232,16 @@ impl GpuApp {
                             "gpu:native",
                             self.quality.as_str(),
                             self.time.current_fps,
-                            &[&geometry, &upload, &resources, &surface, &build, &gpu_times],
+                            &[
+                                &geometry,
+                                &meshes,
+                                &upload,
+                                &resources,
+                                &mesh_upload,
+                                &surface,
+                                &build,
+                                &gpu_times,
+                            ],
                         );
                     } else if self.debug_layout {
                         draw_fps(&mut self.ui, self.time.current_fps);

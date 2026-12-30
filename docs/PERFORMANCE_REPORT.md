@@ -18,3 +18,16 @@ Windows, Intel Iris Xe, Vulkan. The debug offscreen test used a 480×300 world i
 | GPU composite and glyphs | 0.472 ms | 0.703 ms | 0.703 ms |
 
 The GPU rows use periodic device timestamp samples. The CPU row measures extraction only. The test does not measure VSync pacing or live desktop presentation. F10 shows CPU acquire and present-call timings in the window runner and the GPU world, bloom, and composite pass timings on supported devices.
+
+## Phase 2 Chapel geometry
+
+The Phase 2 offscreen trace ran on the same Iris Xe Vulkan adapter, with a 480×300 world target and a 1280×800 output. This sample submitted 366 mesh triangles in 12 visible pieces, 10 sprite instances, and 12 total world draw calls. The first frame initialized 604,360 bytes of vertex and index buffers. After warm-up, 300 frames submitted 3,552 instance bytes per frame with zero new mesh, atlas, terrain, or complete world image uploads.
+
+| Measurement | p50 | p95 | p99 |
+|---|---:|---:|---:|
+| CPU scene extraction | 0.352 ms | 0.555 ms | 1.316 ms |
+| GPU world pass | 0.600 ms | 0.603 ms | 1.844 ms |
+| GPU bloom passes | 0.367 ms | 1.160 ms | 1.184 ms |
+| GPU composite and glyphs | 0.702 ms | 0.714 ms | 0.723 ms |
+
+These debug-build samples record the offscreen workload while the workspace verification matrix was running. Interactive frame pacing remains unmeasured. The capture uses `native_chapel_draws_without_software_raster_and_keeps_resident_assets` with `ATROCITUS_ASCENSION_CAPTURE_DIR` set to the image output directory.

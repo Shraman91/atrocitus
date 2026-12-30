@@ -125,17 +125,24 @@ fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
         assert_eq!(presenter.scene_upload_bytes, 0);
         let stats = native.stats;
         assert!(stats.sprites > 0 && stats.draw_calls >= 2 && stats.instance_bytes > 0);
+        assert!(stats.mesh_pieces > 0 && stats.mesh_triangles >= 24);
         if frame == 0 {
-            assert!(stats.atlas_bytes > 0 && stats.terrain_bytes > 0 && stats.target_rebuilds == 1);
+            assert!(
+                stats.atlas_bytes > 0
+                    && stats.terrain_bytes > 0
+                    && stats.mesh_bytes > 0
+                    && stats.target_rebuilds == 1
+            );
             println!("Initial native resources: {stats:?}");
         } else {
             assert_eq!(
                 (
                     stats.atlas_bytes,
                     stats.terrain_bytes,
+                    stats.mesh_bytes,
                     stats.target_rebuilds
                 ),
-                (0, 0, 0)
+                (0, 0, 0, 0)
             );
             cpu_ms.push(extraction);
         }
@@ -337,7 +344,143 @@ fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
         )
         .unwrap();
     }
+    verify_mesh_occlusion(&device, &queue, &bank);
     assert!(pollster::block_on(validation.pop()).is_none());
+}
+
+#[derive(Clone)]
+struct OcclusionFixture {
+    mesh: Rc<crate::engine::world_mesh::WorldMesh>,
+    sprite: crate::assets::sprites::Sprite,
+    ground: Vec<crate::engine::Color>,
+    player_anchor: [f32; 2],
+}
+
+impl Scene for OcclusionFixture {
+    fn update(&mut self, _: f32, _: &InputState, _: &SpriteBank) -> crate::scenes::SceneTransition {
+        crate::scenes::SceneTransition::None
+    }
+
+    fn render(&self, _: &mut Framebuffer, _: &mut UiCanvas, _: &SpriteBank) {
+        panic!("mesh fixture attempted software world rasterization");
+    }
+
+    fn world_view<'a>(
+        &'a self,
+        _: &SpriteBank,
+        _: &mut UiCanvas,
+        list: &mut crate::engine::world_scene::WorldList<'_>,
+    ) -> Option<crate::engine::world_scene::WorldView<'a>> {
+        use crate::engine::world_ink::WorldInk;
+        use crate::engine::world_scene::{Ground, WorldView};
+        list.camera = [0.0, 0.0, 160.0, 100.0];
+        list.billboard(60.0);
+        list.sprite(&self.sprite, 70, 35, false, 255);
+        Some(WorldView {
+            camera: list.camera,
+            mesh: &self.mesh,
+            player_anchor: self.player_anchor,
+            ground: Ground {
+                generation: u64::MAX,
+                size: [160, 100],
+                pixels: &self.ground,
+            },
+            ambient: crate::engine::Color::WHITE,
+            time: 11.0,
+            fade: 0.0,
+            corruption: 0.0,
+            flash: 0.0,
+        })
+    }
+}
+
+fn verify_mesh_occlusion(device: &wgpu::Device, queue: &wgpu::Queue, bank: &SpriteBank) {
+    use crate::engine::Color;
+    use crate::engine::world_mesh::{Material, WorldMesh};
+
+    let mut mesh = WorldMesh::default();
+    mesh.piece(false, |mesh| {
+        mesh.face(
+            [
+                [0., 0., 0.],
+                [0., 0., 100.],
+                [160., 0., 100.],
+                [160., 0., 0.],
+            ],
+            [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
+            Material::Ground,
+            Color::WHITE,
+        )
+    });
+    mesh.piece(true, |mesh| {
+        mesh.prism(
+            [72.0, 0.0, 64.0],
+            [88.0, 18.0, 66.0],
+            Material::Limestone,
+            Color::rgb(0, 255, 0),
+        )
+    });
+    let mut sprite = crate::assets::sprites::Sprite::new(20, 25);
+    sprite.pixels.fill(Color::rgb(255, 0, 0));
+    let fixture = OcclusionFixture {
+        mesh: Rc::new(mesh),
+        sprite,
+        ground: vec![Color::rgb(0, 0, 100); 160 * 100],
+        player_anchor: [5.0, 5.0],
+    };
+    let target = new_target(device, 256, 160, wgpu::TextureFormat::Rgba8Unorm);
+    let color = target.create_view(&Default::default());
+    let mut presenter = GpuPipeline::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
+    let mut renderer = NativeGpu::new(device, queue);
+    let viewport = ViewportRect::fit(256, 160, 160., 100., false);
+    let fx = QualityPreset::Low.post_process_config();
+    let draw = |fixture, renderer: &mut NativeGpu, presenter: &mut GpuPipeline| {
+        let scenes = SceneManager::new(Box::new(fixture));
+        let mut ui = UiCanvas::new(160, 50);
+        let world = renderer
+            .extract(queue, &scenes, bank, &mut ui, &InputState::new(), 11.0)
+            .unwrap()
+            .unwrap();
+        presenter
+            .render_native(
+                device,
+                queue,
+                &color,
+                (256, 160),
+                viewport,
+                &world,
+                renderer,
+                &ui,
+                fx,
+                0.,
+                0.,
+                2,
+            )
+            .unwrap();
+        capture(device, queue, &target, 256, 160)
+    };
+    let faded_fixture = OcclusionFixture {
+        player_anchor: [80., 60.],
+        ..fixture.clone()
+    };
+    let opaque = draw(fixture, &mut renderer, &mut presenter);
+    let offset = |x: usize, y: usize| 4 * ((y * 16 / 10) * 256 + x * 16 / 10);
+    let head = offset(80, 40);
+    let hidden_feet = offset(80, 54);
+    assert!(
+        opaque[head] > 180 && opaque[head + 1] < 30,
+        "upright sprite head should be above wall"
+    );
+    assert!(
+        opaque[hidden_feet] < 30 && opaque[hidden_feet + 1] > 55,
+        "mesh must occlude sprite feet"
+    );
+    assert!(faded_fixture.mesh.pieces[1].obstructs(faded_fixture.player_anchor));
+    let faded = draw(faded_fixture, &mut renderer, &mut presenter);
+    assert!(
+        (74..86).any(|x| (53..58).any(|y| faded[offset(x, y)] > 180)),
+        "foreground obstruction fade must reveal the sprite"
+    );
 }
 
 fn percentile_summary(mut values: Vec<f64>) -> [f64; 3] {

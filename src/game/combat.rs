@@ -174,7 +174,7 @@ impl Projectile {
             let lob_y = sy - arc_height;
 
             // Shadow on ground
-            fb.draw_ellipse(sx, ground_y, 3, 2, Color::rgba(0, 0, 0, 100));
+            fb.contact_shadow(sx, ground_y, 3, 2, Color::rgba(0, 0, 0, 100));
             // Flying vial
             fb.draw_circle(sx, lob_y, self.radius.round() as i32, self.color, true);
             fb.set_pixel(sx, lob_y, Color::rgb(220, 255, 120));

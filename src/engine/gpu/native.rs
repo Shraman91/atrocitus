@@ -1,16 +1,20 @@
+use super::native_mesh::MeshGpu;
 use super::world_atlas::{AtlasWriter, WorldAtlas, extent, upload};
 use crate::assets::SpriteBank;
 use crate::engine::Color;
 use crate::engine::cursor::{CursorRenderer, CursorStyle};
 use crate::engine::input::InputState;
-use crate::engine::world_scene::{Ground, Quad, Shape, WorldDraws, WorldList, WorldView};
+use crate::engine::world_mesh::{CameraDepth, HEIGHT_TO_SCREEN};
+use crate::engine::world_scene::{
+    Ground, Placement, Quad, Shape, WorldDraws, WorldList, WorldView,
+};
 use crate::scenes::SceneManager;
 use crate::ui::UiCanvas;
 use bytemuck::{Pod, Zeroable};
 use std::ops::Range;
 
 pub(super) const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(super) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const MAX_LIGHTS: usize = 24;
 
 #[repr(C)]
@@ -21,6 +25,7 @@ struct Instance {
     tint: [f32; 4],
     mode: [f32; 4],
     shape: [f32; 4],
+    placement: [f32; 4],
 }
 
 #[repr(C)]
@@ -28,6 +33,7 @@ struct Instance {
 struct Uniforms {
     camera: [f32; 4],
     ambient: [f32; 4],
+    projection: [f32; 4],
     time_and_light_count: [f32; 4],
     lights: [[[f32; 4]; 2]; MAX_LIGHTS],
 }
@@ -39,6 +45,9 @@ pub(super) struct NativeStats {
     pub instance_bytes: usize,
     pub atlas_bytes: usize,
     pub terrain_bytes: usize,
+    pub mesh_bytes: usize,
+    pub mesh_triangles: usize,
+    pub mesh_pieces: usize,
     pub target_rebuilds: usize,
 }
 
@@ -56,6 +65,7 @@ struct Target {
 
 pub(super) struct NativeGpu {
     atlas: WorldAtlas,
+    mesh: MeshGpu,
     draws: WorldDraws,
     uniform: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
@@ -117,6 +127,7 @@ impl NativeGpu {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
                     count: None,
                 },
+                texture_slot(6),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -136,7 +147,7 @@ impl NativeGpu {
                         array_stride: std::mem::size_of::<Instance>() as u64,
                         step_mode: wgpu::VertexStepMode::Instance,
                         attributes: &wgpu::vertex_attr_array![
-                            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
+                            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4
                         ],
                     })],
                 },
@@ -181,6 +192,7 @@ impl NativeGpu {
         upload(queue, &neutral, [0, 0], [1, 1], 4, &[128, 128, 255, 255]);
         Self {
             atlas,
+            mesh: MeshGpu::new(device, queue, &pipeline_layout, &shader),
             draws: WorldDraws::default(),
             uniform: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("native-world-uniforms"),
@@ -227,7 +239,7 @@ impl NativeGpu {
             return Ok(None);
         };
         let [x, y, w, h] = world.camera.map(|v| v as i32);
-        list.layer(0.02, true);
+        list.overlay(0.02);
         CursorRenderer::draw_world(
             &mut list,
             (w, h),
@@ -252,6 +264,10 @@ impl NativeGpu {
         size: [u32; 2],
     ) -> Result<(), &'static str> {
         self.ensure_ground(device, queue, &view.ground)?;
+        let mesh_stats = self.mesh.prepare(device, view)?;
+        self.stats.mesh_bytes = mesh_stats.bytes;
+        self.stats.mesh_triangles = mesh_stats.triangles;
+        self.stats.mesh_pieces = mesh_stats.pieces;
         if self.depth.as_ref().is_none_or(|depth| depth.size != size) {
             let texture = texture(
                 device,
@@ -269,6 +285,8 @@ impl NativeGpu {
 
         let mut uniforms = Uniforms::zeroed();
         uniforms.camera = view.camera;
+        let depth = CameraDepth::for_ground(view.ground.size[1]);
+        uniforms.projection = [HEIGHT_TO_SCREEN, depth.far, depth.span, 0.0];
         // The lighting values here are multipliers, independent of display transfer.
         uniforms.ambient = [
             view.ambient.r.max(76) as f32 / 255.0,
@@ -309,20 +327,8 @@ impl NativeGpu {
         self.instances.clear();
         self.alpha.clear();
         self.batches.clear();
-        self.instances.push(Instance {
-            rect: [
-                0.0,
-                0.0,
-                view.ground.size[0] as f32,
-                view.ground.size[1] as f32,
-            ],
-            uv: [0.0, 0.0, 1.0, 1.0],
-            tint: [1.0; 4],
-            mode: [1.0, 0.995, 0.0, 0.0],
-            shape: [0.0; 4],
-        });
         for quad in &self.draws.quads {
-            let (mut instance, edge) = instance(quad, &self.atlas);
+            let (mut instance, edge) = instance(quad, &self.atlas, depth);
             if matches!(quad.shape, Shape::Image(..)) {
                 self.stats.sprites += 1;
             }
@@ -341,8 +347,10 @@ impl NativeGpu {
                 ));
             }
         }
-        self.batches
-            .push((DrawMode::Cutout, 0..self.instances.len() as u32));
+        if !self.instances.is_empty() {
+            self.batches
+                .push((DrawMode::Cutout, 0..self.instances.len() as u32));
+        }
         self.alpha
             .sort_by(|a, b| b.0.mode[1].total_cmp(&a.0.mode[1]));
         for &(instance, mode) in &self.alpha {
@@ -361,9 +369,11 @@ impl NativeGpu {
             self.buffer = instance_buffer(device, self.capacity);
         }
         let bytes = bytemuck::cast_slice(&self.instances);
-        queue.write_buffer(&self.buffer, 0, bytes);
+        if !bytes.is_empty() {
+            queue.write_buffer(&self.buffer, 0, bytes);
+        }
         self.stats.instance_bytes = bytes.len();
-        self.stats.draw_calls = self.batches.len();
+        self.stats.draw_calls = mesh_stats.draws + self.batches.len();
         Ok(())
     }
 
@@ -415,6 +425,7 @@ impl NativeGpu {
                 tex(2, &emissive),
                 tex(3, &self.neutral_normal),
                 tex(4, &ground_view),
+                tex(6, &self.mesh.atlas_view),
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
@@ -470,6 +481,7 @@ impl NativeGpu {
                 .expect("native terrain binding prepared"),
             &[],
         );
+        self.mesh.draw(&mut pass);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         for (mode, range) in &self.batches {
             pass.set_pipeline(match mode {
@@ -482,7 +494,7 @@ impl NativeGpu {
     }
 }
 
-fn instance(quad: &Quad, atlas: &WorldAtlas) -> (Instance, bool) {
+fn instance(quad: &Quad, atlas: &WorldAtlas, depth: CameraDepth) -> (Instance, bool) {
     let mut uv = [0.0, 0.0, 1.0, 1.0];
     let mut shape = [0.0; 4];
     let mut edge = false;
@@ -508,6 +520,16 @@ fn instance(quad: &Quad, atlas: &WorldAtlas) -> (Instance, bool) {
         }
         Shape::GateMist => 6.0,
     };
+    // Alpha batches sort by projected center. Opaque pixels use exact vertex depth.
+    let center = quad.rect[1] + quad.rect[3] * 0.5;
+    let (placement, sort_depth) = match quad.placement {
+        Placement::Ground => ([0.0, 0.0, quad.bias, 0.0], depth.of(0.0, center)),
+        Placement::Billboard { z } => (
+            [1.0, z, quad.bias, 0.0],
+            depth.of(((z - center) / HEIGHT_TO_SCREEN).max(0.0), z.max(center)),
+        ),
+        Placement::Overlay { depth } => ([2.0, depth, quad.bias, 0.0], depth),
+    };
     (
         Instance {
             rect: quad.rect,
@@ -515,7 +537,7 @@ fn instance(quad: &Quad, atlas: &WorldAtlas) -> (Instance, bool) {
             tint: linear(quad.color),
             mode: [
                 kind,
-                quad.depth,
+                sort_depth - quad.bias,
                 if quad.unlit || quad.additive {
                     1.0
                 } else {
@@ -524,12 +546,13 @@ fn instance(quad: &Quad, atlas: &WorldAtlas) -> (Instance, bool) {
                 0.0,
             ],
             shape,
+            placement,
         },
         edge,
     )
 }
 
-fn linear(color: Color) -> [f32; 4] {
+pub(super) fn linear(color: Color) -> [f32; 4] {
     let convert = |v: u8| {
         let c = v as f32 / 255.0;
         if c <= 0.04045 {

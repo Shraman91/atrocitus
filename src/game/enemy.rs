@@ -858,7 +858,7 @@ impl Enemy {
         let (x, y) = (self.x.round() as i32, self.y.round() as i32);
         let py = y - self.z.round() as i32;
         let (rx, ry, shadow) = self.shadow_ink();
-        draws.draw_ellipse(x, y, rx, ry, shadow);
+        draws.contact_shadow(x, y, rx, ry, shadow);
         let Some(sprite) = self.sprite(bank) else {
             return;
         };

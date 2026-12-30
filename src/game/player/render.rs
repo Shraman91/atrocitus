@@ -38,7 +38,7 @@ impl Player {
         // Contact shadow
         let shadow_cx = draw_x + 9;
         let shadow_cy = draw_y + 28;
-        fb.draw_ellipse(shadow_cx, shadow_cy, 7, 3, Color::rgba(5, 6, 12, 140));
+        fb.contact_shadow(shadow_cx, shadow_cy, 7, 3, Color::rgba(5, 6, 12, 140));
 
         let (draw_dir, draw_flip) = if view_yaw.abs() > 0.001 {
             direction_from_angle(wrap_angle(self.facing_angle - view_yaw))
@@ -76,7 +76,7 @@ impl Player {
             };
             let body = &bank.body_roll[g_dir_idx][2];
             let alpha = (glife * 110.0).clamp(0.0, 255.0) as u8;
-            fb.sprite(body, g_sx, g_sy, gflip, alpha);
+            fb.sprite_at_ground(body, (g_sx, g_sy), gy.round(), gflip, alpha);
         }
 
         let dir_idx = match draw_dir {

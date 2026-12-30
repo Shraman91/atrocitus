@@ -5,6 +5,7 @@ mod device;
 pub mod glyph_atlas;
 mod input_winit;
 mod native;
+mod native_mesh;
 #[cfg(test)]
 mod native_tests;
 mod pipeline;

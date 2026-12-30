@@ -1,5 +1,7 @@
 mod arena;
 mod arena_view;
+#[cfg(feature = "gpu")]
+mod chapel_mesh;
 mod checkpoint;
 #[cfg(feature = "gpu")]
 mod native;
@@ -73,6 +75,8 @@ pub struct ForestScene {
     world: World,
     #[cfg(feature = "gpu")]
     ground_generation: u64,
+    #[cfg(feature = "gpu")]
+    chapel_mesh: std::cell::OnceCell<crate::engine::world_mesh::WorldMesh>,
     player: Player,
     camera: Camera,
     bonfire: Option<Bonfire>,
@@ -186,6 +190,8 @@ impl ForestScene {
             world,
             #[cfg(feature = "gpu")]
             ground_generation: native::next_ground_generation(),
+            #[cfg(feature = "gpu")]
+            chapel_mesh: std::cell::OnceCell::new(),
             player,
             camera,
             bonfire,
@@ -299,6 +305,7 @@ impl ForestScene {
         #[cfg(feature = "gpu")]
         {
             self.ground_generation = native::next_ground_generation();
+            self.chapel_mesh.take();
         }
         self.spatial_hash = SpatialHash::with_bounds(self.world.width as f32, self.world.height as f32);
         self.lighting = Self::lighting_for(&part_cfg);
