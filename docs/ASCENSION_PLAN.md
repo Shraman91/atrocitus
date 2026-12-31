@@ -117,6 +117,12 @@ Use the existing forward world pass for material response, fog, and reflections.
 
 The visual risks are shadow acne, detached contact shadows, fog obscuring warning shapes, muted character contrast, and liquid highlights overpowering nearby objects. The workload risks are per-frame static uploads and shadow processing on Low. Verify visible mesh and sprite occlusion, changes to puddle highlights, residency, all existing projection and combat tests, matched quality captures, independent release builds, and measured GPU pass costs.
 
+## Phase 6 approved environmental overhaul
+
+Keep the existing area files authoritative for footprints, travel, landmarks and encounters. Add deterministic surface details to the shared terrain and use the existing prop anchors for original seasonal vegetation, worn masonry and heraldry. Extend native submission to the hub and both wooded regions. Add depth-bearing architecture to the hub, reflective water to Gloomwood and layered ramparts to the Keep. Retain the software views and the existing viewport transforms. [Terrain art](../src/game/world/scenery.rs) · [Regional geometry](../src/scenes/environment_mesh.rs)
+
+The principal risks are obscured actors, mismatch between visible and walkable ground, visual clutter over warnings, and resource churn while crossing regions. Verify authored travel routes and old checkpoints, the Greatwood camera and targeting, all five regional render paths, and representative gameplay frames in both editions.
+
 ## Later dependencies and gates
 
 | Phase | Depends on | Gate |

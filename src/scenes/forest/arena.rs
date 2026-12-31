@@ -1125,9 +1125,9 @@ impl ForestScene {
                 );
             } else {
                 let p = &self.world.props[i];
-                let sprite =
-                    self.world
-                        .get_prop_sprite(bank, p.sprite_index, (self.time * 2.) as usize);
+                let sprite = self
+                    .world
+                    .get_prop_sprite(bank, p, (self.time * 2.) as usize);
                 let (x, y, k) = view.project(p.x as f32, p.base_y as f32);
                 billboard(
                     fb,
@@ -1274,6 +1274,12 @@ fn rampart(x: f32, height: f32, center: f32) -> Color {
             return Color::rgb(117, 119, 136);
         }
         return Color::rgb(42, 53, 77);
+    }
+    if (51. ..52.3).contains(&height) || (14. ..15.).contains(&height) {
+        return Color::rgb(117, 104, 120);
+    }
+    if bay.abs() > 13.0 && bay.abs() < 16.0 && (19. ..43.).contains(&height) {
+        return Color::rgb(75, 64, 84);
     }
     let course = (height / 6.).floor();
     let block = (x + course * 7.).rem_euclid(14.);

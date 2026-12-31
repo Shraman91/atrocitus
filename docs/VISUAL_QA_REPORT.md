@@ -76,3 +76,30 @@ The Greatwood fixture shows the same shadow direction during the perspective tra
 The optimized terminal release passed Windows ConPTY playback at 120×40, 160×50 and 200×60. The smoke fixture loaded the Keep, opened pause, restored the alternate screen and exited cleanly at each size. Dedicated terminal emulator and non-Windows display checks remain open.
 
 The optimized GPU release presented the native Keep after resize, minimize and restore, fullscreen, and return to windowed mode. Opening and closing the map after each display change verified the transition to the overlay renderer and back to native lighting.
+
+## Phase 6 regional scenery
+
+The native comparison uses actual 1280×800 framebuffer readbacks from the regional gameplay fixtures. The terminal images replay the corresponding game's ANSI output at 160×50 using 8×16 cells. The Phase 0 reference frames use earlier camera positions. Compare region identity, path contrast, prop scale and character visibility across each row.
+
+| Region | Phase 0 reference | Phase 6 native GPU | Phase 6 terminal |
+|---|---|---|---|
+| Ashen Colosseum | [Before](ascension-baseline/captures/ashen-colosseum.png) | [Native](ascension-phase-6/ashen-colosseum-native.png) | [Terminal](ascension-phase-6/ashen-colosseum-terminal.png) |
+| Desecrated Chapel | [Before](ascension-baseline/captures/desecrated-chapel.png) | [Native](ascension-phase-6/desecrated-chapel-native.png) | [Terminal](ascension-phase-6/desecrated-chapel-terminal.png) |
+| Autumnal Woods | [Before](ascension-baseline/captures/autumnal-woods.png) | [Native](ascension-phase-6/autumnal-woods-native.png) | [Terminal](ascension-phase-6/autumnal-woods-terminal.png) |
+| Gloomwood Deep | [Before](ascension-baseline/captures/gloomwood-deep.png) | [Native](ascension-phase-6/gloomwood-deep-native.png) | [Terminal](ascension-phase-6/gloomwood-deep-terminal.png) |
+| Dread Keep | [Before](ascension-baseline/captures/dread-keep.png) | [Native](ascension-phase-6/dread-keep-native.png) | [Terminal](ascension-phase-6/dread-keep-terminal.png) |
+
+The Colosseum fixtures show the stations around the central ring. Chapel and both woods fixtures show the contrast between marked routes and nearby scenery. The Keep encounter capture shows the layered ramparts and crimson banners from the boss perspective while the arena floor remains visible. [Greatwood perspective](ascension-phase-6/greatwood-perspective-native.png)
+
+The final review checked the Autumn canopy against nearby skeletons, the Gloomwood pool against the trail, and the Chapel altar against the nave opening. In the terminal frames, deep shadows compress foliage and masonry detail while the path edges and emissive accents remain visible.
+
+The terminal release validated the bundled mantle art and passed Windows ConPTY playback at 120×40, 160×50, and 200×60. The route, checkpoint, boss timing, and projection suites passed. The five-region GPU fixture verified both presentations for each room.
+
+The optimized GPU release passed live Windows display checks in Dread Keep and Gloomwood Deep. Both recovered after a resize from 1280×800 to 1009×682, minimize and restore, fullscreen at 1536×864, and return to windowed mode. Each display change was followed by opening and closing the map to verify native scene recovery. Dedicated terminal emulators and non-Windows displays remain open.
+
+To regenerate the regional GPU frames and ANSI streams from the gameplay fixture, run this from PowerShell in the repository root.
+
+```powershell
+$env:ATROCITUS_ASCENSION_REGION_CAPTURE_DIR = 'target/ascension-region-captures'
+cargo test --features gpu every_existing_region_submits_native_scenery_and_renders_in_terminal -- --nocapture
+```

@@ -130,7 +130,11 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
         if zone > 0.0 {
             let luma = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
             let shadows = 1.0 - smoothstep(0.06, 0.45, luma);
-            let grade = select(vec3<f32>(0.94, 1.00, 1.07), vec3<f32>(1.02, 0.95, 1.06), zone > 1.5);
+            let colors = array<vec3<f32>, 5>(
+                vec3(0.94, 1.00, 1.07), vec3(1.02, 0.95, 1.06), vec3(1.06, 0.98, 0.96),
+                vec3(1.08, 0.98, 0.87), vec3(0.88, 1.055, 1.08),
+            );
+            let grade = colors[min(u32(zone) - 1u, 4u)];
             color *= mix(vec3<f32>(1.0), grade, shadows);
         }
     } else {

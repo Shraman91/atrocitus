@@ -41,6 +41,9 @@ use crate::ui::canvas::PanelStyle;
 use crate::ui::layout::Rect;
 use crate::ui::UiCanvas;
 
+#[cfg(feature = "gpu")]
+mod native;
+
 const PAUSE_ITEMS: [&str; 5] = ["RESUME", "ATTRIBUTES", "SETTINGS", "SAVE & MAIN MENU", "SAVE & QUIT"];
 
 enum RenderableItem<'a> {
@@ -54,6 +57,10 @@ enum RenderableItem<'a> {
 pub struct LobbyScene {
     pub world: World,
     pub player: Player,
+    #[cfg(feature = "gpu")]
+    ground_generation: u64,
+    #[cfg(feature = "gpu")]
+    native_mesh: std::cell::OnceCell<crate::engine::world_mesh::WorldMesh>,
     world_graph: WorldGraph,
     world_state: WorldState,
     bindings: KeyBindings,
@@ -139,10 +146,16 @@ impl LobbyScene {
 
         let camera = Camera::new(world.width as f32, world.height as f32, 120.0, 80.0);
         let bonfire = Bonfire::new(cx, cy);
-        let firekeeper = Npc::new(NpcKind::Firekeeper, cx + 24.0, cy - 6.0);
-        let blacksmith = Npc::new(NpcKind::Blacksmith, cx - 34.0, cy + 8.0);
-        let adventurer = Npc::new(NpcKind::UnknownAdventurer, cx - 22.0, cy - 26.0);
-        let witch = Npc::new(NpcKind::ShadyWitch, cx + 36.0, cy + 18.0);
+        let kinds = [
+            NpcKind::Firekeeper,
+            NpcKind::Blacksmith,
+            NpcKind::UnknownAdventurer,
+            NpcKind::ShadyWitch,
+        ];
+        let [firekeeper, blacksmith, adventurer, witch] = std::array::from_fn(|i| {
+            let (dx, dy) = crate::game::world::scenery::COLOSSEUM_STATIONS[i];
+            Npc::new(kinds[i], cx + dx, cy + dy)
+        });
         let map_grid = MapGrid::new(world.width, world.height);
         let inventory = save.inventory.unwrap_or_default();
 
@@ -161,6 +174,10 @@ impl LobbyScene {
         let spatial_hash = SpatialHash::with_bounds(world.width as f32, world.height as f32);
         Self {
             world,
+            #[cfg(feature = "gpu")]
+            ground_generation: crate::engine::world_scene::next_ground_generation(),
+            #[cfg(feature = "gpu")]
+            native_mesh: std::cell::OnceCell::new(),
             player,
             world_graph: WorldGraph::load(),
             world_state,
@@ -642,6 +659,16 @@ impl Scene for LobbyScene {
         SceneTransition::None
     }
 
+    #[cfg(feature = "gpu")]
+    fn world_view<'a>(
+        &'a self,
+        bank: &SpriteBank,
+        ui: &mut UiCanvas,
+        list: &mut crate::engine::world_scene::WorldList<'_>,
+    ) -> Option<crate::engine::world_scene::WorldView<'a>> {
+        self.extract_native(bank, ui, list)
+    }
+
     fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, bank: &SpriteBank) {
         let cam_x = self.camera.x.round() as i32;
         let cam_y = self.camera.y.round() as i32;
@@ -681,27 +708,8 @@ impl Scene for LobbyScene {
         render_queue.sort_by_key(|&(y, _)| y);
 
         // Precompute lights so sprites gain 1 px Fresnel-style rim highlights facing flames/torches.
-        let bonfire_light = self.bonfire.get_light();
-        let firekeeper_light = self.firekeeper.get_light(self.time);
-        let blacksmith_light = self.blacksmith.get_light(self.time);
-        let adventurer_light = self.adventurer.get_light(self.time);
-        let witch_light = self.witch.get_light(self.time);
-        let player_aura = crate::engine::lighting::PointLight {
-            x: self.player.x,
-            y: self.player.y - 10.0,
-            radius: 52.0,
-            intensity: 0.72,
-            color: Color::rgb(205, 222, 245),
-            flicker_amount: 0.02,
-        };
         let mut all_lights = Vec::with_capacity(6 + self.world.torch_lights.len());
-        all_lights.push(bonfire_light);
-        all_lights.push(firekeeper_light);
-        all_lights.push(blacksmith_light);
-        all_lights.push(adventurer_light);
-        all_lights.push(witch_light);
-        all_lights.push(player_aura);
-        all_lights.extend_from_slice(&self.world.torch_lights);
+        let bonfire_light = self.gather_lights(&mut all_lights);
 
         // Render Depth-Sorted Entities
         let mut glows = Vec::new();
@@ -709,7 +717,7 @@ impl Scene for LobbyScene {
         for (_, item) in render_queue {
             match item {
                 RenderableItem::Prop(p) => {
-                    let sprite = self.world.get_prop_sprite(bank, p.sprite_index, banner_frame);
+                    let sprite = self.world.get_prop_sprite(bank, p, banner_frame);
                     let sx = p.x - cam_x;
                     let sy = p.y - cam_y;
                     let alpha = if sprite.occludes_standing_entity(
@@ -901,12 +909,64 @@ impl Scene for LobbyScene {
             }
         }
 
-        // 11. NPC & World UI Prompts
-        let key = |action| self.bindings.key(action).label();
-        let interact_key = key(Action::Interact);
+        let interact_key = self.bindings.key(Action::Interact).label();
         self.bonfire.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y, &interact_key);
-        for npc in [&self.firekeeper, &self.blacksmith, &self.adventurer, &self.witch] {
-            npc.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y, self.last_mouse_world.0, self.last_mouse_world.1, &interact_key);
+        self.draw_prompts(fb, cam_x, cam_y, &interact_key);
+        self.render_hud(ui);
+    }
+}
+
+impl LobbyScene {
+    fn gather_lights(
+        &self,
+        lights: &mut Vec<crate::engine::lighting::PointLight>,
+    ) -> crate::engine::lighting::PointLight {
+        let bonfire_light = self.bonfire.get_light();
+        let firekeeper_light = self.firekeeper.get_light(self.time);
+        let blacksmith_light = self.blacksmith.get_light(self.time);
+        let adventurer_light = self.adventurer.get_light(self.time);
+        let witch_light = self.witch.get_light(self.time);
+        let player_aura = crate::engine::lighting::PointLight {
+            x: self.player.x,
+            y: self.player.y - 10.0,
+            radius: 52.0,
+            intensity: 0.72,
+            color: Color::rgb(205, 222, 245),
+            flicker_amount: 0.02,
+        };
+        lights.push(bonfire_light);
+        lights.push(firekeeper_light);
+        lights.push(blacksmith_light);
+        lights.push(adventurer_light);
+        lights.push(witch_light);
+        lights.push(player_aura);
+        lights.extend_from_slice(&self.world.torch_lights);
+        bonfire_light
+    }
+
+    fn draw_prompts(
+        &self,
+        fb: &mut impl crate::engine::world_ink::WorldInk,
+        cam_x: i32,
+        cam_y: i32,
+        interact_key: &str,
+    ) {
+        for npc in [
+            &self.firekeeper,
+            &self.blacksmith,
+            &self.adventurer,
+            &self.witch,
+        ] {
+            npc.draw_ui(
+                fb,
+                cam_x,
+                cam_y,
+                self.player.x,
+                self.player.y,
+                self.last_mouse_world.0,
+                self.last_mouse_world.1,
+                interact_key,
+            );
         }
 
         // Mage Corpse Siphon Prompt
@@ -919,7 +979,14 @@ impl Scene for LobbyScene {
                         let sy = (e.y - cam_y as f32).round() as i32;
                         let prompt = format!("[Hold {interact_key}] SIPHON CORPSE");
                         let w = TextRenderer::measure_width(&prompt, FontSize::Tiny3x5);
-                        TextRenderer::draw_text(fb, sx - w / 2, sy - 18, &prompt, FontSize::Tiny3x5, Palette::MAGE_CYAN);
+                        TextRenderer::draw_world(
+                            fb,
+                            sx - w / 2,
+                            sy - 18,
+                            &prompt,
+                            FontSize::Tiny3x5,
+                            Palette::MAGE_CYAN,
+                        );
                         break;
                     }
                 }
@@ -944,13 +1011,14 @@ impl Scene for LobbyScene {
             let by = gate_scr_y - 26;
             fb.draw_rect(bx - 2, by - 1, prompt_w + 4, 7, Palette::UI_PANEL_BG, true);
             fb.draw_rect(bx - 2, by - 1, prompt_w + 4, 7, Palette::UI_BORDER, false);
-            TextRenderer::draw_text(fb, bx, by, &prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
+            TextRenderer::draw_world(fb, bx, by, &prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
         }
 
-        // -------------------------------------------------------------
-        // 12. UiCanvas Overlaid HUD Elements (Crisp Real Characters)
-        // -------------------------------------------------------------
+    }
 
+    fn render_hud(&self, ui: &mut UiCanvas) {
+        let key = |action| self.bindings.key(action).label();
+        let interact_key = key(Action::Interact);
         // Area Banner "THE ASHEN COLOSSEUM"
         if self.area_banner_timer > 0.0 {
             ui.print_centered(2, "THE ASHEN COLOSSEUM", Palette::TEXT_BRIGHT, None);

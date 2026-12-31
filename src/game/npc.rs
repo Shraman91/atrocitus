@@ -141,6 +141,16 @@ impl Npc {
     }
 
     pub fn draw(&self, fb: &mut Framebuffer, bank: &SpriteBank, cam_x: i32, cam_y: i32) {
+        self.draw_world(fb, bank, cam_x, cam_y);
+    }
+
+    pub(crate) fn draw_world(
+        &self,
+        fb: &mut impl crate::engine::world_ink::WorldInk,
+        bank: &SpriteBank,
+        cam_x: i32,
+        cam_y: i32,
+    ) {
         let (sprite, draw_x, draw_y, shadow_rx) = match self.kind {
             NpcKind::Firekeeper => (
                 &bank.firekeeper_anim[self.anim_frame],
@@ -171,10 +181,10 @@ impl Npc {
         // Contact shadow ellipse under feet
         let foot_x = (self.x - cam_x as f32).round() as i32;
         let foot_y = (self.y - cam_y as f32).round() as i32;
-        fb.draw_ellipse(foot_x, foot_y, shadow_rx, 2, Color::rgba(4, 5, 10, 130));
+        fb.contact_shadow(foot_x, foot_y, shadow_rx, 2, Color::rgba(4, 5, 10, 130));
 
         // Draw character sprite
-        sprite.draw(fb, draw_x, draw_y, false);
+        fb.sprite(sprite, draw_x, draw_y, false, 255);
 
         // Overhead pulsing marker glyph
         let accent = self.accent_color();
@@ -188,9 +198,9 @@ impl Npc {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_ui(
+    pub(crate) fn draw_ui(
         &self,
-        fb: &mut Framebuffer,
+        fb: &mut impl crate::engine::world_ink::WorldInk,
         cam_x: i32,
         cam_y: i32,
         px: f32,
@@ -215,7 +225,7 @@ impl Npc {
 
             fb.draw_rect(bx - 3, by - 2, prompt_w + 6, 9, Palette::UI_PANEL_BG, true);
             fb.draw_rect(bx - 3, by - 2, prompt_w + 6, 9, self.accent_color(), false);
-            TextRenderer::draw_text(fb, bx, by, &prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
+            TextRenderer::draw_world(fb, bx, by, &prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
 
             // Nameplate above prompt if hovered
             if hovered {
@@ -224,7 +234,14 @@ impl Npc {
                 let nbx = scr_x - name_w / 2;
                 let nby = by - 8;
                 fb.draw_rect(nbx - 2, nby - 1, name_w + 4, 7, Palette::VOID_BLACK, true);
-                TextRenderer::draw_text(fb, nbx, nby, name, FontSize::Tiny3x5, self.accent_color());
+                TextRenderer::draw_world(
+                    fb,
+                    nbx,
+                    nby,
+                    name,
+                    FontSize::Tiny3x5,
+                    self.accent_color(),
+                );
             }
         }
     }

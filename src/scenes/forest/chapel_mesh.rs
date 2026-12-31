@@ -193,6 +193,40 @@ fn arch(mesh: &mut WorldMesh, left: f32, z: f32) {
         (6.4, 19.),
     ];
     let point = |(x, y): (f32, f32), depth| [center + x, y, z + depth];
+    if ((left as i32 + z as i32) / 10).rem_euclid(3) != 1 {
+        let pane = |x, y| point((x, y), 1.7);
+        for (shape, tint) in [
+            (
+                [
+                    pane(-4.9, 26.),
+                    pane(-1.8, 29.5),
+                    pane(-3.9, 33.),
+                    pane(-4.9, 26.),
+                ],
+                Color::rgb(174, 138, 201),
+            ),
+            (
+                [
+                    pane(3.5, 29.),
+                    pane(6.0, 25.),
+                    pane(4.4, 32.),
+                    pane(3.5, 29.),
+                ],
+                Color::rgb(123, 177, 200),
+            ),
+            (
+                [
+                    pane(-2.1, 34.),
+                    pane(1.4, 35.),
+                    pane(0., 37.4),
+                    pane(-2.1, 34.),
+                ],
+                Color::rgb(202, 159, 142),
+            ),
+        ] {
+            mesh.surface(shape, Material::Glass, tint);
+        }
+    }
     for i in 0..outer.len() - 1 {
         let (a, b, c, d) = (outer[i], outer[i + 1], inner[i + 1], inner[i]);
         let back = -3.4;

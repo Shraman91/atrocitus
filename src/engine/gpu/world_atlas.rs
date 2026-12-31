@@ -7,6 +7,7 @@ const PAD: u32 = 1;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum ImageKey {
     BankSprite(usize),
+    Glow(usize),
     Mantle(usize),
     GridFrame(&'static str, usize),
     EncounterFrame(&'static str, usize),
@@ -70,6 +71,11 @@ impl WorldImages for AtlasWriter<'_> {
                 sprite.width as u32,
                 sprite.height as u32,
             ),
+            ImageSource::Glow(sprite) => (
+                ImageKey::Glow(sprite.pixels.as_ptr() as usize),
+                sprite.width as u32,
+                sprite.height as u32,
+            ),
             ImageSource::Mantle(frame) => (
                 ImageKey::Mantle(frame.albedo.pixels.as_ptr() as usize),
                 frame.albedo.width as u32,
@@ -117,6 +123,7 @@ impl WorldImages for AtlasWriter<'_> {
         };
         match source {
             ImageSource::Sprite(sprite)
+            | ImageSource::Glow(sprite)
             | ImageSource::Mantle(crate::assets::mantles::MantleFrame { albedo: sprite, .. }) => {
                 for (pixel, out) in sprite.pixels.iter().zip(rgba.chunks_exact_mut(4)) {
                     out.copy_from_slice(&[pixel.r, pixel.g, pixel.b, pixel.a]);
@@ -128,6 +135,15 @@ impl WorldImages for AtlasWriter<'_> {
             }
             ImageSource::Encounter(sprite, frame) => {
                 sprite.draw_frame_at(frame, 0, 0, false, grid_pixel);
+            }
+        }
+        if let ImageSource::Glow(sprite) = source {
+            for (out, pixel) in emission.iter_mut().zip(&sprite.pixels) {
+                let ember = pixel.r > 170 && pixel.g > 75 && pixel.r > pixel.b.saturating_add(55);
+                let spore = pixel.g > 146 && pixel.b > 122 && pixel.g > pixel.r.saturating_add(21);
+                if ember || spore {
+                    *out = pixel.a - pixel.a / 4;
+                }
             }
         }
         let normal = if let ImageSource::Mantle(frame) = source {

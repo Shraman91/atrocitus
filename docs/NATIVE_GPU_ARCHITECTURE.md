@@ -40,3 +40,9 @@ An optional depth pass precedes the existing cutout, transparent and additive wo
 Point lights are culled and ranked against the view. Long-range local visibility uses cached 128-sample polar depth rows in a 128×12 R32Float texture. Rows key on room generation and light position and radius. Flicker and animated intensity reuse resident rows. The renderer tracks shadow draws, texture uploads, selected lights and atmospheric motes, and measures the shadow pass separately on timestamp-capable adapters.
 
 Fog, shaft scattering, and liquid reflections are evaluated at the fragment's world position. Motes use depth-tested additive quads. Their placement is seeded from world cells and does not consume gameplay RNG. The final composite applies regional grading, accessibility-scaled damage feedback and existing corruption effects before drawing UI glyphs.
+
+## Phase 6 regional submission
+
+The Colosseum and the two wooded regions now submit native world frames. The lobby reuses its terminal HUD, interaction prompts, NPC poses, and point lights. Forest exploration uses one scene extractor with a regional ground mesh and atmosphere. Keep exploration and the Greatwood sequence still use the shared encounter view. Overlay scenes and software debug modes retain legacy presentation.
+
+Each room caches its mesh and uses a unique ground generation for terrain and light visibility. The sprite atlas also stores the lit color clusters on sconces, bonfires, mooncaps and Keep braziers. Animated frames resolve once per atlas residency. Region names in the GPU status distinguish Colosseum, Chapel, Autumn, Gloomwood and Keep.

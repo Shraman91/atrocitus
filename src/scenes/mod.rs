@@ -14,10 +14,12 @@ mod blight_rite;
 pub mod class_select;
 pub mod dialogue;
 pub mod dialogue_ui;
+#[cfg(feature = "gpu")]
+mod environment_mesh;
+pub mod forest;
 pub mod gallery;
 pub mod loading;
 pub mod lobby;
-pub mod forest;
 pub mod map;
 mod progression;
 mod render_fx;

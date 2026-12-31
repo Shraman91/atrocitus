@@ -2,14 +2,16 @@ use super::*;
 use crate::engine::text::FontSize;
 use crate::engine::world_ink::WorldInk;
 use crate::engine::world_scene::{Atmosphere, Ground, WorldList, WorldView};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-pub(super) fn next_ground_generation() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
 
 impl ForestScene {
+    #[cfg(test)]
+    pub(crate) fn frame_scenery_fixture(&mut self, x: f32, y: f32) {
+        self.player.x = x;
+        self.player.y = y;
+        self.camera.follow(x, y);
+        self.camera.update(2.0);
+    }
+
     pub(super) fn extract_native_world<'a>(
         &'a self,
         bank: &SpriteBank,
@@ -23,7 +25,7 @@ impl ForestScene {
         {
             return Some(self.extract_keep(bank, ui, list, part, center));
         }
-        if self.current_part_id != ForestPartId::Chapel
+        if self.current_part_id == ForestPartId::CastleKeep
             || part.stage_center.is_some()
             || self.debug_overlay.any_active()
         {
@@ -48,11 +50,10 @@ impl ForestScene {
         }
         if let Some(fire) = &self.bonfire {
             list.billboard(fire.y.round());
-            list.sprite(
+            list.glow_sprite(
                 &bank.bonfire_anim[fire.anim_frame],
                 (fire.x - 9.0).round() as i32,
                 (fire.y - 18.0).round() as i32,
-                false,
                 255,
             );
         }
@@ -89,11 +90,14 @@ impl ForestScene {
             .world
             .props
             .iter()
-            .filter(|prop| !super::chapel_mesh::has_mesh(prop.sprite_index))
+            .filter(|prop| !match self.current_part_id {
+                ForestPartId::Chapel => super::chapel_mesh::has_mesh(prop.sprite_index),
+                _ => crate::scenes::environment_mesh::forest_prop_is_mesh(prop.sprite_index),
+            })
         {
-            let sprite =
-                self.world
-                    .get_prop_sprite(bank, prop.sprite_index, (self.time * 2.0) as usize);
+            let sprite = self
+                .world
+                .get_prop_sprite(bank, prop, (self.time * 2.0) as usize);
             if matches!(
                 prop.sprite_index,
                 crate::game::world::PropType::BonePile
@@ -103,15 +107,17 @@ impl ForestScene {
                 list.sprite(sprite, prop.x, prop.y, false, 255);
                 continue;
             }
-            let fades = sprite.occludes_standing_entity(
-                prop.x,
-                prop.y,
-                prop.base_y,
-                self.player.x,
-                self.player.y,
-            );
             list.billboard(prop.base_y as f32);
-            list.sprite(sprite, prop.x, prop.y, false, if fades { 118 } else { 255 });
+            let alpha = self.scenery_alpha(sprite, prop);
+            if matches!(
+                prop.sprite_index,
+                crate::game::world::PropType::GlowingMushrooms
+                    | crate::game::world::PropType::WallTorch
+            ) {
+                list.glow_sprite(sprite, prop.x, prop.y, alpha);
+            } else {
+                list.sprite(sprite, prop.x, prop.y, false, alpha);
+            }
         }
         for (x, y) in part
             .colosseum_gate
@@ -200,14 +206,20 @@ impl ForestScene {
                 size: [self.world.width as u32, self.world.height as u32],
                 pixels: &self.world.ground_pixels,
             },
-            mesh: self
-                .native_mesh
-                .get_or_init(|| super::chapel_mesh::build(&self.world)),
+            mesh: self.native_mesh.get_or_init(|| match self.current_part_id {
+                ForestPartId::Chapel => super::chapel_mesh::build(&self.world),
+                id => crate::scenes::environment_mesh::forest_mesh(id, &self.world),
+            }),
             player_anchor: [self.player.x, self.player.y],
             camera,
             arena: None,
             ambient: self.lighting.ambient,
-            atmosphere: Atmosphere::Chapel,
+            atmosphere: match self.current_part_id {
+                ForestPartId::Chapel => Atmosphere::Chapel,
+                ForestPartId::AutumnWoods => Atmosphere::Autumn,
+                ForestPartId::DeepForest => Atmosphere::Gloomwood,
+                ForestPartId::CastleKeep => Atmosphere::Keep,
+            },
             time: self.time,
             fade: 0.0,
             corruption: self.player.corruption().shader_intensity(),

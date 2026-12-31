@@ -68,6 +68,144 @@ fn gpu_device() -> Option<(wgpu::Device, wgpu::Queue)> {
 }
 
 #[test]
+fn every_existing_region_submits_native_scenery_and_renders_in_terminal() {
+    use crate::engine::world_scene::Atmosphere;
+    use crate::game::world::World;
+    use crate::scenes::lobby::LobbyScene;
+
+    let Some((device, queue)) = gpu_device() else {
+        return;
+    };
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let bank = SpriteBank::build();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut presenter = GpuPipeline::new(&device, &queue, format);
+    let mut native = NativeGpu::new(&device, &queue);
+    let target = new_target(&device, 1280, 800, format);
+    let target_view = target.create_view(&Default::default());
+    let viewport = ViewportRect::fit(1280, 800, 160.0, 100.0, false);
+    let quality = QualityPreset::High;
+    let capture_dir =
+        std::env::var_os("ATROCITUS_ASCENSION_REGION_CAPTURE_DIR").map(std::path::PathBuf::from);
+    if let Some(dir) = &capture_dir {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+
+    let mut lobby = LobbyScene::new(World::build(280, 190));
+    lobby.player.set_class(Some(ClassKind::Knight));
+    let mut fixtures: Vec<(&str, Atmosphere, Box<dyn Scene>)> =
+        vec![("ashen-colosseum", Atmosphere::Colosseum, Box::new(lobby))];
+    for (name, part, atm, focus) in [
+        (
+            "desecrated-chapel",
+            ForestPartId::Chapel,
+            Atmosphere::Chapel,
+            [220.0, 95.0],
+        ),
+        (
+            "autumnal-woods",
+            ForestPartId::AutumnWoods,
+            Atmosphere::Autumn,
+            [119.0, 151.0],
+        ),
+        (
+            "gloomwood-deep",
+            ForestPartId::DeepForest,
+            Atmosphere::Gloomwood,
+            [144.0, 229.0],
+        ),
+        (
+            "dread-keep",
+            ForestPartId::CastleKeep,
+            Atmosphere::Keep,
+            [240.0, 218.0],
+        ),
+    ] {
+        let mut scene = ForestScene::new(Some(ClassKind::Knight), part, 0);
+        scene.on_resize(160, 100);
+        scene.frame_scenery_fixture(focus[0], focus[1]);
+        fixtures.push((name, atm, Box::new(scene)));
+    }
+    for (name, profile, fixture) in fixtures {
+        let mut scene = SceneManager::new(fixture);
+        scene.on_resize(160, 100);
+        let mut ui = UiCanvas::new(160, 50);
+        let mut input = InputState::new();
+        input.inject_mouse_move(93.0, 51.0);
+        for _ in 0..24 {
+            scene.update(crate::engine::timing::FIXED_DT_SECS, &input, &bank);
+        }
+        for frame in 0..2 {
+            ui.clear();
+            let world = native
+                .extract(&queue, &scene, &bank, &mut ui, &input, 0.4)
+                .unwrap()
+                .expect(name);
+            assert!(world.atmosphere == profile, "{name} profile");
+            presenter
+                .render_native(
+                    &device,
+                    &queue,
+                    &target_view,
+                    (1280, 800),
+                    viewport,
+                    &world,
+                    &mut native,
+                    &ui,
+                    quality.post_process_config(),
+                    0.,
+                    0.,
+                    quality,
+                )
+                .unwrap();
+            assert_eq!(presenter.scene_upload_bytes, 0);
+            assert!(
+                native.stats.sprites > 1 && native.stats.mesh_triangles >= 6,
+                "{name} scenery"
+            );
+            if frame == 1 {
+                assert_eq!(
+                    (
+                        native.stats.atlas_bytes,
+                        native.stats.terrain_bytes,
+                        native.stats.mesh_bytes
+                    ),
+                    (0, 0, 0)
+                );
+            }
+        }
+        println!("Native scenery {name}: {:?}", native.stats);
+        if let Some(dir) = &capture_dir {
+            let pixels = capture(&device, &queue, &target, 1280, 800);
+            image::save_buffer(
+                dir.join(format!("{name}-native.png")),
+                &pixels,
+                1280,
+                800,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+        ui.clear();
+        let mut fb = Framebuffer::new(160, 100);
+        scene.render(&mut fb, &mut ui, &bank);
+        assert!(
+            fb.pixels.iter().any(|p| p.r.max(p.g).max(p.b) > 80),
+            "{name} terminal contrast"
+        );
+        if let Some(dir) = &capture_dir {
+            let mut ansi = Vec::new();
+            DiffRenderer::new(160, 50)
+                .encode_to(&fb, &ui, &mut ansi)
+                .unwrap();
+            std::fs::write(dir.join(format!("{name}-terminal.ansi")), ansi).unwrap();
+        }
+    }
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert!(pollster::block_on(validation.pop()).is_none());
+}
+
+#[test]
 fn authored_mantles_render_and_stay_resident() {
     use crate::assets::mantles::CLASSES;
     use crate::scenes::class_select::ClassSelectScene;

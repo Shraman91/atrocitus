@@ -617,6 +617,9 @@ impl GpuPipeline {
                     Atmosphere::Neutral => 0.0,
                     Atmosphere::Chapel => 1.0,
                     Atmosphere::Keep => 2.0,
+                    Atmosphere::Colosseum => 3.0,
+                    Atmosphere::Autumn => 4.0,
+                    Atmosphere::Gloomwood => 5.0,
                 }),
             ],
             native_params: native.map_or([0.0; 4], |(_, world)| {

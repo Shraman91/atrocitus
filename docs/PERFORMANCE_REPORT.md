@@ -74,3 +74,17 @@ Windows, Intel Iris Xe, Vulkan. The debug offscreen nave fixture used a fixed ga
 The separate 301-frame High courtyard fixture measured 0.395 ms median CPU scene extraction and 0.635 ms median GPU world time. Its steady frame recorded five sprites, 382 mesh triangles, 18 world draws, six shadow draws, seven selected lights and 36 motes. It repeated with zero atlas, terrain, mesh and point-light visibility uploads after warm-up. The first local light visibility row uploaded 512 bytes. All native fixtures avoided a full software world framebuffer upload.
 
 The High shadow map occupies 2.25 MiB of depth texels. The point-light visibility texture uses 6 KiB. Low uses a one-texel directional placeholder and skips directional shadow submission. Interactive frame pacing and broader GPU hardware remain unmeasured.
+
+## Phase 6 regional scenery
+
+Windows, Intel Iris Xe, Vulkan. The High fixtures submitted a 480×300 world at a 1280×800 output. The table records the second draw of each fixed regional gameplay state.
+
+| Region | Visible sprites | Mesh triangles | World draws | Shadow draws |
+|---|---:|---:|---:|---:|
+| Ashen Colosseum | 27 | 318 | 31 | 2 |
+| Desecrated Chapel | 4 | 1,188 | 17 | 5 |
+| Autumnal Woods | 12 | 166 | 21 | 3 |
+| Gloomwood Deep | 9 | 114 | 20 | 3 |
+| Dread Keep approach | 3 | 24 | 7 | 3 |
+
+The repeat draws uploaded zero bytes for the ground, mesh, sprite atlas and local light visibility. The native fixtures also reported zero complete software framebuffer upload bytes. The mesh and detail costs vary with the camera and visible scenery. The five-region comparison measures submitted work and residency. Interactive frame pacing remains unmeasured.

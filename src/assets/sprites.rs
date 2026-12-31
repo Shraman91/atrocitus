@@ -483,11 +483,11 @@ pub struct SpriteBank {
     pub grave_stone: Sprite,
     pub rotting_corpse: Sprite,
     pub chapel_arch: Sprite,
-    pub autumn_tree: Sprite,
+    pub autumn_trees: [[Sprite; 4]; 3],
     pub fallen_log: Sprite,
     pub broken_cart: Sprite,
     pub wooden_fence: Sprite,
-    pub gnarled_tree: Sprite,
+    pub gnarled_trees: [Sprite; 3],
     pub glowing_mushrooms: [Sprite; 2],
     pub root_briar: Sprite,
     pub rotten_stump: Sprite,
@@ -776,51 +776,47 @@ impl SpriteBank {
                 generate_witch_frame(3),
             ],
 
-            colosseum_arch: generate_colosseum_arch(),
-            broken_column: generate_broken_column(),
-            gate_of_trials: generate_gate_of_trials(),
+            colosseum_arch: super::environment::weathered(generate_colosseum_arch(), false),
+            broken_column: super::environment::weathered(generate_broken_column(), false),
+            gate_of_trials: super::environment::weathered(generate_gate_of_trials(), false),
             weapon_rack: generate_weapon_rack(),
             training_dummy: generate_training_dummy(),
-            spectator_stand: generate_spectator_stand(),
-            tattered_banner: [
-                generate_tattered_banner(0),
-                generate_tattered_banner(1),
-            ],
+            spectator_stand: super::environment::weathered(generate_spectator_stand(), false),
+            tattered_banner: std::array::from_fn(|frame| {
+                super::environment::banner(14, 30, frame, false)
+            }),
             bone_pile: generate_bone_pile(),
-            headless_gladiator: generate_headless_gladiator(),
+            headless_gladiator: super::environment::weathered(generate_headless_gladiator(), false),
             hanging_cage: generate_hanging_cage(),
-            wall_torch: [
-                generate_wall_torch(0),
-                generate_wall_torch(1),
-            ],
-            fallen_arch_rubble: generate_fallen_arch_rubble(),
+            wall_torch: std::array::from_fn(super::environment::sconce),
+            fallen_arch_rubble: super::environment::weathered(generate_fallen_arch_rubble(), false),
 
-            chapel_altar: generate_chapel_altar(),
-            chapel_pew: generate_chapel_pew(),
-            grave_stone: generate_grave_stone(),
+            chapel_altar: super::environment::weathered(generate_chapel_altar(), true),
+            chapel_pew: super::environment::weathered(generate_chapel_pew(), true),
+            grave_stone: super::environment::weathered(generate_grave_stone(), true),
             rotting_corpse: generate_rotting_corpse(),
-            chapel_arch: generate_chapel_arch(),
-            autumn_tree: generate_autumn_tree(),
+            chapel_arch: super::environment::chapel_glass(super::environment::weathered(
+                generate_chapel_arch(),
+                true,
+            )),
+            autumn_trees: std::array::from_fn(|variant| {
+                std::array::from_fn(|frame| super::environment::tree(false, variant, frame))
+            }),
             fallen_log: generate_fallen_log(),
             broken_cart: generate_broken_cart(),
             wooden_fence: generate_wooden_fence(),
-            gnarled_tree: generate_gnarled_tree(),
-            glowing_mushrooms: [
-                generate_glowing_mushrooms(0),
-                generate_glowing_mushrooms(1),
-            ],
+            gnarled_trees: std::array::from_fn(|variant| {
+                super::environment::tree(true, variant, 0)
+            }),
+            glowing_mushrooms: std::array::from_fn(super::environment::mooncaps),
             root_briar: generate_root_briar(),
             rotten_stump: generate_rotten_stump(),
-            castle_pillar: generate_castle_pillar(),
-            gargoyle_statue: generate_gargoyle_statue(),
-            castle_brazier: [
-                generate_castle_brazier(0),
-                generate_castle_brazier(1),
-            ],
-            castle_banner: [
-                generate_castle_banner(0),
-                generate_castle_banner(1),
-            ],
+            castle_pillar: super::environment::weathered(generate_castle_pillar(), true),
+            gargoyle_statue: super::environment::weathered(generate_gargoyle_statue(), true),
+            castle_brazier: [generate_castle_brazier(0), generate_castle_brazier(1)],
+            castle_banner: std::array::from_fn(|frame| {
+                super::environment::banner(14, 34, frame, true)
+            }),
             fog_wall_gate: generate_fog_wall_gate(),
 
             sludge_idle: [
@@ -2211,34 +2207,6 @@ fn generate_spectator_stand() -> Sprite {
     sp
 }
 
-fn generate_tattered_banner(frame: usize) -> Sprite {
-    let w = 14;
-    let h = 30;
-    let mut sp = Sprite::new(w, h);
-    let pole = Color::rgb(55, 45, 35);
-    let banner_red = Color::rgb(85, 20, 20);
-    let gold_rune = Palette::GOLD_TRIM;
-
-    // Pole
-    for y in 0..30 {
-        sp.pixels[y * w + 2] = pole;
-    }
-    // Crossbar
-    for x in 2..13 {
-        sp.pixels[3 * w + x] = pole;
-    }
-
-    // Swaying cloth
-    let sway = if frame == 0 { 0 } else { 1 };
-    for y in 4..25 {
-        let x_end = 12 - (y / 10) + sway;
-        for x in 3..x_end {
-            sp.pixels[y * w + x] = if (x + y) % 6 == 0 { gold_rune } else { banner_red };
-        }
-    }
-    sp
-}
-
 fn generate_bone_pile() -> Sprite {
     let w = 12;
     let h = 10;
@@ -2402,51 +2370,6 @@ fn generate_hanging_cage() -> Sprite {
     // Bottom hook / spike
     sp.pixels[21 * w + 6] = iron_dark;
     sp.pixels[22 * w + 6] = iron_dark;
-
-    sp
-}
-
-fn generate_wall_torch(frame: usize) -> Sprite {
-    let w = 8;
-    let h = 14;
-    let mut sp = Sprite::new(w, h);
-
-    let iron = Palette::IRON_DARK;
-    let wood = Palette::TORCH_WOOD;
-    let (core, flame, ember) = (Palette::TORCH_CORE, Palette::TORCH_FLAME, Palette::TORCH_EMBER);
-
-    // Wall bracket mounting plate
-    for y in 7..12 {
-        sp.pixels[y * w + 1] = iron;
-    }
-    // Angled sconce arm
-    sp.pixels[9 * w + 2] = iron;
-    sp.pixels[8 * w + 3] = iron;
-    sp.pixels[7 * w + 4] = iron;
-
-    // Wooden torch shaft
-    for y in 5..10 {
-        sp.pixels[y * w + 4] = wood;
-    }
-
-    // Flickering torch flame (2 frames)
-    if frame == 0 {
-        sp.pixels[4 * w + 4] = core;
-        sp.pixels[3 * w + 4] = core;
-        sp.pixels[4 * w + 3] = flame;
-        sp.pixels[4 * w + 5] = flame;
-        sp.pixels[2 * w + 4] = flame;
-        sp.pixels[2 * w + 3] = ember;
-        sp.pixels[w + 4] = ember;
-    } else {
-        sp.pixels[4 * w + 4] = core;
-        sp.pixels[3 * w + 4] = core;
-        sp.pixels[4 * w + 3] = flame;
-        sp.pixels[3 * w + 5] = flame;
-        sp.pixels[2 * w + 4] = flame;
-        sp.pixels[2 * w + 5] = ember;
-        sp.pixels[w + 3] = ember;
-    }
 
     sp
 }
@@ -2799,68 +2722,6 @@ fn generate_chapel_arch() -> Sprite {
     sp
 }
 
-fn generate_autumn_tree() -> Sprite {
-    let w = 34;
-    let h = 42;
-    let mut sp = Sprite::new(w, h);
-    let bark_dark = Color::rgb(35, 30, 32);
-    let bark_mid = Color::rgb(145, 150, 158); // pale silver birch
-    let bark_light = Color::rgb(195, 200, 208);
-    let knot = Color::rgb(48, 38, 36);
-
-    // Autumn leaf palette
-    let leaf_amber = Color::rgb(240, 175, 55);
-    let leaf_orange = Color::rgb(215, 115, 35);
-    let leaf_rust = Color::rgb(175, 65, 25);
-    let leaf_dark = Color::rgb(105, 38, 20);
-
-    // Slender birch trunk
-    for y in 14..42 {
-        let cx = 17;
-        let trunk_w = if y > 36 { 3 } else { 2 };
-        for x in (cx - trunk_w)..=(cx + trunk_w) {
-            if x == cx - trunk_w || x == cx + trunk_w || y == 41 {
-                sp.pixels[y * w + x] = bark_dark;
-            } else if (y % 6 == 0) && x == cx {
-                sp.pixels[y * w + x] = knot;
-            } else if x == cx - trunk_w + 1 {
-                sp.pixels[y * w + x] = bark_light;
-            } else {
-                sp.pixels[y * w + x] = bark_mid;
-            }
-        }
-    }
-
-    // Spreading branches
-    for (bx, by) in [(13, 20), (12, 19), (11, 18), (21, 22), (22, 21), (23, 20)] {
-        sp.pixels[by * w + bx] = bark_dark;
-    }
-
-    // Autumn foliage clusters (golden rust fall canopy)
-    for y in 2..22 {
-        for x in 3..31 {
-            let dx = (x as i32 - 17).abs();
-            let dy = (y as i32 - 12).abs();
-            let d = dx * dx + dy * dy * 2;
-            if d < 130 {
-                let noise = ((x * 13 + y * 29) ^ (x * 7)) % 7;
-                let col = if d > 105 || noise == 0 {
-                    leaf_dark
-                } else if noise <= 2 {
-                    leaf_rust
-                } else if noise <= 4 {
-                    leaf_orange
-                } else {
-                    leaf_amber
-                };
-                sp.pixels[y * w + x] = col;
-            }
-        }
-    }
-
-    sp
-}
-
 fn generate_fallen_log() -> Sprite {
     let w = 26;
     let h = 14;
@@ -2985,134 +2846,6 @@ fn generate_wooden_fence() -> Sprite {
 
     sp.pixels[14 * w + 5] = moss;
     sp.pixels[15 * w + 5] = moss;
-
-    sp
-}
-
-fn generate_gnarled_tree() -> Sprite {
-    let w = 38;
-    let h = 46;
-    let mut sp = Sprite::new(w, h);
-    let dark = Color::rgb(22, 24, 28);
-    let mid = Color::rgb(42, 45, 52);
-    let light = Color::rgb(65, 70, 80);
-    let moss = Color::rgb(35, 58, 42);
-
-    // Thick twisted trunk
-    for y in 16..46 {
-        let cx = 19;
-        let base_expand = if y > 38 { (y - 38) as i32 } else { 0 };
-        let trunk_w = 4 + base_expand;
-        for x in ((cx - trunk_w) as usize)..=((cx + trunk_w) as usize) {
-            if x == (cx - trunk_w) as usize || x == (cx + trunk_w) as usize || y == 45 {
-                sp.pixels[y * w + x] = dark;
-            } else if (x + y) % 3 == 0 {
-                sp.pixels[y * w + x] = light;
-            } else {
-                sp.pixels[y * w + x] = mid;
-            }
-        }
-    }
-
-    // Serpentine root flares
-    for y in 38..46 {
-        sp.pixels[y * w + 11] = dark;
-        sp.pixels[y * w + 12] = mid;
-        sp.pixels[y * w + 26] = mid;
-        sp.pixels[y * w + 27] = dark;
-    }
-
-    // Heavy gnarled canopy & twisted boughs
-    for y in 2..24 {
-        for x in 2..36 {
-            let dx = (x as i32 - 19).abs();
-            let dy = (y as i32 - 13).abs();
-            let d = dx * dx + dy * dy * 2;
-            if d < 180 {
-                let is_edge = d > 145;
-                if is_edge {
-                    sp.pixels[y * w + x] = dark;
-                } else if (x * 7 + y * 13) % 5 == 0 {
-                    sp.pixels[y * w + x] = moss;
-                } else if (x + y) % 3 == 0 {
-                    sp.pixels[y * w + x] = light;
-                } else {
-                    sp.pixels[y * w + x] = mid;
-                }
-            }
-        }
-    }
-
-    // Hanging Spanish moss tendrils
-    for y in 24..32 {
-        sp.pixels[y * w + 8] = moss;
-        sp.pixels[y * w + 14] = moss;
-        sp.pixels[y * w + 24] = moss;
-        sp.pixels[y * w + 30] = moss;
-    }
-
-    sp
-}
-
-fn generate_glowing_mushrooms(frame: usize) -> Sprite {
-    let w = 20;
-    let h = 18;
-    let mut sp = Sprite::new(w, h);
-    let stalk_dark = Color::rgb(35, 42, 48);
-    let stalk_mid = Color::rgb(75, 88, 98);
-    let cap_cyan = Color::rgb(65, 230, 175);
-    let cap_teal = Color::rgb(40, 180, 240);
-    let cap_glow = Color::rgb(140, 255, 220);
-
-    // Stalks
-    for y in 8..18 {
-        // Large center mushroom stalk
-        sp.pixels[y * w + 10] = stalk_dark;
-        sp.pixels[y * w + 11] = stalk_mid;
-
-        // Left small stalk
-        if y >= 11 {
-            sp.pixels[y * w + 5] = stalk_dark;
-            sp.pixels[y * w + 6] = stalk_mid;
-        }
-
-        // Right small stalk
-        if y >= 12 {
-            sp.pixels[y * w + 15] = stalk_dark;
-            sp.pixels[y * w + 16] = stalk_mid;
-        }
-    }
-
-    // Center Large Cap
-    for y in 3..9 {
-        for x in 6..16 {
-            let dx = (x as i32 - 11).abs();
-            let dy = (y as i32 - 6).abs();
-            if dx * dx + dy * dy * 2 <= 22 {
-                sp.pixels[y * w + x] = if (x + y + frame).is_multiple_of(3) { cap_glow } else { cap_cyan };
-            }
-        }
-    }
-
-    // Left Small Cap
-    for y in 7..12 {
-        for x in 3..9 {
-            let dx = (x as i32 - 6).abs();
-            if dx <= 2 && y <= 10 {
-                sp.pixels[y * w + x] = if (x + frame).is_multiple_of(2) { cap_glow } else { cap_teal };
-            }
-        }
-    }
-
-    // Right Small Cap
-    for y in 8..13 {
-        for x in 13..19 {
-            let dx = (x as i32 - 16).abs();
-            if dx <= 2 && y <= 11 {
-                sp.pixels[y * w + x] = if (y + frame).is_multiple_of(2) { cap_glow } else { cap_cyan };
-            }
-        }
-    }
 
     sp
 }
@@ -3349,52 +3082,6 @@ fn generate_castle_brazier(frame: usize) -> Sprite {
                 };
             }
         }
-    }
-
-    sp
-}
-
-fn generate_castle_banner(frame: usize) -> Sprite {
-    let w = 14;
-    let h = 34;
-    let mut sp = Sprite::new(w, h);
-    let iron = Palette::IRON_MID;
-    let velvet_dark = Color::rgb(55, 12, 18);
-    let velvet_mid = Color::rgb(115, 22, 32);
-    let gold = Palette::GOLD_TRIM;
-
-    // Iron wall bracket and spearhead finial
-    for x in 1..13 {
-        sp.pixels[2 * w + x] = iron;
-    }
-    sp.pixels[w + 1] = iron;
-    sp.pixels[w + 12] = iron;
-
-    // Hanging crimson velvet banner with subtle sway
-    let sway = if frame % 2 == 1 { 1 } else { 0 };
-    for y in 3..30 {
-        let x_off = if y > 20 { sway } else { 0 };
-        for x in (2 + x_off)..(12 + x_off) {
-            if x == 2 + x_off || x == 11 + x_off {
-                sp.pixels[y * w + x] = gold;
-            } else if (x + y) % 3 == 0 {
-                sp.pixels[y * w + x] = velvet_dark;
-            } else {
-                sp.pixels[y * w + x] = velvet_mid;
-            }
-        }
-    }
-
-    // Gold imperial crown/dragon crest in center
-    for y in 10..16 {
-        for x in (5 + sway)..(9 + sway) {
-            sp.pixels[y * w + x] = gold;
-        }
-    }
-
-    // Tattered scalloped bottom tails
-    for (tx, ty) in [(3 + sway, 31), (4 + sway, 32), (7 + sway, 31), (9 + sway, 32), (10 + sway, 31)] {
-        sp.pixels[ty * w + tx] = velvet_mid;
     }
 
     sp

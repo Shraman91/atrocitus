@@ -21,9 +21,9 @@ impl ForestScene {
         for prop in &self.world.props {
             let anchor = [prop.x as f32, prop.base_y as f32];
             list.camera_facing(anchor);
-            let sprite =
-                self.world
-                    .get_prop_sprite(bank, prop.sprite_index, (self.time * 2.) as usize);
+            let sprite = self
+                .world
+                .get_prop_sprite(bank, prop, (self.time * 2.) as usize);
             let fades = view.blend < 0.16
                 && sprite.occludes_standing_entity(
                     prop.x,
@@ -32,17 +32,16 @@ impl ForestScene {
                     self.player.x,
                     self.player.y,
                 );
-            list.sprite(
-                sprite,
-                0,
-                prop.y - prop.base_y,
-                false,
-                if fades { 118 } else { 255 },
-            );
+            let alpha = if fades { 118 } else { 255 };
+            if prop.sprite_index == crate::game::world::PropType::CastleBrazier {
+                list.glow_sprite(sprite, 0, prop.y - prop.base_y, alpha);
+            } else {
+                list.sprite(sprite, 0, prop.y - prop.base_y, false, alpha);
+            }
         }
         if let Some(bonfire) = &self.bonfire {
             list.camera_facing([bonfire.x, bonfire.y]);
-            list.sprite(&bank.bonfire_anim[bonfire.anim_frame], -9, -18, false, 255);
+            list.glow_sprite(&bank.bonfire_anim[bonfire.anim_frame], -9, -18, 255);
         }
         for (x, y) in part
             .colosseum_gate
@@ -295,28 +294,84 @@ fn keep_mesh(world: &World) -> WorldMesh {
     for (a, b) in walls {
         let length = (b[0] - a[0]).hypot(b[1] - a[1]);
         let segments = (length / 30.0).ceil().max(1.0) as usize;
-        let edge = |i: usize, height| {
-            let p = i as f32 / segments as f32;
-            [a[0] + (b[0] - a[0]) * p, height, a[1] + (b[1] - a[1]) * p]
+        let inward = [
+            -(b[1] - a[1]) / length.max(1.0),
+            (b[0] - a[0]) / length.max(1.0),
+        ];
+        let wall = |i: usize, along: f32, height, offset: f32| {
+            let p = (i as f32 + along) / segments as f32;
+            [
+                a[0] + (b[0] - a[0]) * p + inward[0] * offset,
+                height,
+                a[1] + (b[1] - a[1]) * p + inward[1] * offset,
+            ]
         };
         for i in 0..segments {
             mesh.piece(false, |mesh| {
-                let top = if i % 3 == 1 { 52.0 } else { 59.0 };
-                mesh.surface(
-                    [edge(i, 0.), edge(i + 1, 0.), edge(i + 1, top), edge(i, top)],
-                    Material::InteriorWall,
-                    Color::rgb(160, 156, 171),
-                );
+                let top = if i % 3 == 1 { 50.0 } else { 56.0 };
+                let base = Color::rgb(172, 175, 199).scale(0.90 + (i % 5) as f32 * 0.037);
                 mesh.surface(
                     [
-                        edge(i, top - 3.),
-                        edge(i + 1, top - 3.),
-                        edge(i + 1, top),
-                        edge(i, top),
+                        wall(i, 0., 0., 0.),
+                        wall(i, 1., 0., 0.),
+                        wall(i, 1., top, 0.),
+                        wall(i, 0., top, 0.),
                     ],
                     Material::InteriorWall,
-                    Color::rgb(227, 214, 200),
+                    base,
                 );
+                for (start, end, face, shade) in [
+                    (0.0, 4.0, 1.4, 0.77),
+                    (18.0, 20.0, 0.7, 1.06),
+                    (top - 4.0, top - 2.0, 1.1, 1.23),
+                ] {
+                    mesh.surface(
+                        [
+                            wall(i, 0., start, face),
+                            wall(i, 1., start, face),
+                            wall(i, 1., end, face),
+                            wall(i, 0., end, face),
+                        ],
+                        Material::InteriorWall,
+                        base.scale(shade),
+                    );
+                }
+                for (left, right, cap) in [(0.06, 0.24, top + 6.), (0.68, 0.91, top + 3.4)] {
+                    mesh.surface(
+                        [
+                            wall(i, left, top - 0.5, 0.45),
+                            wall(i, right, top - 0.5, 0.45),
+                            wall(i, right, cap, 0.45),
+                            wall(i, left, cap, 0.45),
+                        ],
+                        Material::InteriorWall,
+                        base.scale(1.16),
+                    );
+                }
+                if i % 2 == 0 {
+                    mesh.surface(
+                        [
+                            wall(i, 0.14, 0., 1.7),
+                            wall(i, 0.32, 0., 1.7),
+                            wall(i, 0.32, top - 7., 1.6),
+                            wall(i, 0.14, top - 7., 1.6),
+                        ],
+                        Material::InteriorWall,
+                        base.scale(0.73),
+                    );
+                    for (l, r, bot, high) in [(0.44, 0.60, 23., 32.), (0.49, 0.55, 17.0, 34.)] {
+                        mesh.surface(
+                            [
+                                wall(i, l, bot, 0.44),
+                                wall(i, r, bot, 0.44),
+                                wall(i, r, high, 0.44),
+                                wall(i, l, high, 0.44),
+                            ],
+                            Material::InteriorWall,
+                            base.scale(0.55),
+                        );
+                    }
+                }
             });
         }
     }

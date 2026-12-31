@@ -25,4 +25,10 @@ Open the gallery with **F4** from the Ashen Colosseum. Use **A/D** to select a c
 
 ## Remaining artwork
 
-The bundled set covers the five player mantles and their starting kits. To extend it, author item-specific layers in the same 48×64 frame grid and (24, 60) pivot. For interaction, the hand-off pose is gallery-ready and needs an explicit gameplay presentation trigger. Dedicated turn blends, separate guard-break and class-specific secondary attack poses need their own state mapping and silhouettes. Portraits, enemies, bosses and environments keep their existing art for their later phases.
+The bundled set covers the five player mantles and their starting kits. To extend it, author item-specific layers in the same 48×64 frame grid and (24, 60) pivot. For interaction, the hand-off pose is gallery-ready and needs an explicit gameplay presentation trigger. Dedicated turn blends, separate guard-break and class-specific secondary attack poses need their own state mapping and silhouettes. Portraits, enemies and bosses keep their existing art for their later phases.
+
+## Environment plates and materials
+
+The Phase 6 scenery plates are authored in Rust at their existing logical frame dimensions. Tree variants key on prop coordinates. The Autumn canopy sways within its original bounds and the Gloomwood branches preserve the same foot anchor at every site. Lantern and fungus plates have distinct bright color clusters for native emission.
+
+Add ground stains and debris through the baked room scenery. Keep route shoulders and boss warnings legible. Place native replacement meshes at the corresponding prop anchor, with the geometry footprint inside the existing occupied area. Review their software sprite counterparts at 120×40 before expanding their dimensions. [Scenery plates](../src/assets/environment.rs) · [Surface art](../src/game/world/scenery.rs)

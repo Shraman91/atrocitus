@@ -1,3 +1,4 @@
+pub(crate) mod scenery;
 pub(crate) mod terrain;
 
 use crate::assets::palette::Palette;
@@ -647,6 +648,7 @@ impl World {
             });
         }
 
+        scenery::paint_colosseum(eff_w, eff_h, &mut ground_pixels);
         terrain::bake_contact_ao(
             eff_w,
             eff_h,
@@ -654,7 +656,6 @@ impl World {
             &props,
             Some((cx, cy, arena_rx, arena_ry)),
         );
-
         Self {
             width: eff_w,
             height: eff_h,
@@ -800,9 +801,6 @@ impl World {
 
             ForestPartId::DeepForest => {
                 // Gloomwood Deep: dark teal-black peat bog, murky stagnant water pools, glowing lichen
-                let pools = [(0.23, 0.44, 37.), (0.48, 0.34, 34.), (0.34, 0.59, 22.),
-                             (0.82, 0.63, 36.), (0.84, 0.47, 27.)];
-
                 for y in 0..eff_h {
                     let row = y * eff_w;
                     for x in 0..eff_w {
@@ -810,9 +808,14 @@ impl World {
 
                         let col = if in_bounds {
                             let (u, v) = (x as f32, y as f32);
-                            let shore = pools.iter().map(|&(px, py, radius)| {
-                                (u - eff_w as f32 * px).hypot((v - eff_h as f32 * py) * 1.65) - radius
-                            }).fold(f32::INFINITY, f32::min) + (u * 0.16 + v * 0.25).sin() * 2.4;
+                            let shore = scenery::GLOOMWOOD_POOLS
+                                .iter()
+                                .map(|&(px, py, radius)| {
+                                    (u - eff_w as f32 * px).hypot((v - eff_h as f32 * py) * 1.65)
+                                        - radius
+                                })
+                                .fold(f32::INFINITY, f32::min)
+                                + (u * 0.16 + v * 0.25).sin() * 2.4;
                             let grit = terrain::grain(x, y);
                             if shore < 0. {
                                 let ripple = (v * 0.82 + (u * 0.14).sin() * 0.5).sin().max(0.).powi(6);
@@ -837,6 +840,7 @@ impl World {
                 terrain::paint_keep(part_cfg, &mut ground_pixels);
             }
         }
+        scenery::paint_forest(part_cfg, &mut ground_pixels);
         terrain::paint_trails(part_cfg, &mut ground_pixels);
 
         // Interior fog doors are traversed by interaction, so the perimeter stays closed.
@@ -1100,10 +1104,13 @@ impl World {
     pub fn get_prop_sprite<'a>(
         &self,
         bank: &'a SpriteBank,
-        prop_type: PropType,
+        prop: &PropInstance,
         banner_frame: usize,
     ) -> &'a Sprite {
-        match prop_type {
+        let variant =
+            (prop.x as u32).wrapping_mul(0x85eb_ca6b) ^ (prop.y as u32).wrapping_mul(0x9e37_79b9);
+        let variant = ((variant ^ (variant >> 16)) % 3) as usize;
+        match prop.sprite_index {
             PropType::ColosseumArch => &bank.colosseum_arch,
             PropType::BrokenColumn => &bank.broken_column,
             PropType::GateOfTrials => &bank.gate_of_trials,
@@ -1121,11 +1128,11 @@ impl World {
             PropType::GraveStone => &bank.grave_stone,
             PropType::RottingCorpse => &bank.rotting_corpse,
             PropType::ChapelArch => &bank.chapel_arch,
-            PropType::AutumnTree => &bank.autumn_tree,
+            PropType::AutumnTree => &bank.autumn_trees[variant][(banner_frame + variant) % 4],
             PropType::FallenLog => &bank.fallen_log,
             PropType::BrokenCart => &bank.broken_cart,
             PropType::WoodenFence => &bank.wooden_fence,
-            PropType::GnarledTree => &bank.gnarled_tree,
+            PropType::GnarledTree => &bank.gnarled_trees[variant],
             PropType::GlowingMushrooms => &bank.glowing_mushrooms[banner_frame % 2],
             PropType::RootBriar => &bank.root_briar,
             PropType::RottenStump => &bank.rotten_stump,

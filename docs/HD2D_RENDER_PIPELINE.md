@@ -41,3 +41,11 @@ Nearby strong lights sample a cached angular visibility profile built from a hor
 Depth and height control the haze applied to the native world surfaces. Chapel shafts use cool directional scattering and drifting dust. The Keep uses violet haze and warm aerial motes. Emissive weak points and combat warning shapes retain stronger contrast. The reflective wet flagstones and existing hazard puddles use animated surface normals, local light highlights and a stylized sky reflection.
 
 Low renders with a smaller internal image, a smaller light budget, base fog, and contact shadows. Medium enables the shadow map and light-blocking profiles with reduced budgets. High and Ultra increase the light and mote budgets and shadow resolution. Layout, movement, collision, saved data and target picking all use their existing coordinate spaces.
+
+## Phase 6 shared regional scenery
+
+The Colosseum and all forest regions use the original map bounds, route data, prop anchors, and collision. Their visual ground detail is baked once during room construction. The terminal presents the baked ground and original-resolution prop plates. Native GPU rendering uses the same ground image, anchored sprite plates and specialized regional meshes.
+
+The Colosseum seating follows the existing perimeter and frames the gate. The Chapel keeps the floor under its window remnants and rubble. Autumn uses depth-tested timber and animated crowns. Gloomwood shades the same painted pools with the Phase 5 reflective material. Keep trim and crenellations sit on the existing wall lines, while the arena's projected floor, attack warnings and camera transforms retain their existing coordinates.
+
+Foliage can fade in front of the player or an enemy within combat distance. The angle and shape of paths and openings remain authored by the world data. Prop variation and sway use world anchors and presentation time.

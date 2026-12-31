@@ -5,6 +5,12 @@ use super::world_mesh::WorldMesh;
 use super::{Color, lighting::PointLight, world_ink::WorldInk};
 use crate::assets::{enemy_sprites::CharSprite, mantles::MantleFrame, sprites::Sprite};
 use crate::game::camera::encounter::View;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub fn next_ground_generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 pub struct Ground<'a> {
     pub generation: u64,
@@ -33,6 +39,22 @@ pub enum Atmosphere {
     Neutral,
     Chapel,
     Keep,
+    Colosseum,
+    Autumn,
+    Gloomwood,
+}
+
+impl Atmosphere {
+    pub fn renderer_name(self) -> &'static str {
+        match self {
+            Self::Neutral => "native-world",
+            Self::Chapel => "native-chapel",
+            Self::Keep => "native-keep",
+            Self::Colosseum => "native-colosseum",
+            Self::Autumn => "native-autumn",
+            Self::Gloomwood => "native-gloomwood",
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -40,6 +62,7 @@ pub struct ImageId(pub u32);
 
 pub enum ImageSource<'a> {
     Sprite(&'a Sprite),
+    Glow(&'a Sprite),
     Mantle(&'a MantleFrame),
     Grid(&'static CharSprite, usize),
     Encounter(&'static crate::assets::boss_sprites::CharSprite, usize),
@@ -233,6 +256,20 @@ impl<'a> WorldList<'a> {
             ],
             flip,
             255,
+        );
+    }
+
+    pub fn glow_sprite(&mut self, sprite: &Sprite, x: i32, y: i32, alpha: u8) {
+        self.image(
+            ImageSource::Glow(sprite),
+            [
+                x as f32,
+                y as f32,
+                sprite.width as f32,
+                sprite.height as f32,
+            ],
+            false,
+            alpha,
         );
     }
 

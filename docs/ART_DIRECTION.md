@@ -31,3 +31,13 @@ Keep facial features and fast-moving weapons legible with a small number of brig
 Use cool directional light and warm torch pools to separate Chapel arches and pews from the floor. Keep the fog brightest through the openings and leave the combat lanes readable. Wet stones catch narrow reflections, while broad limestone faces remain matte.
 
 In the Keep, use violet haze behind the arena and warm embers around the encounter. Keep Greatwood's amber weak points and attack warnings brighter than the atmosphere. Preserve strong silhouettes and contact shadows through the camera transition.
+
+## Regional scenery
+
+| Region | Scenery | Readability |
+|---|---|---|
+| Ashen Colosseum | Moonlit sandstone seating, bronze ring inlays and russet cloth. Distinct hearths mark the Firekeeper, smith, adventurer and witch. | The bare sparring ground and pale route to the Gate of Trials remain clear. |
+| Desecrated Chapel | Pointed limestone arches, muted glass shards, worn oak and moss breaking through flagstones. Violet stone surrounds the altar. | Glass stays in the upper openings. Reserve the center of the nave for the route and combat. |
+| Autumnal Woods | Layered amber crowns, warm litter, broken fences and fallen timber along the caravan route. | Use compact trunks and pale trail shoulders. Fade foliage over the player and nearby enemies. |
+| Gloomwood Deep | Twisted bare branches, hanging moss, mooncaps and quiet reflective pools. | Use concentrated teal highlights for vegetation. The dry trail remains visible through the haze. |
+| Dread Keep | Violet stone, layered battlements, slit reliefs and crimson oath banners around the existing dais. | Keep the circular combat floor open and the weak points and warnings brighter than the background. |

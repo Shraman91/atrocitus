@@ -269,11 +269,7 @@ impl GpuApp {
                         self.quality,
                     ) {
                         Ok(()) => {
-                            mode = if world.arena.is_some() {
-                                "native-keep"
-                            } else {
-                                "native-chapel"
-                            }
+                            mode = world.atmosphere.renderer_name();
                         }
                         Err(reason) => mode = reason,
                     }
@@ -283,7 +279,7 @@ impl GpuApp {
                 Err(reason) => mode = reason,
             }
         }
-        if !matches!(mode, "native-chapel" | "native-keep") {
+        if !mode.starts_with("native-") {
             self.framebuffer.clear(Color::BLACK);
             self.ui.clear();
             self.scene_mgr

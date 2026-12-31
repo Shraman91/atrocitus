@@ -129,6 +129,24 @@ impl Bonfire {
         py: f32,
         key: &str,
     ) {
+        self.draw_prompt(fb, cam_x, cam_y, px, py, key);
+        TextRenderer::draw_announcement(
+            fb,
+            "BONFIRE RESTED",
+            Palette::TEXT_GOLD,
+            self.rest_banner_timer,
+        );
+    }
+
+    pub(crate) fn draw_prompt(
+        &self,
+        fb: &mut impl crate::engine::world_ink::WorldInk,
+        cam_x: i32,
+        cam_y: i32,
+        px: f32,
+        py: f32,
+        key: &str,
+    ) {
         // "[E] Rest at bonfire" prompt
         if self.is_player_in_range(px, py) && !self.is_resting && self.rest_banner_timer <= 0.0 {
             let prompt = format!("[{key}] REST AT BONFIRE");
@@ -138,14 +156,7 @@ impl Bonfire {
 
             fb.draw_rect(bx - 3, by - 2, prompt_w + 6, 9, Palette::UI_PANEL_BG, true);
             fb.draw_rect(bx - 3, by - 2, prompt_w + 6, 9, Palette::UI_BORDER, false);
-            TextRenderer::draw_text(fb, bx, by, &prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
+            TextRenderer::draw_world(fb, bx, by, &prompt, FontSize::Tiny3x5, Palette::TEXT_GOLD);
         }
-
-        TextRenderer::draw_announcement(
-            fb,
-            "BONFIRE RESTED",
-            Palette::TEXT_GOLD,
-            self.rest_banner_timer,
-        );
     }
 }

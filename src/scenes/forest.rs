@@ -187,7 +187,7 @@ impl ForestScene {
             visited: Vec::new(),
             world,
             #[cfg(feature = "gpu")]
-            ground_generation: native::next_ground_generation(),
+            ground_generation: crate::engine::world_scene::next_ground_generation(),
             #[cfg(feature = "gpu")]
             native_mesh: std::cell::OnceCell::new(),
             player,
@@ -300,7 +300,7 @@ impl ForestScene {
         self.world = World::build_forest_part(&part_cfg);
         #[cfg(feature = "gpu")]
         {
-            self.ground_generation = native::next_ground_generation();
+            self.ground_generation = crate::engine::world_scene::next_ground_generation();
             self.native_mesh.take();
         }
         self.spatial_hash = SpatialHash::with_bounds(self.world.width as f32, self.world.height as f32);
@@ -1182,6 +1182,34 @@ impl ForestScene {
         }
     }
 
+    fn scenery_alpha(
+        &self,
+        sprite: &crate::assets::sprites::Sprite,
+        prop: &crate::game::world::PropInstance,
+    ) -> u8 {
+        use crate::game::world::PropType;
+        let covers = |x, y| sprite.occludes_standing_entity(prop.x, prop.y, prop.base_y, x, y);
+        if covers(self.player.x, self.player.y) {
+            return 118;
+        }
+        let foliage = matches!(
+            prop.sprite_index,
+            PropType::AutumnTree | PropType::GnarledTree
+        );
+        if foliage
+            && self.enemies.iter().any(|enemy| {
+                let dx = enemy.x - self.player.x;
+                let dy = enemy.y - self.player.y;
+                enemy.state != EnemyState::Dead
+                    && dx * dx + dy * dy < 56.0 * 56.0
+                    && covers(enemy.x, enemy.y - enemy.z)
+            })
+        {
+            return 118;
+        }
+        255
+    }
+
     fn render_exploration(
         &self,
         fb: &mut Framebuffer,
@@ -1336,20 +1364,10 @@ impl ForestScene {
         for (_, item) in render_queue {
             match item {
                 RenderItem::Prop(p) => {
-                    let sprite = self.world.get_prop_sprite(bank, p.sprite_index, banner_frame);
+                    let sprite = self.world.get_prop_sprite(bank, p, banner_frame);
                     let sx = p.x - cam_x;
                     let sy = p.y - cam_y;
-                    let alpha = if sprite.occludes_standing_entity(
-                        p.x,
-                        p.y,
-                        p.base_y,
-                        self.player.x,
-                        self.player.y,
-                    ) {
-                        118
-                    } else {
-                        255
-                    };
+                    let alpha = self.scenery_alpha(sprite, p);
                     sprite.draw_soft_edge_alpha(fb, sx, sy, false, alpha);
                 }
                 RenderItem::FogGate(gx, gy) => {

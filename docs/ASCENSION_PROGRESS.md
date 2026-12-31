@@ -68,4 +68,14 @@ cargo run --release --features gpu -- --renderer gpu --gpu-pipeline native --qua
 
 Windows workspace checks, strict Clippy and independent release builds passed for both editions. The terminal suite passed 122 tests and the GPU suite passed 131, with one benchmark ignored in each. The workspace formatter reports the same 63 paths as Phase 4.
 
-The current reflections approximate sky and local light. Full scene reflections, depth of field, film grain and additional region weather remain open. Phase 6 awaits approval.
+The current reflections approximate sky and local light. Full scene reflections, depth of field, film grain and additional region weather remain open. Phase 5 was pushed to `origin/main` as `ca4524e`.
+
+## Phase 6 — Environmental overhaul
+
+All five playable regions now have native world scenes and shared regional ground art. The Colosseum has carved seating, ring inlays, gate architecture and differentiated NPC stations. The Chapel has stained fragments, altar inlays and moss. The Autumnal Woods has layered canopies, leaf litter and weathered timber. Gloomwood has twisted trees, emissive mooncaps and reflective pools. The Keep has layered ramparts, renewed banners and additional stone detail around the existing encounter.
+
+- [Regional art direction](ART_DIRECTION.md#regional-scenery)
+- [Before and after captures in both renderers](VISUAL_QA_REPORT.md#phase-6-regional-scenery)
+- [Steady-state regional workload](PERFORMANCE_REPORT.md#phase-6-regional-scenery)
+
+Windows workspace checks, strict Clippy and independent release builds passed for both editions. The terminal suite passed 122 tests and the GPU suite passed 132, with one benchmark ignored in each. The workspace formatter reports the same 63 paths as Phase 5. Phase 7 awaits approval.
