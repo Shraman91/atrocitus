@@ -8,6 +8,7 @@ use crate::engine::world_mesh::{CameraDepth, HEIGHT_TO_SCREEN};
 use crate::engine::world_scene::{
     Ground, Placement, Quad, Shape, WorldDraws, WorldList, WorldView,
 };
+use crate::game::camera::encounter::View;
 use crate::scenes::SceneManager;
 use crate::ui::UiCanvas;
 use bytemuck::{Pod, Zeroable};
@@ -34,6 +35,8 @@ struct Uniforms {
     camera: [f32; 4],
     ambient: [f32; 4],
     projection: [f32; 4],
+    arena_origin_yaw: [f32; 4],
+    arena_lens: [f32; 4],
     time_and_light_count: [f32; 4],
     lights: [[[f32; 4]; 2]; MAX_LIGHTS],
 }
@@ -287,6 +290,11 @@ impl NativeGpu {
         uniforms.camera = view.camera;
         let depth = CameraDepth::for_ground(view.ground.size[1]);
         uniforms.projection = [HEIGHT_TO_SCREEN, depth.far, depth.span, 0.0];
+        if let Some(arena) = view.arena {
+            let (s, c) = arena.yaw.sin_cos();
+            uniforms.arena_origin_yaw = [arena.x, arena.y, s, c];
+            uniforms.arena_lens = [arena.blend, arena.zoom(), arena.baseline(), 1.0];
+        }
         // The lighting values here are multipliers, independent of display transfer.
         uniforms.ambient = [
             view.ambient.r.max(76) as f32 / 255.0,
@@ -302,10 +310,11 @@ impl NativeGpu {
             .iter()
             .filter(|light| {
                 light.radius > 0.0
-                    && light.x + light.radius >= x
-                    && light.x - light.radius <= x + w
-                    && light.y + light.radius >= y
-                    && light.y - light.radius <= y + h
+                    && (view.arena.is_some()
+                        || (light.x + light.radius >= x
+                            && light.x - light.radius <= x + w
+                            && light.y + light.radius >= y
+                            && light.y - light.radius <= y + h))
             })
             .zip(uniforms.lights.iter_mut())
         {
@@ -328,7 +337,7 @@ impl NativeGpu {
         self.alpha.clear();
         self.batches.clear();
         for quad in &self.draws.quads {
-            let (mut instance, edge) = instance(quad, &self.atlas, depth);
+            let (mut instance, edge) = instance(quad, &self.atlas, depth, view.arena);
             if matches!(quad.shape, Shape::Image(..)) {
                 self.stats.sprites += 1;
             }
@@ -494,7 +503,12 @@ impl NativeGpu {
     }
 }
 
-fn instance(quad: &Quad, atlas: &WorldAtlas, depth: CameraDepth) -> (Instance, bool) {
+fn instance(
+    quad: &Quad,
+    atlas: &WorldAtlas,
+    depth: CameraDepth,
+    arena: Option<View>,
+) -> (Instance, bool) {
     let mut uv = [0.0, 0.0, 1.0, 1.0];
     let mut shape = [0.0; 4];
     let mut edge = false;
@@ -519,16 +533,32 @@ fn instance(quad: &Quad, atlas: &WorldAtlas, depth: CameraDepth) -> (Instance, b
             5.0
         }
         Shape::GateMist => 6.0,
+        Shape::Sector { inner, angle, half } => {
+            shape = [inner, angle.cos(), angle.sin(), half.cos()];
+            7.0
+        }
     };
     // Alpha batches sort by projected center. Opaque pixels use exact vertex depth.
     let center = quad.rect[1] + quad.rect[3] * 0.5;
     let (placement, sort_depth) = match quad.placement {
-        Placement::Ground => ([0.0, 0.0, quad.bias, 0.0], depth.of(0.0, center)),
+        Placement::Ground => (
+            [0.0, 0.0, quad.bias, 0.0],
+            arena.map_or_else(
+                || depth.of(0.0, center),
+                |view| view.normalized_depth(view.depth(quad.rect[0] + quad.rect[2] * 0.5, center)),
+            ),
+        ),
         Placement::Billboard { z } => (
             [1.0, z, quad.bias, 0.0],
             depth.of(((z - center) / HEIGHT_TO_SCREEN).max(0.0), z.max(center)),
         ),
         Placement::Overlay { depth } => ([2.0, depth, quad.bias, 0.0], depth),
+        Placement::CameraFacing { anchor } => (
+            [3.0, anchor[0], anchor[1], quad.bias],
+            arena.map_or(0.5, |view| {
+                view.normalized_depth(view.depth(anchor[0], anchor[1]))
+            }),
+        ),
     };
     (
         Instance {

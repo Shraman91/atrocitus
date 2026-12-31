@@ -2,6 +2,7 @@
 //! participate in collision, navigation, or persistence.
 
 use super::Color;
+use crate::game::camera::encounter::View;
 use std::ops::Range;
 
 /// A 52 degree orthographic pitch, compensated to preserve a 1:1 ground map.
@@ -40,6 +41,7 @@ pub enum Material {
     Bronze,
     Shale,
     Moss,
+    InteriorWall,
 }
 
 pub struct MeshVertex {
@@ -55,9 +57,38 @@ pub struct MeshPiece {
     pub projected_bounds: [f32; 4],
     pub front_z: f32,
     pub obstruction: bool,
+    bounds: [[f32; 3]; 2],
 }
 
 impl MeshPiece {
+    pub fn visible_in_arena(&self, view: View) -> bool {
+        let [lo, hi] = self.bounds;
+        let mut visible = [false; 4];
+        let mut clipped = false;
+        let mut in_front = false;
+        for x in [lo[0], hi[0]] {
+            for elevation in [lo[1], hi[1]] {
+                for z in [lo[2], hi[2]] {
+                    if view.w_at(view.depth(x, z)) < 0.15 {
+                        clipped = true;
+                        continue;
+                    }
+                    in_front = true;
+                    let (sx, sy, scale) = view.project(x, z);
+                    let sy = sy
+                        - (HEIGHT_TO_SCREEN + (1.0 - HEIGHT_TO_SCREEN) * view.blend)
+                            * elevation
+                            * scale;
+                    visible[0] |= sx >= 0.0;
+                    visible[1] |= sx <= view.w;
+                    visible[2] |= sy >= 0.0;
+                    visible[3] |= sy <= view.h;
+                }
+            }
+        }
+        in_front && (clipped || visible.into_iter().all(|on_side| on_side))
+    }
+
     pub fn visible(&self, [left, top, w, h]: [f32; 4]) -> bool {
         let [x0, y0, x1, y1] = self.projected_bounds;
         x1 > left && y1 > top && x0 < left + w && y0 < top + h
@@ -83,6 +114,34 @@ pub struct WorldMesh {
 }
 
 impl WorldMesh {
+    pub fn chunked_floor(width: usize, height: usize) -> Self {
+        const SIDE: usize = 64;
+        let mut mesh = Self::default();
+        for z in (0..height).step_by(SIDE) {
+            for x in (0..width).step_by(SIDE) {
+                let (a, b) = (x as f32, z as f32);
+                let c = (x + SIDE).min(width) as f32;
+                let d = (z + SIDE).min(height) as f32;
+                let w = width as f32;
+                let h = height as f32;
+                mesh.piece(false, |mesh| {
+                    mesh.face(
+                        [[a, 0., b], [a, 0., d], [c, 0., d], [c, 0., b]],
+                        [
+                            [a / w, b / h],
+                            [a / w, d / h],
+                            [c / w, d / h],
+                            [c / w, b / h],
+                        ],
+                        Material::Ground,
+                        Color::WHITE,
+                    )
+                });
+            }
+        }
+        mesh
+    }
+
     pub fn piece(&mut self, obstruction: bool, build: impl FnOnce(&mut Self)) {
         let first_vertex = self.vertices.len();
         let first_index = self.indices.len() as u32;
@@ -97,6 +156,7 @@ impl WorldMesh {
             f32::NEG_INFINITY,
         ];
         let mut front_z = f32::NEG_INFINITY;
+        let mut volume = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
         for vertex in &self.vertices[first_vertex..] {
             let [x, y] = project(vertex.position);
             bounds = [
@@ -106,12 +166,17 @@ impl WorldMesh {
                 bounds[3].max(y),
             ];
             front_z = front_z.max(vertex.position[2]);
+            for (axis, v) in vertex.position.into_iter().enumerate() {
+                volume[0][axis] = volume[0][axis].min(v);
+                volume[1][axis] = volume[1][axis].max(v);
+            }
         }
         self.pieces.push(MeshPiece {
             indices: first_index..self.indices.len() as u32,
             projected_bounds: bounds,
             front_z,
             obstruction,
+            bounds: volume,
         });
     }
 

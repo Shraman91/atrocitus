@@ -31,3 +31,18 @@ An offscreen GPU pixel test places an upright sprite behind a raised wall. It ch
 The Phase 2 terminal release passed the same Windows ConPTY sequence at 120×40, 160×50, and 200×60. Each session entered the Chapel, opened the pause menu, returned to the title, and exited with TrueColor output and alternate-screen restoration.
 
 The optimized Phase 2 GPU build passed the isolated Windows window probe. Native Chapel presentation recovered after resize, minimize and restore, borderless fullscreen, and return to windowed mode. The map overlay presented through legacy GPU and returned to native after each transition. Cross-platform and mixed-DPI presentation remain unverified.
+
+## Phase 3 Greatwood camera
+
+The gameplay fixture walks into the Keep encounter and captures the same simulated frames through both GPU routes. It shows the top-down approach, the tilt at 0.432, the active perspective, and a root warning. The checkpoint child fixture drives the actual combat hit resolution to an Unbound Eclipse victory and captures the hold, return, and settled exploration camera. All images were rendered offscreen at 1280×800 on the Iris Xe Vulkan adapter.
+
+- [Keep exploration](ascension-phase-3/keep-exploration-native.png)
+- [Native tilt](ascension-phase-3/greatwood-transition-native.png) and [legacy tilt at the same tick](ascension-phase-3/greatwood-transition-legacy.png)
+- [Active perspective](ascension-phase-3/greatwood-perspective-native.png) and [root warning](ascension-phase-3/greatwood-telegraph-native.png)
+- [Victory hold](ascension-phase-3/greatwood-victory-native.png), [return](ascension-phase-3/greatwood-return-native.png), and [settled exploration](ascension-phase-3/greatwood-settled-native.png)
+
+Review caught reversed GPU depth during the tilt and a cropped Greatwood crown. The corrected depth mapping keeps the sprite above the floor, and the framing lens brings both the player and the canopy into view in the recorded transition. Readback tests check a billboard against the floor at five blends and yaws. Camera tests cover projection inversion, the near-scale boundary, reduced motion, lock-on, and return timing. The checkpoint test verifies that victory survives Continue and pays the reward once.
+
+The optimized Windows GPU build presented the native Keep after resize, minimize and restore, borderless fullscreen, and return to windowed mode. The isolated fixture opened and closed the map after each display change, confirming the switch to legacy overlay presentation and back to native. Mixed-DPI and cross-platform display behavior remain unverified.
+
+The terminal release loaded the Keep checkpoint, opened pause, and exited cleanly with TrueColor output and alternate-screen restoration at 120×40, 160×50, and 200×60. The terminal boss projection was verified in the software-renderer tests and the paired legacy gameplay captures.

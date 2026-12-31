@@ -1,3 +1,5 @@
+pub mod encounter;
+
 #[derive(Debug, Clone)]
 pub struct Camera {
     pub x: f32,

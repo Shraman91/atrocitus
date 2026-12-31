@@ -12,12 +12,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
-struct TracedChapel {
+struct TracedForest {
     scene: ForestScene,
     raster_calls: Rc<Cell<usize>>,
 }
 
-impl Scene for TracedChapel {
+impl Scene for TracedForest {
     fn update(
         &mut self,
         dt: f32,
@@ -46,15 +46,14 @@ impl Scene for TracedChapel {
     }
 }
 
-#[test]
-fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
+fn gpu_device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance = wgpu::Instance::default();
     let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::LowPower,
         ..Default::default()
     })) else {
-        eprintln!("Skipping native Chapel offscreen test: adapter unavailable");
-        return;
+        eprintln!("Skipping offscreen GPU tests: adapter unavailable");
+        return None;
     };
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("native-offscreen-test"),
@@ -65,12 +64,20 @@ fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
     }))
     .expect("create offscreen device");
     println!("Adapter: {:?}", adapter.get_info());
+    Some((device, queue))
+}
+
+#[test]
+fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
+    let Some((device, queue)) = gpu_device() else {
+        return;
+    };
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let bank = SpriteBank::build();
     let mut input = InputState::new();
     input.inject_mouse_move(107.0, 54.0);
     let count = Rc::new(Cell::new(0));
-    let mut chapel = SceneManager::new(Box::new(TracedChapel {
+    let mut chapel = SceneManager::new(Box::new(TracedForest {
         scene: ForestScene::new(Some(ClassKind::Knight), ForestPartId::Chapel, 0),
         raster_calls: Rc::clone(&count),
     }));
@@ -345,7 +352,200 @@ fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
         .unwrap();
     }
     verify_mesh_occlusion(&device, &queue, &bank);
+    verify_keep_transition(&device, &queue, &bank, capture_dir.as_deref());
     assert!(pollster::block_on(validation.pop()).is_none());
+}
+
+fn verify_keep_transition(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    bank: &SpriteBank,
+    capture_dir: Option<&std::path::Path>,
+) {
+    let center = crate::game::world::ForestAreaConfig::load()
+        .get_part(ForestPartId::CastleKeep)
+        .unwrap()
+        .stage_center
+        .unwrap();
+    let mut scene = ForestScene::new(Some(ClassKind::Knight), ForestPartId::CastleKeep, 0);
+    scene.switch_to_part(ForestPartId::CastleKeep, (center.0, center.1 + 68.0));
+    let count = Rc::new(Cell::new(0));
+    let mut keep = SceneManager::new(Box::new(TracedForest {
+        scene,
+        raster_calls: Rc::clone(&count),
+    }));
+    keep.on_resize(160, 100);
+    let mut native = NativeGpu::new(device, queue);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut pipeline = GpuPipeline::new(device, queue, format);
+    let target = new_target(device, 1280, 800, format);
+    let color = target.create_view(&Default::default());
+    let viewport = ViewportRect::fit(1280, 800, 160., 100., false);
+    let mut ui = UiCanvas::new(160, 50);
+    let mut input = InputState::new();
+    input.inject_mouse_move(110.0, 60.0);
+    input.inject_key_press(&[VirtualKey::W], Instant::now(), false);
+    let mut capture_stage = 0;
+    let mut engaged_at = None;
+    let fx = QualityPreset::High.post_process_config();
+    for tick in 0..159 {
+        if tick > 0 {
+            keep.update(crate::engine::timing::FIXED_DT_SECS, &input, bank);
+            input.consume_edges();
+        }
+        ui.clear();
+        let world = native
+            .extract(queue, &keep, bank, &mut ui, &input, 12.0)
+            .unwrap()
+            .expect("native Keep stays active across the encounter camera timeline");
+        let view = world
+            .arena
+            .expect("Keep uses the shared encounter projection");
+        if view.blend > 0.01 && engaged_at.is_none() {
+            engaged_at = Some(tick);
+            input.inject_key_release(&[VirtualKey::W]);
+        }
+        let frame = match capture_stage {
+            0 => Some("keep-exploration"),
+            1 if view.blend > 0.43 && view.blend < 0.8 => Some("greatwood-transition"),
+            2 if view.blend == 1.0 => Some("greatwood-perspective"),
+            3 if engaged_at.is_some_and(|engaged| tick - engaged > 105) => {
+                Some("greatwood-telegraph")
+            }
+            _ => None,
+        };
+        let Some(name) = frame else { continue };
+        let (sx, sy, _) = view.project(center.0, center.1);
+        let picked = view.ground(sx, sy).unwrap();
+        assert!((picked.0 - center.0).hypot(picked.1 - center.1) < 0.003);
+        pipeline
+            .render_native(
+                device,
+                queue,
+                &color,
+                (1280, 800),
+                viewport,
+                &world,
+                &mut native,
+                &ui,
+                fx,
+                0.0,
+                0.0,
+                3,
+            )
+            .unwrap();
+        assert_eq!((count.get(), pipeline.scene_upload_bytes), (0, 0));
+        assert!(native.stats.sprites > 5 && native.stats.mesh_triangles > 0);
+        if capture_stage > 0 {
+            assert_eq!(
+                (native.stats.mesh_bytes, native.stats.terrain_bytes),
+                (0, 0)
+            );
+        }
+        let pixels = capture(device, queue, &target, 1280, 800);
+        assert!(pixels.chunks_exact(4).any(|p| p[0] > 140 && p[1] > 100));
+        if let Some(dir) = capture_dir {
+            println!("{name} tilt {:.3}: {:?}", view.blend, native.stats);
+            image::save_buffer(
+                dir.join(format!("{name}-native.png")),
+                &pixels,
+                1280,
+                800,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+        if let Some(dir) = capture_dir {
+            let mut fb = Framebuffer::new(160, 100);
+            ui.clear();
+            keep.render(&mut fb, &mut ui, bank);
+            pipeline.render(
+                device, queue, &color, 1280, 800, viewport, &fb, &ui, fx, 0.0, 0.0, 0.0,
+            );
+            let pixels = capture(device, queue, &target, 1280, 800);
+            image::save_buffer(
+                dir.join(format!("{name}-legacy.png")),
+                &pixels,
+                1280,
+                800,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+            count.set(0);
+        }
+        capture_stage += 1;
+    }
+    assert_eq!(
+        capture_stage, 4,
+        "fixture should reach encounter telegraph in perspective"
+    );
+}
+
+pub(crate) fn capture_victory_fixture(
+    scene: ForestScene,
+    bank: &SpriteBank,
+    dir: &std::path::Path,
+) {
+    let (device, queue) = gpu_device().expect("victory capture requires a GPU adapter");
+    let mut scene = SceneManager::new(Box::new(scene));
+    scene.on_resize(160, 100);
+    let mut native = NativeGpu::new(&device, &queue);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut pipeline = GpuPipeline::new(&device, &queue, format);
+    let mut ui = UiCanvas::new(160, 50);
+    let target = new_target(&device, 1280, 800, format);
+    let color = target.create_view(&Default::default());
+    let input = InputState::new();
+    let viewport = ViewportRect::fit(1280, 800, 160., 100., false);
+    let fx = QualityPreset::High.post_process_config();
+    std::fs::create_dir_all(dir).unwrap();
+    let mut last = 0;
+    for (tick, name) in [
+        (18, "greatwood-victory"),
+        (88, "greatwood-return"),
+        (135, "greatwood-settled"),
+    ] {
+        for _ in last..tick {
+            scene.update(crate::engine::timing::FIXED_DT_SECS, &input, bank);
+        }
+        last = tick;
+        ui.clear();
+        let world = native
+            .extract(&queue, &scene, bank, &mut ui, &input, 12.0)
+            .unwrap()
+            .unwrap();
+        let view = world.arena.expect("victory remains in the native Keep");
+        match tick {
+            18 => assert_eq!(view.blend, 1.0),
+            88 => assert!((0.1..0.9).contains(&view.blend)),
+            _ => assert_eq!(view.blend, 0.0),
+        }
+        pipeline
+            .render_native(
+                &device,
+                &queue,
+                &color,
+                (1280, 800),
+                viewport,
+                &world,
+                &mut native,
+                &ui,
+                fx,
+                0.0,
+                0.0,
+                3,
+            )
+            .unwrap();
+        let pixels = capture(&device, &queue, &target, 1280, 800);
+        image::save_buffer(
+            dir.join(format!("{name}-native.png")),
+            &pixels,
+            1280,
+            800,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+    }
 }
 
 #[derive(Clone)]
@@ -354,6 +554,7 @@ struct OcclusionFixture {
     sprite: crate::assets::sprites::Sprite,
     ground: Vec<crate::engine::Color>,
     player_anchor: [f32; 2],
+    arena: Option<crate::game::camera::encounter::View>,
 }
 
 impl Scene for OcclusionFixture {
@@ -374,14 +575,21 @@ impl Scene for OcclusionFixture {
         use crate::engine::world_ink::WorldInk;
         use crate::engine::world_scene::{Ground, WorldView};
         list.camera = [0.0, 0.0, 160.0, 100.0];
-        list.billboard(60.0);
-        list.sprite(&self.sprite, 70, 35, false, 255);
+        list.arena = self.arena;
+        if self.arena.is_some() {
+            list.camera_facing([80.0, 60.0]);
+            list.sprite(&self.sprite, -10, -25, false, 255);
+        } else {
+            list.billboard(60.0);
+            list.sprite(&self.sprite, 70, 35, false, 255);
+        }
         Some(WorldView {
             camera: list.camera,
+            arena: self.arena,
             mesh: &self.mesh,
             player_anchor: self.player_anchor,
             ground: Ground {
-                generation: u64::MAX,
+                generation: u64::MAX - u64::from(self.arena.is_some()),
                 size: [160, 100],
                 pixels: &self.ground,
             },
@@ -427,6 +635,7 @@ fn verify_mesh_occlusion(device: &wgpu::Device, queue: &wgpu::Queue, bank: &Spri
         sprite,
         ground: vec![Color::rgb(0, 0, 100); 160 * 100],
         player_anchor: [5.0, 5.0],
+        arena: None,
     };
     let target = new_target(device, 256, 160, wgpu::TextureFormat::Rgba8Unorm);
     let color = target.create_view(&Default::default());
@@ -463,7 +672,7 @@ fn verify_mesh_occlusion(device: &wgpu::Device, queue: &wgpu::Queue, bank: &Spri
         player_anchor: [80., 60.],
         ..fixture.clone()
     };
-    let opaque = draw(fixture, &mut renderer, &mut presenter);
+    let opaque = draw(fixture.clone(), &mut renderer, &mut presenter);
     let offset = |x: usize, y: usize| 4 * ((y * 16 / 10) * 256 + x * 16 / 10);
     let head = offset(80, 40);
     let hidden_feet = offset(80, 54);
@@ -481,6 +690,41 @@ fn verify_mesh_occlusion(device: &wgpu::Device, queue: &wgpu::Queue, bank: &Spri
         (74..86).any(|x| (53..58).any(|y| faded[offset(x, y)] > 180)),
         "foreground obstruction fade must reveal the sprite"
     );
+    let floor = Rc::new(WorldMesh::chunked_floor(160, 100));
+    for (blend, yaw) in [
+        (0., 0.),
+        (0.25, -0.8),
+        (0.5, 0.75),
+        (0.85, -1.6),
+        (1.0, 0.4),
+    ] {
+        let view = crate::game::camera::encounter::View {
+            x: 80.,
+            y: 62.,
+            w: 160.,
+            h: 100.,
+            blend,
+            yaw,
+            lens: 0.93,
+            frame_offset: 0.0,
+            samples: 1.,
+        };
+        let (x, y, scale) = view.project(80., 60.);
+        let middle = offset(x.round() as usize, (y - 14.0 * scale).round() as usize);
+        let pixels = draw(
+            OcclusionFixture {
+                mesh: Rc::clone(&floor),
+                arena: Some(view),
+                ..fixture.clone()
+            },
+            &mut renderer,
+            &mut presenter,
+        );
+        assert!(
+            pixels[middle] > 180 && pixels[middle + 1] < 30,
+            "billboard or floor depth diverged from the shared view at blend {blend}, yaw {yaw}"
+        );
+    }
 }
 
 fn percentile_summary(mut values: Vec<f64>) -> [f64; 3] {

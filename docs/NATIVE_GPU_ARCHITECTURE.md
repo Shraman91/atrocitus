@@ -21,4 +21,8 @@ The [approved Phase 1 gate](ASCENSION_PLAN.md#phase-1-acceptance-tests) describe
 
 Scenes can now supply an immutable visual mesh beside their quad and light lists. [The native mesh renderer](../src/engine/gpu/native_mesh.rs) caches indexed geometry by terrain generation, culls projected piece bounds, and batches contiguous visible ranges with the same coverage mode. A world-space material shader samples the room's ground texture and a small atlas for architecture. It runs in the native color and depth pass before billboards. The F10 overlay shows visible parts, submitted triangles, and geometry upload bytes.
 
-Only the Chapel supplies geometry at this stage. The [projection and footprint rules](HD2D_RENDER_PIPELINE.md#phase-2-chapel-geometry) keep physical rendering coordinates independent of simulation and asset persistence.
+The [projection and footprint rules](HD2D_RENDER_PIPELINE.md#phase-2-chapel-geometry) keep physical rendering coordinates independent of simulation and asset persistence.
+
+## Phase 3 native Keep
+
+The Dread Keep uses the native path in exploration, through the Greatwood encounter, and on victory return. Its GPU mesh and sprite passes take the same [logical camera snapshot](HD2D_RENDER_PIPELINE.md#phase-3-shared-encounter-view) as terminal gameplay. Greatwood part frames use aligned albedo and emissive entries in the resident sprite atlas. Static mesh buffers include the Keep floor and ramparts. Ground warnings use the encounter's active geometry and extent. The legacy GPU option, stacked interfaces, and software debug overlays still use the compatibility presenter.

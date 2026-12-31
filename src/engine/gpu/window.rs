@@ -267,7 +267,13 @@ impl GpuApp {
                         distortion,
                         scale,
                     ) {
-                        Ok(()) => mode = "native-chapel",
+                        Ok(()) => {
+                            mode = if world.arena.is_some() {
+                                "native-keep"
+                            } else {
+                                "native-chapel"
+                            }
+                        }
                         Err(reason) => mode = reason,
                     }
                     encode_ms = ms(encode_start);
@@ -276,7 +282,7 @@ impl GpuApp {
                 Err(reason) => mode = reason,
             }
         }
-        if mode != "native-chapel" {
+        if !matches!(mode, "native-chapel" | "native-keep") {
             self.framebuffer.clear(Color::BLACK);
             self.ui.clear();
             self.scene_mgr

@@ -155,13 +155,13 @@ impl MeshGpu {
             stats.bytes = vertex_bytes.len() + index_bytes.len();
         }
         self.batches.clear();
-        for piece in view
-            .mesh
-            .pieces
-            .iter()
-            .filter(|piece| piece.visible(view.camera))
-        {
-            let fades = piece.obstructs(view.player_anchor);
+        for piece in view.mesh.pieces.iter().filter(|piece| {
+            view.arena.map_or_else(
+                || piece.visible(view.camera),
+                |arena| piece.visible_in_arena(arena),
+            )
+        }) {
+            let fades = view.arena.is_none() && piece.obstructs(view.player_anchor);
             stats.pieces += 1;
             stats.triangles += piece.indices.len() / 3;
             if let Some((range, last_fades)) = self.batches.last_mut()

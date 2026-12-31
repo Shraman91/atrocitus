@@ -1,9 +1,10 @@
-//! Orthographic world submission in simulation units. The target resolution is
+//! World submission in simulation units. The target resolution is
 //! chosen later by the presenter and never feeds into simulation or picking.
 
 use super::world_mesh::WorldMesh;
 use super::{Color, lighting::PointLight, world_ink::WorldInk};
 use crate::assets::{enemy_sprites::CharSprite, sprites::Sprite};
+use crate::game::camera::encounter::View;
 
 pub struct Ground<'a> {
     pub generation: u64,
@@ -16,6 +17,7 @@ pub struct WorldView<'a> {
     pub mesh: &'a WorldMesh,
     pub player_anchor: [f32; 2],
     pub camera: [f32; 4],
+    pub arena: Option<View>,
     pub ambient: Color,
     pub time: f32,
     pub fade: f32,
@@ -29,6 +31,7 @@ pub struct ImageId(pub u32);
 pub enum ImageSource<'a> {
     Sprite(&'a Sprite),
     Grid(&'static CharSprite, usize),
+    Encounter(&'static crate::assets::boss_sprites::CharSprite, usize),
 }
 
 pub trait WorldImages {
@@ -43,6 +46,7 @@ pub enum Shape {
     Ring,
     Line([f32; 4]),
     GateMist,
+    Sector { inner: f32, angle: f32, half: f32 },
 }
 
 pub struct Quad {
@@ -60,6 +64,7 @@ pub struct Quad {
 pub enum Placement {
     Ground,
     Billboard { z: f32 },
+    CameraFacing { anchor: [f32; 2] },
     Overlay { depth: f32 },
 }
 
@@ -73,6 +78,7 @@ pub struct WorldList<'a> {
     pub draws: &'a mut WorldDraws,
     images: &'a mut dyn WorldImages,
     pub camera: [f32; 4],
+    pub arena: Option<View>,
     placement: Placement,
     sequence: u32,
     unlit: bool,
@@ -86,6 +92,7 @@ impl<'a> WorldList<'a> {
             draws,
             images,
             camera: [0.0; 4],
+            arena: None,
             placement: Placement::Ground,
             sequence: 0,
             unlit: false,
@@ -103,12 +110,62 @@ impl<'a> WorldList<'a> {
         self.unlit = false;
     }
 
+    pub fn camera_facing(&mut self, anchor: [f32; 2]) {
+        self.placement = Placement::CameraFacing { anchor };
+        self.unlit = false;
+    }
+
     pub fn overlay(&mut self, depth: f32) {
         self.placement = Placement::Overlay { depth };
         self.unlit = true;
     }
 
-    fn visible(&self, [x, y, w, h]: [f32; 4]) -> bool {
+    fn visible(&self, [mut x, mut y, mut w, mut h]: [f32; 4]) -> bool {
+        if let Some(view) = self.arena {
+            match self.placement {
+                Placement::CameraFacing { anchor } => {
+                    if view.w_at(view.depth(anchor[0], anchor[1])) < 0.15 {
+                        return false;
+                    }
+                    let (sx, sy, scale) = view.project(anchor[0], anchor[1]);
+                    x = sx + x * scale;
+                    y = sy + y * scale;
+                    w *= scale;
+                    h *= scale;
+                }
+                Placement::Ground => {
+                    let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)];
+                    if corners
+                        .iter()
+                        .all(|&(x, y)| view.w_at(view.depth(x, y)) < 0.15)
+                    {
+                        return false;
+                    }
+                    if corners
+                        .iter()
+                        .any(|&(x, y)| view.w_at(view.depth(x, y)) < 0.15)
+                    {
+                        return true;
+                    }
+                    let bounds = corners.into_iter().map(|(x, y)| view.project(x, y)).fold(
+                        [
+                            f32::INFINITY,
+                            f32::INFINITY,
+                            f32::NEG_INFINITY,
+                            f32::NEG_INFINITY,
+                        ],
+                        |[l, t, r, b], (sx, sy, _)| [l.min(sx), t.min(sy), r.max(sx), b.max(sy)],
+                    );
+                    [x, y, w, h] = [
+                        bounds[0],
+                        bounds[1],
+                        bounds[2] - bounds[0],
+                        bounds[3] - bounds[1],
+                    ];
+                }
+                _ => {}
+            }
+        }
         let [left, top, width, height] = self.camera;
         x + w > left && y + h > top && x < left + width && y < top + height
     }
@@ -164,6 +221,52 @@ impl<'a> WorldList<'a> {
         );
     }
 
+    pub fn encounter_sprite(
+        &mut self,
+        sprite: &'static crate::assets::boss_sprites::CharSprite,
+        frame: usize,
+        offset: [f32; 2],
+        scale: f32,
+        flip: bool,
+        alpha: u8,
+    ) {
+        let (w, h) = sprite.size();
+        self.image(
+            ImageSource::Encounter(sprite, frame % sprite.frames.len()),
+            [
+                offset[0] * scale,
+                offset[1] * scale,
+                w as f32 * scale,
+                h as f32 * scale,
+            ],
+            flip,
+            alpha,
+        );
+    }
+
+    pub fn sector(
+        &mut self,
+        center: (f32, f32),
+        range: (f32, f32),
+        direction: (f32, f32),
+        color: Color,
+    ) {
+        let (inner, outer) = range;
+        if outer <= 0.0 {
+            return;
+        }
+        self.push(
+            [center.0 - outer, center.1 - outer, outer * 2.0, outer * 2.0],
+            Shape::Sector {
+                inner: inner / outer,
+                angle: direction.0,
+                half: direction.1,
+            },
+            color,
+            false,
+        );
+    }
+
     pub fn solid(&mut self, rect: [i32; 4], color: Color) {
         self.push(rect.map(|v| v as f32), Shape::Solid, color, false);
     }
@@ -206,7 +309,9 @@ impl WorldInk for WorldList<'_> {
         alpha: u8,
     ) {
         let placement = self.placement;
-        self.placement = Placement::Billboard { z: ground_z };
+        if self.arena.is_none() {
+            self.placement = Placement::Billboard { z: ground_z };
+        }
         self.sprite(sprite, position.0, position.1, flip, alpha);
         self.placement = placement;
     }
@@ -240,7 +345,12 @@ impl WorldInk for WorldList<'_> {
     fn contact_shadow(&mut self, x: i32, y: i32, rx: i32, ry: i32, color: Color) {
         let placement = self.placement;
         self.placement = Placement::Ground;
-        self.draw_ellipse(x, y, rx, ry, color);
+        let [ox, oz] = if let Placement::CameraFacing { anchor } = placement {
+            anchor
+        } else {
+            [0.0; 2]
+        };
+        self.draw_ellipse(x + ox.round() as i32, y + oz.round() as i32, rx, ry, color);
         self.placement = placement;
     }
 

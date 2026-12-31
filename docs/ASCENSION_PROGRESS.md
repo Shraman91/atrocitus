@@ -6,7 +6,7 @@ Complete. Audited pre-Ascension commit `fbbbe2f`, checked the engineering guide 
 
 ## Phase 1 — Native GPU render architecture
 
-Implemented the approved Desecrated Chapel slice with a native ground pass, instanced sprites, depth-aware transparency, point lights, and shared UI. The tested native frames used zero full-world texture upload bytes and zero CPU world raster calls. The terminal renderer and legacy GPU remain available. Menus, stacked overlays, software world diagnostics, and regions outside the Chapel use the legacy GPU route. See the [renderer architecture](NATIVE_GPU_ARCHITECTURE.md), the [Chapel comparison frames](VISUAL_QA_REPORT.md#phase-1-chapel), and the [measured results](PERFORMANCE_REPORT.md#phase-1-chapel).
+Implemented the approved Desecrated Chapel slice with a native ground pass, instanced sprites, depth-aware transparency, point lights, and shared UI. The tested native frames used zero full-world texture upload bytes and zero CPU world raster calls. At Phase 1, the Chapel was the native region and the legacy route handled other regions, menus, and stacked overlays. See the [renderer architecture](NATIVE_GPU_ARCHITECTURE.md), the [Chapel comparison frames](VISUAL_QA_REPORT.md#phase-1-chapel), and the [measured results](PERFORMANCE_REPORT.md#phase-1-chapel).
 
 From the repository root, launch either GPU pipeline or the terminal edition.
 
@@ -28,4 +28,14 @@ The native Chapel now draws indexed floor chunks, pointed arches, pews, an altar
 - [Native Chapel screenshots and depth verification](VISUAL_QA_REPORT.md#phase-2-chapel-geometry)
 - [GPU geometry workload and timings](PERFORMANCE_REPORT.md#phase-2-chapel-geometry)
 
-Windows verification passed workspace checks, strict Clippy, independent release builds, and 116 terminal plus 122 GPU workspace tests. The Phase 2 terminal release passed all three required grid sizes through ConPTY. The repository-wide formatter reports the same 64 paths as the Phase 1 baseline. Phase 3 awaits approval.
+Windows verification passed workspace checks, strict Clippy, independent release builds, and 116 terminal plus 122 GPU workspace tests. The Phase 2 terminal release passed all three required grid sizes through ConPTY. The repository-wide formatter reported the same 64 paths as the Phase 1 baseline. Phase 2 is committed as `ca6b609`.
+
+## Phase 3 — Unified camera and cinematic boss perspective
+
+A shared encounter camera now drives the Greatwood introduction, active perspective, victory hold, and return. The Dread Keep stays on the native GPU route throughout the transition. Terminal and legacy GPU use the same view math with the existing software render path. Boss lock-on uses **Tab** and reduced motion skips the entrance and return tracks. The fixed-step combat timeline and checkpoint flow use the existing encounter simulation.
+
+- [Shared camera and projection](HD2D_RENDER_PIPELINE.md#phase-3-shared-encounter-view)
+- [Greatwood gameplay captures and QA](VISUAL_QA_REPORT.md#phase-3-greatwood-camera)
+- [Native Keep submission counts](PERFORMANCE_REPORT.md#phase-3-native-keep)
+
+Windows verification passed workspace checks, strict Clippy, independent release builds, and 121 terminal plus 127 GPU workspace tests. The repository-wide formatter still reports 63 paths with pre-existing drift. Phase 4 awaits approval.

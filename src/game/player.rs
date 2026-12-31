@@ -836,9 +836,9 @@ impl Player {
         }
 
         // Player facing: mouse aim when actively aiming, or smooth keyboard turning in 3D view.
-        let use_mouse_aim = view_control.map_or(input.mouse_ever_detected, |(_, active)| active);
+        let use_world_aim = view_control.map_or(input.mouse_ever_detected, |(_, active)| active);
         if !self.is_rolling && !self.is_attacking {
-            if use_mouse_aim && input.mouse_ever_detected {
+            if use_world_aim {
                 let aim_dx = mouse_world.0 - self.x;
                 let aim_dy = mouse_world.1 - self.y;
                 if aim_dx * aim_dx + aim_dy * aim_dy >= 144.0 {
@@ -868,7 +868,7 @@ impl Player {
         let aim_dx = mouse_world.0 - self.x;
         let aim_dy = mouse_world.1 - self.y;
         let aim_dist_sq = aim_dx * aim_dx + aim_dy * aim_dy;
-        let (aim_norm, aim_angle) = if use_mouse_aim && input.mouse_ever_detected && aim_dist_sq >= 36.0 {
+        let (aim_norm, aim_angle) = if use_world_aim && aim_dist_sq >= 36.0 {
             let d = aim_dist_sq.sqrt();
             ((aim_dx / d, aim_dy / d), aim_dy.atan2(aim_dx))
         } else {

@@ -274,7 +274,11 @@ mod tests {
 
         scene.switch_to_part(ForestPartId::CastleKeep, (240., 206.));
         let input = InputState::new();
-        scene.update(1. / 60., &input, &bank);
+        use crate::game::camera::encounter::CameraMode;
+        for _ in 0..75 {
+            scene.update(1. / 60., &input, &bank);
+        }
+        assert_eq!(scene.encounter_camera.mode(), CameraMode::BossPerspective);
         for _ in 0..4 {
             scene.player.hit_enemies_this_attack.clear();
             scene.hitboxes.push(Hitbox {
@@ -292,14 +296,26 @@ mod tests {
         }
         let reward = scene.combat_data.greatwood.soul_reward;
         assert!(scene.boss.phase == Phase::Fallen);
+        assert_eq!(scene.encounter_camera.mode(), CameraMode::BossVictory);
         assert_eq!(scene.player.souls, 61 + reward);
         assert!(scene.victory_banner_timer > 3.0);
+        #[cfg(feature = "gpu")]
+        if let Some(dir) = std::env::var_os("ATROCITUS_ASCENSION_VICTORY_CAPTURE_DIR") {
+            crate::engine::gpu::capture_victory_fixture(scene, &bank, &std::path::PathBuf::from(dir));
+            return;
+        }
         for _ in 0..60 {
             scene.update(1. / 60., &input, &bank);
         }
+        assert_eq!(scene.encounter_camera.mode(), CameraMode::ReturnToExploration);
         let mut banner = Framebuffer::new(120, 80);
         scene.draw_victory_banner(&mut banner);
         assert!(banner.pixels.contains(&Palette::TEXT_GOLD));
+        for _ in 0..75 {
+            scene.update(1. / 60., &input, &bank);
+        }
+        assert_eq!(scene.encounter_camera.mode(), CameraMode::ExplorationOrthographic);
+        assert_eq!(scene.player.souls, 61 + reward);
         let saved = SaveData::load();
         assert!(saved.in_forest);
         assert_eq!(saved.corruption.level(), 75.0);
@@ -313,6 +329,7 @@ mod tests {
         );
         assert_eq!(restored.current_part_id, ForestPartId::CastleKeep);
         assert!(restored.boss.phase == Phase::Fallen);
+        assert_eq!(restored.encounter_camera.mode(), CameraMode::ExplorationOrthographic);
         assert_eq!(restored.player.hp, restored.player.effective_max_hp());
         assert_eq!(restored.player.corruption(), saved.corruption);
         assert_eq!(restored.player.progression(), saved.progression);

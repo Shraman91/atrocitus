@@ -2,7 +2,6 @@ use crate::engine::Color;
 use crate::engine::world_mesh::{Material, WorldMesh};
 use crate::game::world::{PropType, World};
 
-const CHUNK_SIDE: usize = 64;
 const WHITE: Color = Color::WHITE;
 const SHADED_STONE: Color = Color::rgb(197, 188, 183);
 const PALE_STONE: Color = Color::rgb(234, 225, 218);
@@ -21,29 +20,7 @@ pub(super) fn has_mesh(prop: PropType) -> bool {
 }
 
 pub(super) fn build(world: &World) -> WorldMesh {
-    let mut mesh = WorldMesh::default();
-    for z in (0..world.height).step_by(CHUNK_SIDE) {
-        for x in (0..world.width).step_by(CHUNK_SIDE) {
-            let (x0, z0) = (x as f32, z as f32);
-            let x1 = (x + CHUNK_SIDE).min(world.width) as f32;
-            let z1 = (z + CHUNK_SIDE).min(world.height) as f32;
-            let w = world.width as f32;
-            let h = world.height as f32;
-            mesh.piece(false, |mesh| {
-                mesh.face(
-                    [[x0, 0.0, z0], [x0, 0.0, z1], [x1, 0.0, z1], [x1, 0.0, z0]],
-                    [
-                        [x0 / w, z0 / h],
-                        [x0 / w, z1 / h],
-                        [x1 / w, z1 / h],
-                        [x1 / w, z0 / h],
-                    ],
-                    Material::Ground,
-                    WHITE,
-                )
-            });
-        }
-    }
+    let mut mesh = WorldMesh::chunked_floor(world.width, world.height);
     for prop in &world.props {
         let x = prop.x as f32;
         let z = prop.base_y as f32;

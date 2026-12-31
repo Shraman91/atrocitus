@@ -31,3 +31,16 @@ The Phase 2 offscreen trace ran on the same Iris Xe Vulkan adapter, with a 480×
 | GPU composite and glyphs | 0.702 ms | 0.714 ms | 0.723 ms |
 
 These debug-build samples record the offscreen workload while the workspace verification matrix was running. Interactive frame pacing remains unmeasured. The capture uses `native_chapel_draws_without_software_raster_and_keeps_resident_assets` with `ATROCITUS_ASCENSION_CAPTURE_DIR` set to the image output directory.
+
+## Phase 3 native Keep
+
+The Iris Xe Vulkan gameplay fixture submitted the following world workloads at 480×300 internal resolution and 1280×800 output. It used the display-independent logical view at every camera stage.
+
+| Stage | Visible sprites | Mesh triangles | World draws | Instance bytes |
+|---|---:|---:|---:|---:|
+| Exploration | 11 | 24 | 6 | 2,208 |
+| Entrance tilt | 31 | 146 | 13 | 5,280 |
+| Active perspective | 26 | 164 | 15 | 5,088 |
+| Root warning | 27 | 164 | 15 | 4,992 |
+
+The initial frame uploaded 51,272 bytes of mesh data and 1,130,500 bytes of ground texture data. Both resources stayed resident through the sampled tilt, perspective, and attack frames. Each sampled native Keep frame used zero complete world framebuffer upload bytes and zero software world raster calls. Interactive frame pacing remains unmeasured.

@@ -851,11 +851,30 @@ impl Enemy {
         draws: &mut crate::engine::world_scene::WorldList<'_>,
         bank: &SpriteBank,
     ) {
+        self.extract_visual(draws, bank, (self.x.round() as i32, self.y.round() as i32));
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn extract_arena_world(
+        &self,
+        draws: &mut crate::engine::world_scene::WorldList<'_>,
+        bank: &SpriteBank,
+    ) {
+        draws.camera_facing([self.x, self.y]);
+        self.extract_visual(draws, bank, (0, 0));
+    }
+
+    #[cfg(feature = "gpu")]
+    fn extract_visual(
+        &self,
+        draws: &mut crate::engine::world_scene::WorldList<'_>,
+        bank: &SpriteBank,
+        (x, y): (i32, i32),
+    ) {
         use crate::engine::world_ink::WorldInk;
         if self.is_corpse_consumed {
             return;
         }
-        let (x, y) = (self.x.round() as i32, self.y.round() as i32);
         let py = y - self.z.round() as i32;
         let (rx, ry, shadow) = self.shadow_ink();
         draws.contact_shadow(x, y, rx, ry, shadow);

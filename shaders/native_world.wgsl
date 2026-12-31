@@ -7,6 +7,8 @@ struct World {
     camera: vec4<f32>,
     ambient: vec4<f32>,
     projection: vec4<f32>,
+    arena_origin_yaw: vec4<f32>,
+    arena_lens: vec4<f32>,
     time_and_light_count: vec4<f32>,
     lights: array<Light, 24>,
 };
@@ -54,6 +56,33 @@ fn camera_depth(position: vec3<f32>) -> f32 {
     return 0.12 + 0.8 * clamp((world.projection.y - forward) / world.projection.z, 0.0, 1.0);
 }
 
+fn arena_clip(position: vec3<f32>, bias: f32) -> vec4<f32> {
+    let delta = position.xz - world.arena_origin_yaw.xy;
+    let s = world.arena_origin_yaw.z;
+    let c = world.arena_origin_yaw.w;
+    let cam = vec2(delta.x * c + delta.y * s, -delta.x * s + delta.y * c);
+    let tilt = world.arena_lens.x;
+    let zoom = world.arena_lens.y;
+    let w = 1.0 - tilt * cam.y / 100.0;
+    let vertical = 1.0 - tilt * 0.48;
+    let elevation = mix(world.projection.x, 1.0, tilt) * position.y;
+    let z = 0.66 * (w - 0.15 * tilt) - (1.0 - tilt) * cam.y / 4096.0;
+    return vec4(
+        2.0 * zoom * cam.x / world.camera.z,
+        (1.0 - 2.0 * world.arena_lens.z / world.camera.w) * w
+            - 2.0 * zoom * (cam.y * vertical - elevation) / world.camera.w,
+        z - bias * w,
+        w,
+    );
+}
+
+fn world_clip(position: vec3<f32>, bias: f32) -> vec4<f32> {
+    if world.arena_lens.w > 0.0 {
+        return arena_clip(position, bias);
+    }
+    return clip_at(project(position), camera_depth(position) - bias);
+}
+
 @vertex fn vs_world(@builtin(vertex_index) vertex: u32, instance: Instance) -> Varyings {
     let corners = array<vec2<f32>, 6>(
         vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
@@ -73,10 +102,16 @@ fn camera_depth(position: vec3<f32>) -> f32 {
         out.position = vec3(out.world_xy.x, elevation, max(z, out.world_xy.y));
         out.standing = 1u;
     }
-    if placement == 2u {
+    if placement == 3u {
+        out.position = vec3(instance.placement.y, max(0.0, -out.world_xy.y), instance.placement.z);
+        out.standing = 1u;
+        let foot = arena_clip(vec3(out.position.x, 0.0, out.position.z), instance.placement.w);
+        let offset = out.world_xy * (2.0 * world.arena_lens.y) / world.camera.zw;
+        out.clip = vec4(foot.x + offset.x, foot.y - offset.y, foot.z, foot.w);
+    } else if placement == 2u {
         out.clip = clip_at(out.world_xy, instance.placement.y - instance.placement.z);
     } else {
-        out.clip = clip_at(project(out.position), camera_depth(out.position) - instance.placement.z);
+        out.clip = world_clip(out.position, instance.placement.z);
     }
     out.uv = mix(instance.uv.xy, instance.uv.zw, out.local);
     out.tint = instance.tint;
@@ -112,6 +147,16 @@ fn shade(in: Varyings) -> vec4<f32> {
         let wave = sin(pixel.x * 0.33 + pixel.y * 0.42 - world.time_and_light_count.x * 2.5);
         ink = vec4(ink.rgb * (1.2 + wave * 0.30), ink.a * (0.7 + wave * 0.24));
         glow = 0.36;
+    } else if kind == 7u {
+        let delta = in.local * 2.0 - 1.0;
+        let radius = length(delta);
+        if radius < in.shape.x || radius > 1.0
+            || dot(delta, in.shape.yz) < in.shape.w * radius {
+            discard;
+        }
+        let edge = smoothstep(0.90, 1.0, radius);
+        ink = vec4(ink.rgb * (1.0 + 0.30 * edge), ink.a * (0.54 + 0.46 * edge));
+        glow = 0.80;
     }
 
     if in.mode.z > 0.0 {
@@ -176,7 +221,7 @@ struct MeshVarying {
 
 @vertex fn vs_mesh(vertex: MeshVertex, @builtin(instance_index) faded: u32) -> MeshVarying {
     var out: MeshVarying;
-    out.clip = clip_at(project(vertex.position), camera_depth(vertex.position));
+    out.clip = world_clip(vertex.position, 0.0);
     out.position = vertex.position;
     out.normal = vertex.normal;
     out.uv = vertex.uv;
@@ -187,6 +232,16 @@ struct MeshVarying {
 }
 
 @fragment fn fs_mesh(in: MeshVarying) -> @location(0) vec4<f32> {
+    if in.material == 6u && world.arena_lens.w > 0.0 && world.arena_lens.x > 0.02 {
+        // At the rim the chase eye can sit outside a wall. Only the inward
+        // face in front of the eye is visible.
+        let eye_distance = 100.0 / world.arena_lens.x;
+        let direction = vec2(-world.arena_origin_yaw.z, world.arena_origin_yaw.w);
+        let eye = world.arena_origin_yaw.xy + direction * eye_distance;
+        if dot(eye - in.position.xz, in.normal.xz) <= 0.0 {
+            discard;
+        }
+    }
     if in.faded != 0u {
         // Stable coverage in logical pixels, with no holes in the solid base.
         let pixel = vec2<i32>(floor(project(in.position)));
@@ -203,7 +258,8 @@ struct MeshVarying {
     }
     // Each square has its own nearest-sampled, repeating tile. Integer loads
     // keep the adjacent material from leaking into the seam.
-    let texel = vec2<i32>(floor(fract(in.uv) * 32.0)) + vec2<i32>(i32(in.material - 1u) * 32, 0);
+    let tile = select(in.material - 1u, 0u, in.material == 6u);
+    let texel = vec2<i32>(floor(fract(in.uv) * 32.0)) + vec2<i32>(i32(tile) * 32, 0);
     let ink = textureLoad(materials, texel, 0).rgb * in.tint.rgb;
     let sky = max(dot(in.normal, normalize(vec3(-0.48, 0.84, 0.39))), 0.0);
     let stone_light = lighting + sky * vec3(0.26, 0.29, 0.35);

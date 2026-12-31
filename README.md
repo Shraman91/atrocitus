@@ -7,7 +7,7 @@
 ## Overview
 
 **Atrocitus** delivers a dark-fantasy action RPG rendered natively in 24-bit TrueColor terminals (`default = []`, zero GPU dependencies) with an optional native windowed GPU backend (`--features gpu`). Both backends drive the exact same fixed-timestep simulation, assets, combat logic, world data, and save files via a dual-layer architecture:
-1. **Pixel Layer (`Framebuffer`)**: Logical `W × 2H` (plus `2W × 4H` detail mode) presented as Unicode half-blocks (`▀`), `2×2` quadrants (`▘▝▀...█`), or `2×4` Braille cells in terminal mode, and nearest-neighbor textures with WGSL effects in legacy GPU mode. The optional native Chapel path draws the world directly with instanced GPU sprites and depth testing.
+1. **Pixel Layer (`Framebuffer`)**: Logical `W × 2H` (plus `2W × 4H` detail mode) presented as Unicode half-blocks (`▀`), `2×2` quadrants (`▘▝▀...█`), or `2×4` Braille cells in terminal mode, and nearest-neighbor textures with WGSL effects in legacy GPU mode. The optional native path draws the Chapel and Dread Keep with world geometry, instanced sprites, and depth testing.
 2. **Real Monospace Character UI Layer (`UiCanvas`)**: Crisp `W × H` terminal cells with box-drawing borders (`─ │ ┌ ┐ └ ┘`), `unicode-width` wrapping, padding, and `ui.clear_rect(...)` punch-through for sprite previews.
 3. **Differential Output (`DiffRenderer`) / GPU Glyph Atlas**: Batches changed terminal cells with zero-`core::fmt` ANSI emission and DEC synchronized output (`?2026h`/`?2026l`), or renders instanced glyphs from a procedural `128×256` bitmap atlas in `wgpu`.
 
@@ -85,7 +85,7 @@ Open **Settings** from the title or pause menu. Use **Tab** to move between Audi
 | **Mouse Cursor** | Aim Character Facing / Perspective Boss Picking |
 | **LMB / RMB** | Primary Attack / Class Secondary (Block, Nova, Shadowstep, Flintlock, Eye) |
 | **Space** | Eased Dodge Roll in WASD Direction (i-frames + ghost trails) |
-| **Tab** | Exploration Lock-On / UI Tab Switch |
+| **Tab** | Lock on to a nearby enemy or the Greatwood during combat. Switch tabs in menus. |
 | **E** / **Left-Click** | Interact with NPCs, Bonfire, Gate, Loot / Consume Corpse (Mage) |
 | **V** | Bonfire Blight Rite / Moonroot Passage (when eligible) |
 | **M / B / K** | Map (Fog-of-War) / Backpack (5x4 Grid) / Spellbook |
@@ -129,7 +129,7 @@ cargo run --release -- --renderer terminal
 # Optional GPU window with the legacy renderer (wgpu + winit)
 cargo run --release --features gpu -- --renderer gpu
 
-# Ascension native GPU renderer for the Desecrated Chapel
+# Ascension native GPU renderer for the Chapel and Dread Keep
 cargo run --release --features gpu -- --renderer gpu --gpu-pipeline native
 
 # Standalone RON level editor / validator
@@ -141,7 +141,7 @@ cargo run --release -- --mods-dir ./my_mods
 
 ### Notable CLI Flags
 - `--renderer <terminal|gpu|auto>` — select backend (`auto` falls back cleanly to terminal if GPU fails)
-- `--gpu-pipeline <legacy|native>` selects GPU world rendering. `legacy` is the default. `native` renders the Desecrated Chapel with GPU geometry and instanced sprites, using legacy GPU presentation in other areas and stacked overlays. F10 shows the active pipeline. [Chapel comparison frames](docs/VISUAL_QA_REPORT.md#phase-1-chapel)
+- `--gpu-pipeline <legacy|native>` selects GPU world rendering. `legacy` is the default. `native` renders the Desecrated Chapel and Dread Keep with GPU geometry and instanced sprites, using legacy GPU presentation in other areas and stacked overlays. F10 shows the active pipeline. [Ascension visual QA](docs/VISUAL_QA_REPORT.md)
 - `--quality <low|medium|high|ultra>` — presentation quality tier (never changes combat/hitboxes)
 - `--subcell <auto|half|quadrant|braille>` — terminal glyph resolution mode
 - `--color-step <1|2|4|8>` — quantize ANSI RGB channels to lower PTY bandwidth

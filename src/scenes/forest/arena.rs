@@ -7,6 +7,10 @@ use crate::game::combat::GreatwoodConfig;
 use crate::game::player::wrap_angle;
 use std::f32::consts::FRAC_PI_2;
 
+#[cfg(feature = "gpu")]
+#[path = "arena_native.rs"]
+mod native;
+
 const TREE_SCALE: f32 = 0.74;
 const SAC_FOOTPRINTS: [(f32, f32); 3] = [(-12., 2.), (12., 2.), (0., -9.)];
 const ASH_DURATION: f32 = 2.15;
@@ -21,9 +25,6 @@ const SWEEP_INNER_RADIUS: f32 = 12.0;
 const SWEEP_OUTER_RADIUS: f32 = 54.0;
 const SWEEP_OUTER_EXPOSED: f32 = 58.0;
 const SWEEP_HALF_ANGLE: f32 = 1.13; // ~65 deg each side (~130 deg total arc)
-const CAM_DEADZONE: f32 = 0.16;
-const CAM_FOLLOW_RATE: f32 = 1.65;
-const CAM_MAX_YAW_SPEED: f32 = 1.25;
 const DEFAULT_STAGE_RADIUS: f32 = 92.0;
 
 #[derive(Default, PartialEq, Eq)]
@@ -68,9 +69,7 @@ pub(super) struct Encounter {
     core: i32,
     max_hp: f32,
     health_trail: f32,
-    elapsed: f32,
     settling: f32,
-    settle_blend: f32,
     cycle: f32,
     target: (f32, f32),
     attack: usize,
@@ -90,9 +89,7 @@ impl Encounter {
             core: config.core_health.max(1),
             max_hp,
             health_trail: max_hp,
-            elapsed: 0.,
             settling: 0.,
-            settle_blend: 1.,
             cycle: 0.,
             target: (0., 0.),
             attack: 0,
@@ -110,20 +107,6 @@ impl Encounter {
         self.core = 0;
         self.health_trail = 0.;
         self.settling = 0.;
-    }
-
-    pub fn perspective(&self) -> bool {
-        self.active() || self.settling > 0.
-    }
-
-    pub fn blend_factor(&self) -> f32 {
-        let raw = if self.phase == Phase::Fallen {
-            (self.settling / 1.3).clamp(0., 1.)
-        } else {
-            (self.elapsed / 1.1).clamp(0., 1.)
-        };
-        // Smoothstep eases camera transitions cleanly at start and settle.
-        raw * raw * (3. - 2. * raw) * self.settle_blend
     }
 
     pub fn active(&self) -> bool {
@@ -201,6 +184,19 @@ impl Encounter {
         }
     }
 
+    fn attack_sprite(&self) -> (&'static art::CharSprite, usize, f32) {
+        let age = self.pose_age();
+        if self.current_attack() == BossAttack::RootSpike {
+            (&art::ROOT_SPIKE, if age < IMPACT { 0 } else if age < 2.8 { 1 } else { 2 }, 0.)
+        } else if age < IMPACT {
+            (&art::POD, art::POD.frame_at(age), (IMPACT - age) * 45.)
+        } else if age < 2.76 {
+            (&art::POD_BURST, (((age - IMPACT) / 0.12) as usize).min(2), 0.)
+        } else {
+            (&art::SPORE_CLOUD, art::SPORE_CLOUD.frame_at(age), 0.)
+        }
+    }
+
     // Melee targets occupy the two flanks and the north side of the root ball.
     pub fn hit(
         &mut self,
@@ -217,7 +213,6 @@ impl Encounter {
             }
             self.core = (self.core - damage).max(0);
             if self.core == 0 {
-                self.settle_blend = self.blend_factor();
                 self.phase = Phase::Fallen;
                 self.settling = ASH_DURATION;
                 play(SoundCue::GreatwoodFalls);
@@ -240,13 +235,9 @@ impl Encounter {
         false
     }
 
-    fn pose(&self, time: f32, mut put: impl FnMut(i32, i32, Color, bool)) {
-        let ash = self.ash_progress();
+    fn pose_parts(&self, time: f32, mut draw: impl FnMut(art::BossPart, usize, i32, i32)) {
         let age = self.pose_age();
         let attack = self.current_attack();
-        if ash >= 1. {
-            return;
-        }
 
         // Body lift/slam offset for the AoE stomp attack.
         let body_y_off = if self.active() && attack == BossAttack::AoEStomp {
@@ -323,6 +314,16 @@ impl Encounter {
                 }
                 _ => 0,
             };
+            draw(part, frame, part_dx, part_dy);
+        }
+    }
+
+    fn pose(&self, time: f32, mut put: impl FnMut(i32, i32, Color, bool)) {
+        let ash = self.ash_progress();
+        if ash >= 1.0 {
+            return;
+        }
+        self.pose_parts(time, |part, frame, part_dx, part_dy| {
             part.draw(frame, part_dx, part_dy, |x, y, [r, g, b], glow| {
                 let color = Color::rgb(r, g, b);
                 if ash == 0. {
@@ -345,36 +346,21 @@ impl Encounter {
                     );
                 }
             });
-        }
+        });
     }
 }
 
 impl ForestScene {
     pub(super) fn arena_yaw(&self) -> f32 {
-        self.cam_yaw * self.boss.blend_factor()
+        self.encounter_camera.projected_yaw()
     }
 
-    fn view(&self) -> View {
-        let blend = self.boss.blend_factor();
-        let yaw = self.arena_yaw();
-        let (s, c) = yaw.sin_cos();
-        let top_x = self.camera.x + self.camera.screen_w * 0.5;
-        let top_y = self.camera.y + self.camera.screen_h * 0.5;
-        let (shake_ox, shake_oy) = self.player.shake_offset(self.time);
-
-        // Player-oriented pivot looks slightly ahead along the camera forward direction.
-        let look_ahead = 22.0;
-        let target_x = self.player.x + s * look_ahead;
-        let target_y = self.player.y - c * look_ahead;
-        View {
-            x: top_x + (target_x - top_x) * blend + shake_ox * blend,
-            y: top_y + (target_y - top_y) * blend + shake_oy * blend,
-            w: self.camera.screen_w,
-            h: self.camera.screen_h,
-            blend,
-            yaw,
-            samples: 1.,
-        }
+    pub(super) fn view(&self) -> View {
+        let target = self.area_config.get_part(self.current_part_id)
+            .and_then(|part| part.stage_center).unwrap_or((self.player.x, self.player.y));
+        self.encounter_camera.snapshot(
+            &self.camera, (self.player.x, self.player.y), target, self.player.shake_offset(self.time),
+        )
     }
 
     pub(super) fn arena_aim(&self, mouse: (f32, f32)) -> (f32, f32) {
@@ -405,8 +391,21 @@ impl ForestScene {
         ))
     }
 
+    pub(super) fn arena_lock_target(&self, center: (f32, f32)) -> (f32, f32) {
+        SAC_FOOTPRINTS.into_iter().zip(self.boss.sacs)
+            .filter(|(_, health)| *health > 0)
+            .map(|((x, y), _)| (center.0 + x, center.1 + y))
+            .min_by(|a, b| {
+                let distance = |(x, y): (f32, f32)| (self.player.x - x).hypot(self.player.y - y);
+                distance(*a).total_cmp(&distance(*b))
+            })
+            .unwrap_or(center)
+    }
+
     pub(super) fn update_arena(&mut self, dt: f32, center: (f32, f32)) {
         self.boss.settling = (self.boss.settling - dt).max(0.);
+        let reduced_motion = self.player.accessibility().reduced_motion;
+        self.encounter_camera.settle(dt, reduced_motion);
         self.boss.stomp_ring_timer = (self.boss.stomp_ring_timer - dt).max(0.);
         self.boss.health_trail =
             (self.boss.health_trail - dt * self.boss.max_hp * 0.31).max(self.boss.hp() as f32);
@@ -420,7 +419,7 @@ impl ForestScene {
             self.boss.phase = Phase::Fighting;
             // Face the player toward the Greatwood on engagement so the camera frames it cleanly.
             self.player.facing_angle = (center.1 - self.player.y).atan2(center.0 - self.player.x);
-            self.cam_yaw = wrap_angle(self.player.facing_angle + FRAC_PI_2);
+            self.encounter_camera.engage(wrap_angle(self.player.facing_angle + FRAC_PI_2), reduced_motion);
             play(SoundCue::GreatwoodAwakens);
             self.area_banner_timer = 0.;
         }
@@ -428,19 +427,12 @@ impl ForestScene {
             return;
         }
 
-        // Calmly rotate camera yaw toward player facing direction with a deadzone
-        // and angular speed cap, holding steady during dodge rolls so WASD rolls stay readable.
-        if !self.player.is_rolling {
-            let desired_yaw = wrap_angle(self.player.facing_angle + FRAC_PI_2);
-            let yaw_diff = wrap_angle(desired_yaw - self.cam_yaw);
-            if yaw_diff.abs() > CAM_DEADZONE {
-                let excess = yaw_diff - yaw_diff.signum() * CAM_DEADZONE;
-                let yaw_follow = 1. - (-CAM_FOLLOW_RATE * dt.max(0.)).exp();
-                let max_step = CAM_MAX_YAW_SPEED * dt.max(0.);
-                let step = (excess * yaw_follow).clamp(-max_step, max_step);
-                self.cam_yaw += step;
-            }
-        }
+        let steering = if self.encounter_camera.lock_on() && distance > 0.01 {
+            (-dy).atan2(-dx)
+        } else {
+            self.player.facing_angle
+        };
+        self.encounter_camera.track(dt, wrap_angle(steering + FRAC_PI_2), self.player.is_rolling, reduced_motion);
 
         if distance < 9. {
             let normal = if distance > 0.01 {
@@ -462,7 +454,6 @@ impl ForestScene {
             self.player.y = center.1 + dy * boundary / distance;
         }
 
-        self.boss.elapsed += dt;
         let old = self.boss.cycle;
         let pressure = if self.boss.exposed() { 1.13 } else { 1. };
         self.boss.cycle += dt * self.combat_data.greatwood.attack_speed.clamp(0.5, 2.0) * pressure;
@@ -1047,26 +1038,7 @@ impl ForestScene {
 
         if telegraph && matches!(attack, BossAttack::RootSpike | BossAttack::SeedPod) {
             let (x, y, k) = view.project(self.boss.target.0, self.boss.target.1);
-            let age = self.boss.pose_age();
-            let (fx, frame, lift) = if attack == BossAttack::RootSpike {
-                (
-                    &art::ROOT_SPIKE,
-                    if age < 2.4 {
-                        0
-                    } else if age < 2.8 {
-                        1
-                    } else {
-                        2
-                    },
-                    0.,
-                )
-            } else if age < 2.4 {
-                (&art::POD, art::POD.frame_at(age), (2.4 - age) * 45.)
-            } else if age < 2.76 {
-                (&art::POD_BURST, (((age - 2.4) / 0.12) as usize).min(2), 0.)
-            } else {
-                (&art::SPORE_CLOUD, art::SPORE_CLOUD.frame_at(age), 0.)
-            };
+            let (fx, frame, lift) = self.boss.attack_sprite();
             let (w, h) = fx.size();
             let sprite = &mut scratch.fx_sprite;
             if (sprite.width, sprite.height) != (w, h) {
@@ -1448,6 +1420,8 @@ mod tests {
                         h,
                         blend,
                         yaw,
+                        lens: 1.,
+                        frame_offset: 0.0,
                         samples: 1.,
                     };
                     for point in [(199., 180.), (260., 105.), (241., 214.)] {
@@ -1470,11 +1444,11 @@ mod tests {
         scene.player.x = 240.;
         scene.player.y = 200.;
         scene.update_arena(0.55, center);
-        scene.cam_yaw = std::f32::consts::PI - 0.005;
+        scene.encounter_camera.yaw = std::f32::consts::PI - 0.005;
         scene.player.facing_angle = -std::f32::consts::PI - FRAC_PI_2 + 0.75;
         let before = scene.arena_yaw();
         scene.update_arena(1. / 60., center);
-        assert!(scene.cam_yaw > std::f32::consts::PI);
+        assert!(scene.encounter_camera.yaw > std::f32::consts::PI);
         assert!((0. ..0.11).contains(&(scene.arena_yaw() - before)));
     }
 
@@ -1485,36 +1459,36 @@ mod tests {
         scene.player.x = 240.;
         scene.player.y = 200.;
         scene.update_arena(1. / 60., (240., 150.));
-        let start_yaw = scene.cam_yaw;
+        let start_yaw = scene.encounter_camera.yaw;
 
         // Hold A (turn left) in keyboard-only mode.
         let mut left = InputState::new();
         left.press_key_for_test(VirtualKey::A);
-        let mut prev_yaw = scene.cam_yaw;
-        let max_step = CAM_MAX_YAW_SPEED * (1. / 60.) + 1e-4;
+        let mut prev_yaw = scene.encounter_camera.yaw;
+        let max_step = crate::game::camera::encounter::TURN_CAP * (1. / 60.) + 1e-4;
         for _ in 0..45 {
             scene.update(1. / 60., &left, &bank);
-            let step = wrap_angle(scene.cam_yaw - prev_yaw).abs();
+            let step = wrap_angle(scene.encounter_camera.yaw - prev_yaw).abs();
             assert!(step <= max_step, "camera yaw step {step} exceeded max {max_step}");
-            prev_yaw = scene.cam_yaw;
+            prev_yaw = scene.encounter_camera.yaw;
         }
         assert!(
-            wrap_angle(scene.cam_yaw - start_yaw) < -0.20,
+            wrap_angle(scene.encounter_camera.yaw - start_yaw) < -0.20,
             "camera must turn left when player turns left"
         );
 
         // Hold D (turn right) past the original angle.
-        let left_yaw = scene.cam_yaw;
+        let left_yaw = scene.encounter_camera.yaw;
         let mut right = InputState::new();
         right.press_key_for_test(VirtualKey::D);
         for _ in 0..90 {
             scene.update(1. / 60., &right, &bank);
-            let step = wrap_angle(scene.cam_yaw - prev_yaw).abs();
+            let step = wrap_angle(scene.encounter_camera.yaw - prev_yaw).abs();
             assert!(step <= max_step, "camera yaw step {step} exceeded max {max_step}");
-            prev_yaw = scene.cam_yaw;
+            prev_yaw = scene.encounter_camera.yaw;
         }
         assert!(
-            wrap_angle(scene.cam_yaw - left_yaw) > 0.35,
+            wrap_angle(scene.encounter_camera.yaw - left_yaw) > 0.35,
             "camera must turn right when player turns right"
         );
 
@@ -1529,6 +1503,25 @@ mod tests {
         }
         let move_dot = (scene.player.x - px0) * dir.0 + (scene.player.y - py0) * dir.1;
         assert!(move_dot > 1.0, "W must advance in the camera/player facing direction");
+    }
+
+    #[test]
+    fn keyboard_lock_aims_at_a_live_weak_point_without_pointer_input() {
+        let bank = SpriteBank::build();
+        let center = (240., 150.);
+        let mut scene = ForestScene::new(Some(ClassKind::Knight), ForestPartId::CastleKeep, 0);
+        scene.player.x = 232.;
+        scene.player.y = 204.;
+        scene.update_arena(1.0 / 60.0, center);
+        scene.player.facing_angle = 0.0;
+        let mut input = InputState::new();
+        input.press_key_for_test(VirtualKey::Tab);
+        assert!(!input.mouse_ever_detected);
+        scene.update(1.0 / 60.0, &input, &bank);
+        assert!(scene.encounter_camera.lock_on());
+        assert_eq!(scene.last_mouse_world, (228.0, 152.0));
+        let wanted = (152.0 - scene.player.y).atan2(228.0 - scene.player.x);
+        assert!(wrap_angle(scene.player.facing_angle - wanted).abs() < 0.1);
     }
 
     #[test]

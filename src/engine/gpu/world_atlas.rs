@@ -8,6 +8,7 @@ const PAD: u32 = 1;
 enum ImageKey {
     BankSprite(usize),
     GridFrame(&'static str, usize),
+    EncounterFrame(&'static str, usize),
 }
 
 pub(super) struct AtlasEntry {
@@ -70,6 +71,14 @@ impl WorldImages for AtlasWriter<'_> {
                 let (w, h) = sprite.size();
                 (ImageKey::GridFrame(sprite.name, frame), w as u32, h as u32)
             }
+            ImageSource::Encounter(sprite, frame) => {
+                let (w, h) = sprite.size();
+                (
+                    ImageKey::EncounterFrame(sprite.name, frame),
+                    w as u32,
+                    h as u32,
+                )
+            }
         };
         if let Some(id) = self.atlas.keys.get(&key) {
             return Some(*id);
@@ -91,6 +100,13 @@ impl WorldImages for AtlasWriter<'_> {
         let mut rgba = vec![0; (w * h * 4) as usize];
         let mut emission = vec![0; (w * h) as usize];
         let mut alpha_edges = false;
+        let grid_pixel = |x, y, rgb: [u8; 3], emissive| {
+            if (0..w as i32).contains(&x) && (0..h as i32).contains(&y) {
+                let index = y as usize * w as usize + x as usize;
+                rgba[index * 4..index * 4 + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+                emission[index] = if emissive { 255 } else { 0 };
+            }
+        };
         match source {
             ImageSource::Sprite(sprite) => {
                 for (pixel, out) in sprite.pixels.iter().zip(rgba.chunks_exact_mut(4)) {
@@ -99,21 +115,10 @@ impl WorldImages for AtlasWriter<'_> {
                 }
             }
             ImageSource::Grid(sprite, frame) => {
-                sprite.draw_frame(
-                    frame,
-                    w as i32 / 2,
-                    h as i32,
-                    false,
-                    |x, y, rgb, emissive| {
-                        if !(0..w as i32).contains(&x) || !(0..h as i32).contains(&y) {
-                            return;
-                        }
-                        let index = y as usize * w as usize + x as usize;
-                        rgba[index * 4..index * 4 + 4]
-                            .copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
-                        emission[index] = if emissive { 255 } else { 0 };
-                    },
-                );
+                sprite.draw_frame(frame, w as i32 / 2, h as i32, false, grid_pixel);
+            }
+            ImageSource::Encounter(sprite, frame) => {
+                sprite.draw_frame_at(frame, 0, 0, false, grid_pixel);
             }
         }
         upload(self.queue, &atlas.color, [x, y], [w, h], 4, &rgba);

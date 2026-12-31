@@ -99,6 +99,12 @@ Use the existing Chapel prop anchors and room dimensions to build indexed geomet
 
 The primary risks are altered route cues, sprite clipping, foreground obstruction, texture seams, and excess per-frame GPU traffic. The gates are a fixed-step replay across render paths, a pixel-level GPU test of wall occlusion and foreground fading, stable texture and mesh residency after warm-up, comparison captures of the Chapel, and independent terminal and GPU builds. The first geometry rollout is scoped to the Chapel. Other regions and the boss perspective keep their existing presentation paths.
 
+## Phase 3 approved encounter camera
+
+Move the entrance, orbit, victory hold, and return timeline out of Greatwood's combat counters into a reusable camera rig. Use the same logical viewport, yaw, pivot, and rational scale for the terminal inverse projection and the GPU's homogeneous Keep projection. Give the Keep resident floor and wall geometry so it can remain on the native route throughout the encounter. Use the existing Greatwood part frames and gameplay attack parameters for billboard poses and world-space warnings.
+
+The principal risks are reversed depth during intermediate blends, discontinuities at the yaw seam, drift from a static mouse, occluding near walls, and persistence changes at victory. Check exact floor picking across sizes and yaws, pixel visibility partway through the tilt, keyboard lock-on, reduced motion, fixed-step attack and victory timing, and uninterrupted native submission. Capture both GPU routes using the same input fixture and verify the terminal release at its required grid sizes.
+
 ## Later dependencies and gates
 
 | Phase | Depends on | Gate |

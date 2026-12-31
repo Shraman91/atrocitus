@@ -26,7 +26,7 @@ use crate::engine::render_backend::{PostProcessConfig, QualityPreset};
 use crate::engine::text::TextRenderer;
 use std::cell::RefCell;
 use crate::game::bonfire::Bonfire;
-use crate::game::camera::Camera;
+use crate::game::camera::{Camera, encounter::EncounterCamera};
 use crate::game::classes::ClassKind;
 use crate::game::combat::{
     Bloodstain, CombatData, FloatingText, HazardPuddle, HeightBand, Hitbox,
@@ -76,7 +76,7 @@ pub struct ForestScene {
     #[cfg(feature = "gpu")]
     ground_generation: u64,
     #[cfg(feature = "gpu")]
-    chapel_mesh: std::cell::OnceCell<crate::engine::world_mesh::WorldMesh>,
+    native_mesh: std::cell::OnceCell<crate::engine::world_mesh::WorldMesh>,
     player: Player,
     camera: Camera,
     bonfire: Option<Bonfire>,
@@ -94,9 +94,7 @@ pub struct ForestScene {
     is_paused: bool,
     pause_selected: usize,
     last_mouse_world: (f32, f32),
-    cam_yaw: f32,
-    arena_aim_world: Option<(f32, f32)>,
-    arena_aim_hold: f32,
+    encounter_camera: EncounterCamera,
 
     // Combat & Resources
     enemies: Vec<Enemy>,
@@ -191,7 +189,7 @@ impl ForestScene {
             #[cfg(feature = "gpu")]
             ground_generation: native::next_ground_generation(),
             #[cfg(feature = "gpu")]
-            chapel_mesh: std::cell::OnceCell::new(),
+            native_mesh: std::cell::OnceCell::new(),
             player,
             camera,
             bonfire,
@@ -207,9 +205,7 @@ impl ForestScene {
             is_paused: false,
             pause_selected: 0,
             last_mouse_world: (0.0, 0.0),
-            cam_yaw: 0.0,
-            arena_aim_world: None,
-            arena_aim_hold: 0.0,
+            encounter_camera: EncounterCamera::default(),
 
             enemies,
             projectiles: Vec::with_capacity(32),
@@ -305,7 +301,7 @@ impl ForestScene {
         #[cfg(feature = "gpu")]
         {
             self.ground_generation = native::next_ground_generation();
-            self.chapel_mesh.take();
+            self.native_mesh.take();
         }
         self.spatial_hash = SpatialHash::with_bounds(self.world.width as f32, self.world.height as f32);
         self.lighting = Self::lighting_for(&part_cfg);
@@ -369,9 +365,7 @@ impl ForestScene {
 
         self.area_banner_timer = 5.0;
         self.victory_banner_timer = 0.0;
-        self.cam_yaw = 0.0;
-        self.arena_aim_world = None;
-        self.arena_aim_hold = 0.0;
+        self.encounter_camera = EncounterCamera::default();
     }
 
     pub(super) fn discover_hub(&mut self) {
@@ -543,7 +537,9 @@ impl Scene for ForestScene {
         }
 
         // Cycle exploration combat lock-on target (Tab)
-        if input.action_pressed(Action::LockOn) {
+        if input.action_pressed(Action::LockOn) && self.boss.active() {
+            self.encounter_camera.toggle_lock();
+        } else if input.action_pressed(Action::LockOn) {
             self.locked_enemy = crate::game::combat_system::select_lock_on_target(
                 (self.player.x, self.player.y),
                 &self.enemies,
@@ -655,31 +651,27 @@ impl Scene for ForestScene {
             .area_config
             .get_part(self.current_part_id)
             .and_then(|p| p.stage_center);
-        let in_perspective = self.boss.perspective() && stage.is_some();
+        let in_perspective = self.encounter_camera.orbiting() && stage.is_some();
         let (mouse_world, view_control) = if in_perspective {
             let fresh_mouse = input.mouse_moved
                 || input.mouse_left_just_pressed
                 || input.mouse_right_just_pressed;
-            if fresh_mouse && input.mouse_ever_detected {
-                self.arena_aim_world = Some(self.arena_aim(input.mouse_pos));
-                self.arena_aim_hold = 0.45;
-            } else if input.mouse_left_held || input.mouse_right_held {
-                self.arena_aim_hold = self.arena_aim_hold.max(0.15);
-            } else {
-                self.arena_aim_hold = (self.arena_aim_hold - dt).max(0.0);
-            }
-            let aim_active = self.arena_aim_hold > 0.0 && input.mouse_ever_detected;
-            let mw = self
-                .arena_aim_world
-                .unwrap_or_else(|| (
-                    self.player.x + self.player.facing_angle.cos() * 32.0,
-                    self.player.y + self.player.facing_angle.sin() * 32.0,
-                ));
+            let fresh = (fresh_mouse && input.mouse_ever_detected)
+                .then(|| self.arena_aim(input.mouse_pos));
+            let (aim, active) = self.encounter_camera.update_aim(
+                fresh, input.mouse_left_held || input.mouse_right_held, dt,
+            );
+            let lock = stage.filter(|_| self.boss.active() && self.encounter_camera.lock_on())
+                .map(|center| self.arena_lock_target(center));
+            let pointer = aim.filter(|_| active && input.mouse_ever_detected);
+            let aim_active = pointer.is_some() || lock.is_some();
+            let mw = pointer.or(lock).or(aim).unwrap_or_else(|| (
+                self.player.x + self.player.facing_angle.cos() * 32.0,
+                self.player.y + self.player.facing_angle.sin() * 32.0,
+            ));
             let yaw = self.arena_yaw();
             (mw, Some((yaw, aim_active)))
         } else {
-            self.arena_aim_world = None;
-            self.arena_aim_hold = 0.0;
             (input.mouse_world_at(self.camera.x, self.camera.y), None)
         };
         self.last_mouse_world = mouse_world;
@@ -797,9 +789,7 @@ impl Scene for ForestScene {
 
         // 7. Souls Death & Bloodstain Loop
         if fighting && self.boss.phase == Phase::Fallen {
-            if self.boss.blend_factor() == 1.0 {
-                self.cam_yaw = crate::game::player::wrap_angle(self.cam_yaw);
-            }
+            self.encounter_camera.celebrate(self.player.accessibility().reduced_motion);
             let reward = self.combat_data.greatwood.soul_reward;
             self.player.souls = self.player.souls.saturating_add(reward);
             self.world_state.unlock(GREATWOOD_SLAIN);
@@ -830,9 +820,7 @@ impl Scene for ForestScene {
                 ));
                 if self.boss.active() {
                     self.boss = Encounter::new(self.combat_data.greatwood);
-                    self.cam_yaw = 0.0;
-                    self.arena_aim_world = None;
-                    self.arena_aim_hold = 0.0;
+                    self.encounter_camera = EncounterCamera::default();
                 }
                 self.projectiles.clear();
                 self.puddles.clear();
@@ -1073,6 +1061,8 @@ impl Scene for ForestScene {
 
         self.particles.update(dt);
         let (shake_ox, shake_oy) = self.player.shake_offset(self.time);
+        // Keep the exploration reference tracking during the transition so
+        // the return reaches the current player, including after moving in the arena.
         self.camera.follow(self.player.x + shake_ox, self.player.y + shake_oy);
         self.camera.update(dt);
 
@@ -1098,7 +1088,7 @@ impl Scene for ForestScene {
         ui: &mut UiCanvas,
         list: &mut crate::engine::world_scene::WorldList<'_>,
     ) -> Option<crate::engine::world_scene::WorldView<'a>> {
-        self.extract_chapel(bank, ui, list)
+        self.extract_native_world(bank, ui, list)
     }
 
     fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, bank: &SpriteBank) {
@@ -1107,10 +1097,10 @@ impl Scene for ForestScene {
             .get_part(self.current_part_id)
             .unwrap_or(&self.area_config.parts[0]);
 
-        if let Some(center) = part_cfg.stage_center.filter(|_| self.boss.perspective()) {
+        if let Some(center) = part_cfg.stage_center.filter(|_| self.encounter_camera.orbiting()) {
             // Both projections nearly agree at the low end of the tilt. Blend their lighting
             // and scenery there so switching paths does not flash a different scene.
-            let t = (self.boss.blend_factor() / 0.16).clamp(0.0, 1.0);
+            let t = (self.encounter_camera.blend() / 0.16).clamp(0.0, 1.0);
             if t < 1.0 {
                 self.render_exploration(fb, bank, part_cfg);
                 let mut arena = self.transition_fb.borrow_mut();
@@ -1711,6 +1701,9 @@ impl ForestScene {
             "◈ BLIGHTED GREATWOOD ◈".to_string()
         };
         ui.print_centered(row.saturating_sub(1), &title, Palette::TEXT_GOLD, super::combat_hud::PLATE);
+        if self.encounter_camera.lock_on() {
+            ui.print_centered(row.saturating_sub(2), "TARGET LOCKED", Palette::TEXT_GOLD, super::combat_hud::PLATE);
+        }
         super::combat_hud::draw_meter(ui, left, row, width, health, trail, fill);
     }
 }

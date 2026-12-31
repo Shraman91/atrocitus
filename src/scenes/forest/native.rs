@@ -10,13 +10,19 @@ pub(super) fn next_ground_generation() -> u64 {
 }
 
 impl ForestScene {
-    pub(super) fn extract_chapel<'a>(
+    pub(super) fn extract_native_world<'a>(
         &'a self,
         bank: &SpriteBank,
         ui: &mut UiCanvas,
         list: &mut WorldList<'_>,
     ) -> Option<WorldView<'a>> {
         let part = self.area_config.get_part(self.current_part_id)?;
+        if self.current_part_id == ForestPartId::CastleKeep
+            && !self.debug_overlay.any_active()
+            && let Some(center) = part.stage_center
+        {
+            return Some(self.extract_keep(bank, ui, list, part, center));
+        }
         if self.current_part_id != ForestPartId::Chapel
             || part.stage_center.is_some()
             || self.debug_overlay.any_active()
@@ -195,10 +201,11 @@ impl ForestScene {
                 pixels: &self.world.ground_pixels,
             },
             mesh: self
-                .chapel_mesh
+                .native_mesh
                 .get_or_init(|| super::chapel_mesh::build(&self.world)),
             player_anchor: [self.player.x, self.player.y],
             camera,
+            arena: None,
             ambient: self.lighting.ambient,
             time: self.time,
             fade: 0.0,
