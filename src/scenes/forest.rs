@@ -820,9 +820,26 @@ impl Scene for ForestScene {
             },
         );
 
+        use crate::game::particles::CombatTone;
+        if let Some(impact) = self.boss.take_impact() {
+            self.particles.combat.burst(
+                impact.position,
+                impact.height,
+                None,
+                CombatTone::Heart,
+                if impact.broken { 21 } else { 9 },
+            );
+            if impact.broken {
+                self.particles.combat.ring(impact.position, 0.2, 11.0, CombatTone::Heart);
+            }
+        }
+
         // 7. Souls Death & Bloodstain Loop
         if fighting && self.boss.phase == Phase::Fallen {
             self.encounter_camera.celebrate(self.player.accessibility().reduced_motion);
+            if let Some(center) = stage {
+                self.present_greatwood_fall(center);
+            }
             let reward = self.combat_data.greatwood.soul_reward;
             self.player.souls = self.player.souls.saturating_add(reward);
             self.world_state.unlock(GREATWOOD_SLAIN);
@@ -1516,6 +1533,7 @@ impl ForestScene {
         );
 
         // 9. Crisp Logical Overlays (Bonfire Prompt, Floating Texts, Debug Hitboxes)
+        self.particles.combat.draw_exploration(fb, (cam_x, cam_y), self.player.accessibility().reduced_motion);
         if let Some(bonfire) = &self.bonfire {
             bonfire.draw_ui(fb, cam_x, cam_y, self.player.x, self.player.y, &self.bindings.key(Action::Interact).label());
         }
@@ -1619,6 +1637,9 @@ impl ForestScene {
         let rows = ui.rows;
         let hud_bg = Some(Color::rgb(14, 16, 22));
 
+        if self.boss.active() && let Some((cue, ink)) = self.boss.presentation_callout() {
+            ui.print_centered(2, cue, ink, hud_bg);
+        }
         if self.show_debug{
             ui.print(2,rows.saturating_sub(7),&format!("({:.0}, {:.0})  mobs {}  shots {}",self.player.x,self.player.y,self.enemies.len(),self.projectiles.len()),Palette::TEXT_MUTED,hud_bg);
         }
@@ -1729,7 +1750,6 @@ impl ForestScene {
     }
 
     fn draw_greatwood_health(&self, ui: &mut UiCanvas) {
-        const BLOCKS: [char; 9] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
         let width = (ui.cols / 2).clamp(28, 74);
         let left = ui.cols.saturating_sub(width) / 2;
         let row = ui.rows.saturating_sub(4);
@@ -1741,11 +1761,24 @@ impl ForestScene {
             "◈ BLIGHTED GREATWOOD ◈".to_string()
         };
         ui.print_centered(row.saturating_sub(1), &title, Palette::TEXT_GOLD, super::combat_hud::PLATE);
-        if self.encounter_camera.lock_on() {
-            ui.print_centered(row.saturating_sub(2), "TARGET LOCKED", Palette::TEXT_GOLD, super::combat_hud::PLATE);
-        }
+        let weak_points = self.boss.weak_point_label(self.encounter_camera.lock_on());
+        ui.print_centered(row.saturating_sub(2), &weak_points, Color::rgb(166, 226, 201), super::combat_hud::PLATE);
         super::combat_hud::draw_meter(ui, left, row, width, health, trail, fill);
     }
+}
+
+#[cfg(all(test, feature = "gpu"))]
+#[derive(Clone, Copy)]
+pub(crate) enum CombatFixture {
+    Entrance,
+    RootWarning,
+    RootImpact,
+    PodImpact,
+    Sweep,
+    Stomp,
+    Exposed,
+    Deflect,
+    Dissolving,
 }
 
 #[cfg(test)]

@@ -4,6 +4,8 @@ use crate::assets::boss_sprites as art;
 use crate::engine::audio::{SoundCue, play};
 use crate::engine::FontSize;
 use crate::game::combat::GreatwoodConfig;
+use crate::game::boss::presentation::{BossCue, BossPresentation};
+use crate::game::particles::CombatTone;
 use crate::game::player::wrap_angle;
 use std::f32::consts::FRAC_PI_2;
 
@@ -25,6 +27,7 @@ const SWEEP_INNER_RADIUS: f32 = 12.0;
 const SWEEP_OUTER_RADIUS: f32 = 54.0;
 const SWEEP_OUTER_EXPOSED: f32 = 58.0;
 const SWEEP_HALF_ANGLE: f32 = 1.13; // ~65 deg each side (~130 deg total arc)
+const SWEEP_CONTACT_ANGLE: f32 = 0.44;
 const DEFAULT_STAGE_RADIUS: f32 = 92.0;
 
 #[derive(Default, PartialEq, Eq)]
@@ -78,6 +81,14 @@ pub(super) struct Encounter {
     sweep_side: f32,
     sweep_hit_landed: bool,
     stomp_ring_timer: f32,
+    presentation: BossPresentation,
+    impact: Option<BossImpact>,
+}
+
+pub(super) struct BossImpact {
+    pub position: (f32, f32),
+    pub height: f32,
+    pub broken: bool,
 }
 
 impl Encounter {
@@ -98,6 +109,8 @@ impl Encounter {
             sweep_side: 1.,
             sweep_hit_landed: false,
             stomp_ring_timer: 0.,
+            presentation: BossPresentation::default(),
+            impact: None,
         }
     }
 
@@ -107,6 +120,8 @@ impl Encounter {
         self.core = 0;
         self.health_trail = 0.;
         self.settling = 0.;
+        self.presentation = BossPresentation::default();
+        self.impact = None;
     }
 
     pub fn active(&self) -> bool {
@@ -184,6 +199,19 @@ impl Encounter {
         }
     }
 
+    fn target_countdown_radius(&self) -> Option<f32> {
+        let age = self.pose_age();
+        (age < IMPACT).then(|| {
+            let start = if self.double_root && self.cycle >= SECOND_WINDUP {
+                SECOND_WINDUP - (SECOND_IMPACT - IMPACT)
+            } else {
+                WINDUP
+            };
+            let remaining = ((IMPACT - age) / (IMPACT - start)).clamp(0.0, 1.0);
+            self.warning_radius() * remaining
+        })
+    }
+
     fn attack_sprite(&self) -> (&'static art::CharSprite, usize, f32) {
         let age = self.pose_age();
         if self.current_attack() == BossAttack::RootSpike {
@@ -212,9 +240,15 @@ impl Encounter {
                 return false;
             }
             self.core = (self.core - damage).max(0);
+            self.impact = Some(BossImpact {
+                position: center,
+                height: -art::CORE_CENTER.1 as f32 * TREE_SCALE,
+                broken: self.core == 0,
+            });
             if self.core == 0 {
                 self.phase = Phase::Fallen;
                 self.settling = ASH_DURATION;
+                self.presentation.start(BossCue::Defeat, ASH_DURATION);
                 play(SoundCue::GreatwoodFalls);
             } else {
                 play(SoundCue::EnemyHit);
@@ -224,8 +258,16 @@ impl Encounter {
         for (i, (x, y)) in SAC_FOOTPRINTS.into_iter().enumerate() {
             if self.sacs[i] > 0 && overlaps((center.0 + x, center.1 + y), 7.) {
                 self.sacs[i] = (self.sacs[i] - damage).max(0);
+                self.impact = Some(BossImpact {
+                    position: (center.0 + x, center.1 + y),
+                    height: -art::WEAK_POINTS[i].1 as f32 * TREE_SCALE,
+                    broken: self.sacs[i] == 0,
+                });
                 if self.sacs[i] == 0 {
                     play(SoundCue::SacRupture);
+                    if self.exposed() {
+                        self.presentation.start(BossCue::Opening, 1.10);
+                    }
                 } else {
                     play(SoundCue::EnemyHit);
                 }
@@ -233,6 +275,40 @@ impl Encounter {
             }
         }
         false
+    }
+
+    pub(super) fn take_impact(&mut self) -> Option<BossImpact> {
+        self.impact.take()
+    }
+
+    pub(super) fn presentation_callout(&self) -> Option<(&'static str, Color)> {
+        match self.presentation.cue() {
+            BossCue::Entrance => Some(("The Blighted Greatwood", Color::rgb(234, 184, 124))),
+            BossCue::Opening => Some(("The heart is exposed", Color::rgb(158, 240, 200))),
+            BossCue::Quiet | BossCue::Defeat => None,
+        }
+    }
+
+    pub(super) fn weak_point_label(&self, locked: bool) -> String {
+        let mut label = if self.exposed() {
+            String::from("EXPOSED HEART")
+        } else {
+            let [left, right, crown] = self.sacs.map(|hp| if hp > 0 { '◆' } else { '◇' });
+            format!("ROT SACS  {left} {crown} {right}")
+        };
+        if locked {
+            label.push_str("  ·  TARGET LOCKED");
+        }
+        label
+    }
+
+    fn presentation_light(&self, center: (f32, f32)) -> Option<crate::engine::lighting::PointLight> {
+        let color = match self.presentation.cue() {
+            BossCue::Opening => Color::rgb(112, 232, 183),
+            BossCue::Defeat => Color::rgb(202, 148, 133),
+            BossCue::Entrance | BossCue::Quiet => Color::rgb(235, 166, 104),
+        };
+        self.presentation.light(center, color)
     }
 
     fn pose_parts(&self, time: f32, mut draw: impl FnMut(art::BossPart, usize, i32, i32)) {
@@ -263,6 +339,7 @@ impl Encounter {
                 "canopy" => art::CANOPY.frame_at(time),
                 "trunk" if self.phase == Phase::Fallen => 4,
                 "trunk" if self.exposed() => 3,
+                "trunk" if self.presentation.cue() == BossCue::Entrance => 2,
                 "trunk" if self.active() && age > WINDUP => 2,
                 "trunk" => (time / 0.7) as usize % 2,
                 "core" if self.exposed() && self.active() => art::CORE.frame_at(time),
@@ -324,7 +401,7 @@ impl Encounter {
             return;
         }
         self.pose_parts(time, |part, frame, part_dx, part_dy| {
-            part.draw(frame, part_dx, part_dy, |x, y, [r, g, b], glow| {
+            part.draw_cinematic(frame, (part_dx, part_dy), |x, y, [r, g, b], glow| {
                 let color = Color::rgb(r, g, b);
                 if ash == 0. {
                     put(x, y, color, glow);
@@ -351,6 +428,17 @@ impl Encounter {
 }
 
 impl ForestScene {
+    pub(super) fn present_greatwood_fall(&mut self, center: (f32, f32)) {
+        for (height, count) in [(13.0, 22), (33.0, 18), (58.0, 15)] {
+            self.particles.combat.burst(center, height, None, CombatTone::Ash, count);
+        }
+        self.particles.combat.ring(center, 0.3, 32.0, CombatTone::Ash);
+    }
+
+    fn warning_pulse(&self) -> f32 {
+        0.88 + 0.12 * (self.time * 10.0).sin() * self.player.accessibility().flash_scale()
+    }
+
     pub(super) fn arena_yaw(&self) -> f32 {
         self.encounter_camera.projected_yaw()
     }
@@ -403,7 +491,17 @@ impl ForestScene {
     }
 
     pub(super) fn update_arena(&mut self, dt: f32, center: (f32, f32)) {
+        self.boss.presentation.update(dt);
+        let old_ash = self.boss.ash_progress();
         self.boss.settling = (self.boss.settling - dt).max(0.);
+        let ash = self.boss.ash_progress();
+        if self.boss.phase == Phase::Fallen {
+            for (beat, height) in [(0.12, 42.0), (0.28, 34.0), (0.46, 18.0), (0.66, 8.0)] {
+                if old_ash < beat && ash >= beat {
+                    self.particles.combat.burst(center, height, None, CombatTone::Ash, 19);
+                }
+            }
+        }
         let reduced_motion = self.player.accessibility().reduced_motion;
         self.encounter_camera.settle(dt, reduced_motion);
         self.boss.stomp_ring_timer = (self.boss.stomp_ring_timer - dt).max(0.);
@@ -417,6 +515,7 @@ impl ForestScene {
         let distance = dx.hypot(dy);
         if self.boss.phase == Phase::Dormant && distance < 65. {
             self.boss.phase = Phase::Fighting;
+            self.boss.presentation.start(BossCue::Entrance, 1.2);
             // Face the player toward the Greatwood on engagement so the camera frames it cleanly.
             self.player.facing_angle = (center.1 - self.player.y).atan2(center.0 - self.player.x);
             self.encounter_camera.engage(wrap_angle(self.player.facing_angle + FRAC_PI_2), reduced_motion);
@@ -494,6 +593,8 @@ impl ForestScene {
                     play(SoundCue::RootImpact);
                     self.player.screen_shake.add(0.42);
                     let (x, y) = self.boss.target;
+                    self.particles.combat.burst((x, y), 3.0, None, CombatTone::Bark, 18);
+                    self.particles.combat.ring((x, y), 0.2, self.boss.warning_radius(), CombatTone::Bark);
                     if (self.player.x - x).hypot(self.player.y - y) < self.boss.warning_radius() {
                         self.player.take_damage(
                             self.combat_data.greatwood.impact_damage,
@@ -510,6 +611,11 @@ impl ForestScene {
                 if hit {
                     play(SoundCue::PodBurst);
                     self.player.screen_shake.add(0.32);
+                    self.particles.combat.burst(self.boss.target, 5.0, None, CombatTone::Spores, 22);
+                    self.particles.combat.ring(self.boss.target, 0.2, self.boss.warning_radius(), CombatTone::Spores);
+                }
+                if spore_burst {
+                    self.particles.combat.burst(self.boss.target, 4.0, None, CombatTone::Spores, 10);
                 }
                 if hit || spore_burst {
                     let (x, y) = self.boss.target;
@@ -533,12 +639,8 @@ impl ForestScene {
                         let frac = i as f32 / 9. - 0.5;
                         let a = self.boss.sweep_angle + frac * SWEEP_HALF_ANGLE * 1.8;
                         let r = 24. + (i % 3) as f32 * 9.;
-                        self.particles.spawn_spark(
-                            center.0 + a.cos() * r,
-                            center.1 + a.sin() * r,
-                            -a.sin() * self.boss.sweep_side * 16.,
-                            a.cos() * self.boss.sweep_side * 16.,
-                        );
+                        self.particles.combat.burst((center.0 + a.cos() * r, center.1 + a.sin() * r),
+                            5.0, Some(a + self.boss.sweep_side * FRAC_PI_2), CombatTone::Bark, 3);
                     }
                 }
                 if self.boss.cycle >= IMPACT
@@ -552,7 +654,7 @@ impl ForestScene {
                     let p_angle = dy.atan2(dx);
                     let ang_diff = wrap_angle(p_angle - arm_angle).abs();
                     let outer_r = self.boss.sweep_outer_radius();
-                    if distance >= SWEEP_INNER_RADIUS && distance <= outer_r && ang_diff <= 0.44 {
+                    if distance >= SWEEP_INNER_RADIUS && distance <= outer_r && ang_diff <= SWEEP_CONTACT_ANGLE {
                         self.boss.sweep_hit_landed = true;
                         let damaged = self.player.take_damage(
                             self.combat_data.greatwood.impact_damage,
@@ -576,15 +678,7 @@ impl ForestScene {
                     play(SoundCue::GreatwoodStomp);
                     self.boss.stomp_ring_timer = STOMP_RING_DURATION;
                     self.player.screen_shake.add(0.75);
-                    for i in 0..20 {
-                        let a = i as f32 * std::f32::consts::TAU / 20.;
-                        self.particles.spawn_spark(
-                            center.0 + a.cos() * 14.,
-                            center.1 + a.sin() * 14.,
-                            a.cos() * 34.,
-                            a.sin() * 34.,
-                        );
-                    }
+                    self.particles.combat.burst(center, 4.0, None, CombatTone::Bark, 24);
                     if distance < STOMP_RADIUS {
                         let damaged = self.player.take_damage(
                             self.combat_data.greatwood.impact_damage,
@@ -716,6 +810,74 @@ impl ForestScene {
     }
 }
 
+#[cfg(all(test, feature = "gpu"))]
+impl ForestScene {
+    pub(crate) fn frame_combat_fixture(&mut self, frame: CombatFixture) {
+        let center = self.area_config.get_part(self.current_part_id).unwrap().stage_center.unwrap();
+        self.switch_to_part(ForestPartId::CastleKeep, (center.0, center.1 + 53.0));
+        self.on_resize(160, 100);
+        self.player.set_class(Some(ClassKind::Knight));
+        let dt = crate::engine::timing::FIXED_DT_SECS;
+        let tick = |scene: &mut Self| {
+            scene.time += dt;
+            scene.update_arena(dt, center);
+            scene.particles.update(dt);
+        };
+        if matches!(frame, CombatFixture::Entrance) {
+            for _ in 0..35 { tick(self); }
+            return;
+        }
+        self.player.set_accessibility(crate::game::settings::AccessibilitySettings {
+            screen_shake_scale: 0.0,
+            ..Default::default()
+        });
+        for _ in 0..79 { tick(self); }
+        if matches!(frame, CombatFixture::Exposed | CombatFixture::Dissolving) {
+            for _ in 0..3 {
+                assert!(self.boss.hit(center, 999, |_, _| true));
+            }
+            if matches!(frame, CombatFixture::Dissolving) {
+                assert!(self.boss.hit(center, 999, |_, _| true));
+                self.encounter_camera.celebrate(false);
+                self.present_greatwood_fall(center);
+                for _ in 0..47 { tick(self); }
+            }
+            return;
+        }
+        if matches!(frame, CombatFixture::Deflect) {
+            self.player.is_blocking = true;
+            self.player.parry_window_timer = 0.1;
+            self.player.take_damage(
+                5, center, HeightBand::Mid, None, &mut self.floating_texts, &mut self.particles,
+            );
+            for _ in 0..4 { tick(self); }
+            return;
+        }
+        self.boss.attack = match frame {
+            CombatFixture::RootWarning | CombatFixture::RootImpact => 0,
+            CombatFixture::PodImpact => 1,
+            CombatFixture::Sweep => 2,
+            CombatFixture::Stomp => 3,
+            _ => unreachable!("fixture handles non-attack frames before selecting an attack"),
+        };
+        self.boss.cycle = WINDUP - 0.02;
+        for _ in 0..12 {
+            if self.boss.cycle >= WINDUP { break; }
+            tick(self);
+        }
+        if matches!(frame, CombatFixture::Stomp | CombatFixture::Sweep) {
+            (self.player.x, self.player.y) = (center.0 + 2.0, center.1 + 58.0);
+        } else {
+            self.player.x += 22.0;
+        }
+        let age = if matches!(frame, CombatFixture::RootWarning) { 2.04 } else { IMPACT + 0.12 };
+        for _ in 0..120 {
+            if self.boss.cycle >= age || !self.boss.active() { break; }
+            tick(self);
+        }
+    }
+}
+
 /// Reusable scratch buffers for the 3D boss arena renderer (zero per-frame heap churn).
 pub(super) struct ArenaRenderScratch {
     pose_fb: Framebuffer,
@@ -805,7 +967,8 @@ impl ForestScene {
         let telegraph = self.boss.active() && self.boss.cycle >= WINDUP;
         let warning_radius = self.boss.warning_radius();
         let sweep_outer = self.boss.sweep_outer_radius();
-        let pulse = 0.82 + 0.18 * (self.time * 13.).sin();
+        let pulse = self.warning_pulse();
+        let target_countdown = if telegraph { self.boss.target_countdown_radius() } else { None };
         let stomp_progress = if attack == BossAttack::AoEStomp && telegraph {
             ((self.boss.cycle - WINDUP) / (IMPACT - WINDUP)).clamp(0., 1.)
         } else {
@@ -919,9 +1082,9 @@ impl ForestScene {
                                         }
                                         if let Some(arm_ang) = active_sweep_angle {
                                             let diff = wrap_angle(ang - arm_ang).abs();
-                                            if diff < 0.22 {
-                                                let bright = (1. - diff / 0.22).powi(2);
-                                                stone = stone.lerp(Color::rgb(255, 224, 148), bright * 0.92);
+                                            if diff < SWEEP_CONTACT_ANGLE {
+                                                let bright = (1. - diff / SWEEP_CONTACT_ANGLE).powi(2);
+                                                stone = stone.lerp(Color::rgb(255, 224, 148), bright * 0.66);
                                             }
                                         }
                                     }
@@ -963,6 +1126,10 @@ impl ForestScene {
                                             Color::rgb(240, 127, 72)
                                         };
                                         stone = stone.lerp(warn, alpha);
+                                        if let Some(countdown) = target_countdown {
+                                            let mark = (1.0 - (radius - countdown).abs()).max(0.0);
+                                            stone = stone.lerp(warn.lerp(Color::WHITE, 0.65), mark * 0.55);
+                                        }
                                     }
                                 }
                             }
@@ -1045,7 +1212,7 @@ impl ForestScene {
                 sprite.resize(w, h);
             }
             sprite.clear(Color::TRANSPARENT);
-            fx.draw_frame_at(frame, 0, 0, false, |dx, dy, [r, g, b], _| {
+            fx.draw_cinematic_frame_at(frame, 0, 0, false, |dx, dy, [r, g, b], _| {
                 sprite.set_pixel(dx, dy, Color::rgb(r, g, b));
             });
             let scale = k * 0.5;
@@ -1172,6 +1339,12 @@ impl ForestScene {
             light.radius *= k;
         }
         let (x, y, k) = view.project(center.0, center.1);
+        if let Some(mut light) = self.boss.presentation_light(center) {
+            light.x = x;
+            light.y = y - 31.0 * k;
+            light.radius *= k;
+            scratch.lights.push(light);
+        }
         scratch.lights.push(crate::engine::lighting::PointLight {
             x: x - 18. * k,
             y: y - 60. * k,
@@ -1210,6 +1383,13 @@ impl ForestScene {
             let (sx, sy, _) = view.project(x, y);
             (sx, sy)
         });
+        self.particles.combat.draw_terminal(fb, |x, y, z| {
+            if view.w_at(view.depth(x, y)) < 0.15 {
+                return None;
+            }
+            let (px, py, k) = view.project(x, y);
+            Some((px, py - z * k))
+        }, 2.0, self.player.accessibility().reduced_motion);
         if self.debug_overlay.hitboxes {
             for (dx, dy) in SAC_FOOTPRINTS {
                 let (x, y, k) = view.project(center.0 + dx, center.1 + dy);

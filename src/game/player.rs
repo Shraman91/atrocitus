@@ -3,7 +3,7 @@ mod render;
 use super::classes::ClassKind;
 use super::combat::{CombatData, HazardPuddle, HeightBand, Hitbox, HitboxShape, Hurtbox, Projectile, ScreenShake, StatusEffectKind, FloatingText};
 use super::equipment::LayeredGear;
-use super::particles::ParticleSystem;
+use super::particles::{CombatTone, ParticleSystem};
 use super::world::{Collider, World};
 use crate::assets::palette::Palette;
 use crate::engine::audio::{SoundCue, play};
@@ -405,21 +405,10 @@ impl Player {
                     self.hit_stop = 4;
                     self.screen_shake.add(0.28);
                     play(SoundCue::Deflect);
-                    floating_texts.push(FloatingText::new(
-                        self.x,
-                        self.y - 24.0,
-                        "DEFLECT!",
-                        Palette::TEXT_GOLD,
-                        0.9,
-                    ));
-                    for _ in 0..10 {
-                        particles.spawn_spark(
-                            self.x + facing_x * 9.0,
-                            self.y - 12.0,
-                            -facing_x * 16.0,
-                            -facing_y * 16.0,
-                        );
-                    }
+                    let shield = (self.x + facing_x * 9.0, self.y + facing_y * 9.0);
+                    particles.combat.burst(shield, 14.0, Some(self.facing_angle), CombatTone::Deflect, 18);
+                    particles.combat.slash((self.x, self.y), 12.0, self.facing_angle, 1.0, CombatTone::Deflect);
+                    particles.combat.ring(shield, 14.0, 11.0, CombatTone::Deflect);
                     return false;
                 }
 
@@ -438,25 +427,16 @@ impl Player {
                         self.is_blocking = false;
                         self.guard_break_timer = 0.65;
                         self.flinch_timer = 0.45;
-                        floating_texts.push(FloatingText::new(
-                            self.x,
-                            self.y - 24.0,
-                            "GUARD BROKEN!",
-                            Color::rgb(245, 108, 86),
-                            1.0,
-                        ));
                     }
                     self.hit_stop = 4;
                     self.screen_shake.add(0.25);
                     self.block_feedback_timer = BLOCK_FEEDBACK_DURATION;
                     play(if guard_broken { SoundCue::GuardBreak } else { SoundCue::ShieldBlock });
-                    for _ in 0..6 {
-                        particles.spawn_spark(
-                            self.x + facing_x * 8.0,
-                            self.y - 12.0,
-                            -facing_x * 12.0,
-                            -facing_y * 12.0,
-                        );
+                    let shield = (self.x + facing_x * 8.0, self.y + facing_y * 8.0);
+                    let tone = if guard_broken { CombatTone::GuardBreak } else { CombatTone::Steel };
+                    particles.combat.burst(shield, 13.0, Some(self.facing_angle), tone, if guard_broken { 17 } else { 6 });
+                    if guard_broken {
+                        particles.combat.ring((self.x, self.y), 3.0, 17.0, tone);
                     }
                 }
                 if final_damage == 0 {
@@ -487,8 +467,8 @@ impl Player {
             0.85,
         ));
 
-        for _ in 0..5 {
-            particles.spawn_spark(self.x, self.y - 12.0, -attack_dir.0 * 15.0, -attack_dir.1 * 15.0);
+        if !blocked && final_damage > 0 {
+            particles.combat.burst((self.x, self.y), 12.0, Some((-attack_dir.1).atan2(-attack_dir.0)), CombatTone::Wound, 8);
         }
 
         if let Some(effect) = status {
@@ -911,6 +891,7 @@ impl Player {
                 self.mana -= combat_data.mage.nova_mana_cost;
                 self.screen_shake.add(0.65);
                 // Cinder Nova radial AoE in HeightBand::All!
+                particles.combat.ring((self.x, self.y), 2.0, combat_data.mage.nova_radius, CombatTone::Sorcery);
                 hitboxes.push(Hitbox {
                     origin: (self.x, self.y - 12.0),
                     shape: HitboxShape::Circle { radius: combat_data.mage.nova_radius },
@@ -980,6 +961,8 @@ impl Player {
                 Some(ClassKind::Hunter) => {
                     // Pistol-Sword Flintlock Shot (High band)
                     play(SoundCue::Flintlock);
+                    let muzzle = (self.x + self.facing_angle.cos() * 10.0, self.y + self.facing_angle.sin() * 10.0);
+                    particles.combat.burst(muzzle, 13.0, Some(self.facing_angle), CombatTone::Steel, 9);
                     self.secondary_cooldown = combat_data.hunter.flintlock_cooldown;
                     let shot_speed = combat_data.hunter.flintlock_speed;
                     projectiles.push(Projectile {

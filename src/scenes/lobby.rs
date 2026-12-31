@@ -877,6 +877,7 @@ impl Scene for LobbyScene {
         );
 
         // 9. Floating Combat Text
+        self.particles.combat.draw_exploration(fb, (cam_x, cam_y), self.player.accessibility().reduced_motion);
         for ft in &self.floating_texts {
             ft.draw(fb, cam_x, cam_y);
         }

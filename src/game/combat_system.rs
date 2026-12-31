@@ -6,7 +6,7 @@ use super::combat::{
     StatusEffectKind,
 };
 use super::enemy::{Enemy, EnemyState};
-use super::particles::ParticleSystem;
+use super::particles::{CombatTone, ParticleSystem};
 use super::player::Player;
 use super::world::World;
 use crate::assets::palette::Palette;
@@ -93,6 +93,14 @@ pub fn step_combat(
         if !hitbox.is_player {
             continue;
         }
+        if let super::combat::HitboxShape::Arc { radius, angle, spread } = hitbox.shape {
+            let tone = if player.backstab_buff_timer > 0.0 {
+                CombatTone::Critical
+            } else {
+                CombatTone::Steel
+            };
+            particles.combat.slash((player.x, player.y), radius * 0.78, angle, spread, tone);
+        }
         if !player.hit_enemies_this_attack.contains(&usize::MAX)
             && player.deal_corrupted_damage(hitbox.damage, |damage| {
                 boss_hit_fn(damage, &mut |point, r| {
@@ -161,9 +169,6 @@ pub fn step_combat(
                 }
                 if config.emit_kill_feedback {
                     player.screen_shake.add(0.18);
-                    for _ in 0..8 {
-                        particles.spawn_spark(hb.center.0, hb.center.1, 0.0, -12.0);
-                    }
                 }
             }
         }
@@ -195,9 +200,8 @@ pub fn step_combat(
                     Color::rgb(140, 220, 50),
                     0.8,
                 ));
-                for _ in 0..8 {
-                    particles.spawn_spark(proj.x, proj.y, 0.0, -10.0);
-                }
+                particles.combat.burst((proj.x, proj.y), 2.0, None, CombatTone::Spores, 12);
+                particles.combat.ring((proj.x, proj.y), 0.2, 12.0, CombatTone::Spores);
             }
             continue;
         }
@@ -243,11 +247,8 @@ pub fn step_combat(
                             ));
                         }
                     }
-                    if config.emit_kill_feedback {
-                        for _ in 0..8 {
-                            particles.spawn_spark(proj.x, proj.y, 0.0, -12.0);
-                        }
-                    }
+                    let tone = if proj.status.is_some() { CombatTone::Spores } else { CombatTone::Sorcery };
+                    particles.combat.burst((enemy.x, enemy.y), 9.0 + enemy.z, Some(proj.vy.atan2(proj.vx)), tone, 8);
                     hit = true;
                     break;
                 }

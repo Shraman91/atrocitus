@@ -52,3 +52,8 @@ Foliage can fade in front of the player or an enemy within combat distance. The 
 ## Interface composition
 
 World passes keep their rendering resolution. The UI maps the logical scene layout into the surface viewport at presentation, then draws text and analytic meter and border shapes after world effects. Portrait and equipment layers use punched apertures in the UI. The terminal consumes the same controls and content through its character grid. [UI design system](UI_DESIGN_SYSTEM.md)
+## Phase 8 combat presentation
+
+Emissions come from the existing swing, hit, deflection, guard, spell, and boss cue paths. The fixed-timestep particle state owns positions and lifetimes. Weapon arcs and shockwaves share shape parameters across renderers. The terminal draws small projected strokes. The GPU submits soft motes and thin depth-tested sectors using the native transparent instance batch. Quality culls decorative motes outside the rendering budget and preserves warning geometry.
+
+Greatwood’s original part grids carry a second skin with engraved bark and brighter roots and growths. Both presentations use the same part frames, pivots, wound anchors, and defeat progress. The native shader erodes the rig from the crown using the software dissolve threshold. The shared boss presentation cue tracks entrance, heart exposure and defeat. Camera staging remains in the existing encounter rig. [Combat effects](../src/game/particles/combat.rs) · [Boss presentation cues](../src/game/boss/presentation.rs)

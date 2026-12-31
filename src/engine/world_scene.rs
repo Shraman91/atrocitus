@@ -75,6 +75,12 @@ pub trait WorldImages {
 #[derive(Clone, Copy)]
 pub enum Shape {
     Image(ImageId, bool),
+    DissolvingRig {
+        image: ImageId,
+        flip: bool,
+        ash: f32,
+        scale: f32,
+    },
     Solid,
     Ellipse,
     Ring,
@@ -82,7 +88,12 @@ pub enum Shape {
     GateMist,
     Liquid,
     Mote,
-    Sector { inner: f32, angle: f32, half: f32 },
+    CombatMote,
+    Sector {
+        inner: f32,
+        angle: f32,
+        half: f32,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -296,6 +307,44 @@ impl<'a> WorldList<'a> {
         );
     }
 
+    pub fn dissolving_rig(
+        &mut self,
+        sprite: &'static crate::assets::boss_sprites::CharSprite,
+        frame: usize,
+        offset: [f32; 2],
+        scale: f32,
+        flip: bool,
+        ash: f32,
+    ) {
+        if ash <= 0.0 {
+            self.encounter_sprite(sprite, frame, offset, scale, flip, 255);
+            return;
+        }
+        let (w, h) = sprite.size();
+        let rect = [
+            offset[0] * scale,
+            offset[1] * scale,
+            w as f32 * scale,
+            h as f32 * scale,
+        ];
+        if ash < 1.0
+            && self.visible(rect)
+            && let Some(image) = self.images.resolve(ImageSource::Encounter(sprite, frame))
+        {
+            self.push(
+                rect,
+                Shape::DissolvingRig {
+                    image,
+                    flip,
+                    ash,
+                    scale,
+                },
+                Color::rgba(255, 255, 255, 254),
+                false,
+            );
+        }
+    }
+
     pub fn sector(
         &mut self,
         center: (f32, f32),
@@ -314,6 +363,30 @@ impl<'a> WorldList<'a> {
                 angle: direction.0,
                 half: direction.1,
             },
+            color,
+            false,
+        );
+    }
+
+    pub fn combat_sector(
+        &mut self,
+        center: (f32, f32),
+        height: f32,
+        radius: f32,
+        direction: (f32, f32),
+        color: Color,
+    ) {
+        self.placement = Placement::Elevated { height };
+        self.unlit = true;
+        self.sector(center, ((radius - 1.8).max(0.0), radius), direction, color);
+    }
+
+    pub fn combat_mote(&mut self, [x, y, height]: [f32; 3], radius: f32, color: Color) {
+        self.placement = Placement::Elevated { height };
+        self.unlit = true;
+        self.push(
+            [x - radius, y - radius, radius * 2.0, radius * 2.0],
+            Shape::CombatMote,
             color,
             false,
         );

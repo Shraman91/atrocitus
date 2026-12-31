@@ -35,3 +35,6 @@ Add ground stains and debris through the baked room scenery. Keep route shoulder
 ## Interface art
 
 NPC portrait art and inventory pictograms are authored in [portraits.rs](../src/assets/portraits.rs). Portraits use an approximately square source with a directional ramp. Inventory pictograms distinguish vials, blades, keys and materials by silhouette and carry rarity in their fill. Preview each aperture at the three supported terminal grids and at 720p GPU output. Font source files and licenses are listed in the [bundled asset manifest](../assets/ASSET_MANIFEST.md).
+## Boss skins and combat particles
+
+The canonical Greatwood grids and rig pivots also feed the terminal gallery and parity fixtures. Keep the raw rig and its composite in agreement when editing those grids. The cinematic skin adds deterministic texture by paint token and source pixel. Use it for both the terminal boss paint and native atlas rasterization so mirrored limbs have the same finish. [Greatwood grid and skin](../src/assets/boss_sprites.rs)

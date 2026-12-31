@@ -88,6 +88,9 @@ impl LobbyScene {
         }
         list.ground();
         self.particles.draw_world(list, |x, y| (x, y));
+        self.particles
+            .combat
+            .draw_native(list, self.player.accessibility().reduced_motion);
 
         list.overlay(0.06);
         for text in &self.floating_texts {

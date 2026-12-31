@@ -149,6 +149,9 @@ impl ForestScene {
         }
         list.ground();
         self.particles.draw_world(list, |x, y| (x, y));
+        self.particles
+            .combat
+            .draw_native(list, self.player.accessibility().reduced_motion);
         if let Some(enemy) = self.locked_enemy.and_then(|idx| self.enemies.get(idx))
             && enemy.state != EnemyState::Dead
         {

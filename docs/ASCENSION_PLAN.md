@@ -127,6 +127,10 @@ The principal risks are obscured actors, mismatch between visible and walkable g
 
 Build the interface on the Phase 6 viewport and scene stack. Use shared layout bounds for rendering and mouse targets, route item and purchase actions through the current transaction handlers, and keep terminal width accounting in the ANSI encoder. The GPU pass owns output-resolution typography, flat fills, panel rules and meter coverage. Check menu fit at all three supported terminal grids and test the GPU at common desktop sizes and an ultrawide viewport. Validate readability against both bright and dark scenery and inspect portrait and class preview apertures for occlusion. [UI design system](UI_DESIGN_SYSTEM.md)
 
+## Phase 8 combat presentation gates
+
+Reuse the current combat frame data, boss rig, and shared encounter camera. Draw short effects from simulation events and budget cosmetic particles in the GPU pass. Compare the entrance, the four attacks, the exposed heart, a deflection, and dissolution in native and terminal captures. Verify projected warning visibility, unchanged hit and reward behavior, and resident GPU resources after warm-up. [Combat presentation design](HD2D_RENDER_PIPELINE.md#phase-8-combat-presentation)
+
 ## Later dependencies and gates
 
 | Phase | Depends on | Gate |

@@ -252,10 +252,12 @@ impl Enemy {
             0.8,
         ));
 
-        // Spark particles
-        for _ in 0..4 {
-            particles.spawn_spark(self.x, self.y - self.z - 8.0, knockback.0 * 0.4, knockback.1 * 0.4);
-        }
+        let tone = if damage >= 5 {
+            super::particles::CombatTone::Critical
+        } else {
+            super::particles::CombatTone::Steel
+        };
+        particles.combat.burst((self.x, self.y), self.z + 8.0, Some(knockback.1.atan2(knockback.0)), tone, 8);
 
         // Apply status effect
         if let Some(effect) = status {

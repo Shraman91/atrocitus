@@ -44,3 +44,6 @@ In the Keep, use violet haze behind the arena and warm embers around the encount
 ## Interface art
 
 The title combines a bronze Cinzel wordmark, a dying rose window, two layers of ruined cloisters and drifting ash. Interface panels use charcoal surfaces and a single bronze rule. Reserve crimson for danger, pale gold for focused actions and region accents for characters and resources. The four NPC portraits emphasize the Firekeeper’s veil and filigree, the Adventurer’s scarf, Valen’s forge goggles, and Morgana’s violet brim. [UI design system](UI_DESIGN_SYSTEM.md)
+## Combat and Greatwood
+
+Steel trails use thin pale amber strokes. Perfect deflection uses a mint arc, guard breaks use warm fracture sparks, and spell impacts use violet or moss green. Keep the lit area small so enemy silhouettes and danger boundaries stay visible. Greatwood uses cool bark rims, warm engraved grain and luminous mint growths. The falling canopy dissolves into grey-violet ash.

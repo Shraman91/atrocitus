@@ -37,15 +37,6 @@ impl CursorRenderer {
         let iy = mouse.1.round() as i32 + origin.1;
 
         if !mouse_detected {
-            // One-time fallback reminder if no mouse events have been received
-            if time < 10.0 {
-                let msg = "MOUSE NOT DETECTED: USE WASD TO MOVE";
-                let w = TextRenderer::measure_width(msg, FontSize::Tiny3x5);
-                let x = origin.0 + (size.0 - w) / 2;
-                let y = origin.1 + size.1 - 10;
-                fb.draw_rect(x - 2, y - 1, w + 4, 7, Palette::UI_PANEL_BG, true);
-                TextRenderer::draw_world(fb, x, y, msg, FontSize::Tiny3x5, Palette::TEXT_MUTED);
-            }
             return;
         }
 

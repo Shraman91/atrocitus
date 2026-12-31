@@ -283,6 +283,122 @@ fn interface_draws_real_game_menus_at_native_output_sizes() {
 }
 
 #[test]
+fn combat_effects_render_from_live_encounter_states_in_both_editions() {
+    use crate::game::settings::{AccessibilitySettings, UserSettings};
+    use crate::scenes::forest::CombatFixture;
+
+    let Some((device, queue)) = gpu_device() else {
+        return;
+    };
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let captures =
+        std::env::var_os("ATROCITUS_ASCENSION_COMBAT_CAPTURE_DIR").map(std::path::PathBuf::from);
+    if let Some(dir) = &captures {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let bank = SpriteBank::build();
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let target = new_target(&device, 1280, 800, format);
+    let surface = target.create_view(&Default::default());
+    let viewport = ViewportRect::fit(1280, 800, 160.0, 100.0, false);
+    let mut presenter = GpuPipeline::new(&device, &queue, format);
+    let mut native = NativeGpu::new(&device, &queue);
+    let mut fb = Framebuffer::new(160, 100);
+    let mut ui = UiCanvas::new(160, 50);
+    let settings = UserSettings {
+        accessibility: AccessibilitySettings {
+            reduced_motion: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut total_combat_motes = 0;
+    for (name, frame, particles) in [
+        ("entrance", CombatFixture::Entrance, false),
+        ("rising-roots", CombatFixture::RootWarning, false),
+        ("root-impact", CombatFixture::RootImpact, true),
+        ("blighted-spores", CombatFixture::PodImpact, true),
+        ("sweeping-bough", CombatFixture::Sweep, true),
+        ("root-tremor", CombatFixture::Stomp, true),
+        ("exposed-heart", CombatFixture::Exposed, false),
+        ("perfect-deflect", CombatFixture::Deflect, true),
+        ("dissolution", CombatFixture::Dissolving, true),
+    ] {
+        let mut scene = ForestScene::new(Some(ClassKind::Knight), ForestPartId::CastleKeep, 0);
+        scene.frame_combat_fixture(frame);
+        let count = Rc::new(Cell::new(0));
+        let scene = SceneManager::with_settings(
+            Box::new(TracedForest {
+                scene,
+                raster_calls: Rc::clone(&count),
+            }),
+            settings.clone(),
+        );
+        ui.clear();
+        let world = native
+            .extract(&queue, &scene, &bank, &mut ui, &InputState::new(), 0.0)
+            .unwrap()
+            .expect(name);
+        for quality in [QualityPreset::Low, QualityPreset::High] {
+            presenter
+                .render_native(
+                    &device,
+                    &queue,
+                    &surface,
+                    (1280, 800),
+                    viewport,
+                    &world,
+                    &mut native,
+                    &ui,
+                    quality.post_process_config(),
+                    0.0,
+                    0.0,
+                    quality,
+                )
+                .unwrap();
+            assert_eq!((count.get(), presenter.scene_upload_bytes), (0, 0));
+            if quality == QualityPreset::Low {
+                assert!(native.stats.combat_motes <= 24, "{name}");
+            } else if particles {
+                assert!(native.stats.combat_motes > 0, "{name}");
+                total_combat_motes += native.stats.combat_motes;
+            }
+        }
+        println!(
+            "{name}: {} combat motes, {} draws",
+            native.stats.combat_motes, native.stats.draw_calls
+        );
+        if let Some(dir) = &captures {
+            image::save_buffer(
+                dir.join(format!("{name}-native.png")),
+                &capture(&device, &queue, &target, 1280, 800),
+                1280,
+                800,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+        ui.clear();
+        fb.clear(crate::engine::Color::BLACK);
+        scene.render(&mut fb, &mut ui, &bank);
+        assert!(
+            fb.pixels.iter().any(|p| p.r.max(p.g).max(p.b) > 105),
+            "{name}"
+        );
+        if let Some(dir) = &captures {
+            let mut ansi = Vec::new();
+            DiffRenderer::new(160, 50)
+                .encode_to(&fb, &ui, &mut ansi)
+                .unwrap();
+            std::fs::write(dir.join(format!("{name}-terminal.ansi")), ansi).unwrap();
+        }
+    }
+    assert!(total_combat_motes > 24);
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
 fn every_existing_region_submits_native_scenery_and_renders_in_terminal() {
     use crate::engine::world_scene::Atmosphere;
     use crate::game::world::World;

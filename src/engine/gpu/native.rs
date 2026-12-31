@@ -68,6 +68,7 @@ pub(super) struct NativeStats {
     pub shadow_size: u32,
     pub shadow_draws: usize,
     pub motes: usize,
+    pub combat_motes: usize,
     pub local_shadow_rows: usize,
 }
 
@@ -366,7 +367,20 @@ impl NativeGpu {
         self.alpha.clear();
         self.batches.clear();
         self.shadow_instances.clear();
+        self.stats.combat_motes = 0;
+        let combat_budget = match quality {
+            QualityPreset::Low => 24,
+            QualityPreset::Medium => 48,
+            QualityPreset::High => 80,
+            QualityPreset::Ultra => 128,
+        };
         for quad in self.draws.quads.iter().copied().chain(lighting.motes(view)) {
+            if matches!(quad.shape, Shape::CombatMote) {
+                if self.stats.combat_motes >= combat_budget {
+                    continue;
+                }
+                self.stats.combat_motes += 1;
+            }
             let (mut instance, edge) = instance(&quad, &self.atlas, depth, view.arena);
             if matches!(quad.shape, Shape::Image(..)) {
                 self.stats.sprites += 1;
@@ -379,6 +393,9 @@ impl NativeGpu {
                 {
                     self.shadow_instances.push(instance);
                 }
+            }
+            if matches!(quad.shape, Shape::DissolvingRig { .. }) {
+                self.stats.sprites += 1;
             }
             if matches!(quad.shape, Shape::Mote) {
                 self.stats.motes += 1;
@@ -602,6 +619,19 @@ fn instance(
             }
             0.0
         }
+        Shape::DissolvingRig {
+            image,
+            flip,
+            ash,
+            scale,
+        } => {
+            uv = atlas.entries[image.0 as usize].uv;
+            if flip {
+                uv.swap(0, 2);
+            }
+            shape = [u8::from(flip) as f32, ash, scale, 0.0];
+            10.0
+        }
         Shape::Solid => 2.0,
         Shape::Ellipse => 3.0,
         Shape::Ring => {
@@ -615,6 +645,7 @@ fn instance(
         Shape::GateMist => 6.0,
         Shape::Liquid => 8.0,
         Shape::Mote => 9.0,
+        Shape::CombatMote => 11.0,
         Shape::Sector { inner, angle, half } => {
             shape = [inner, angle.cos(), angle.sin(), half.cos()];
             7.0

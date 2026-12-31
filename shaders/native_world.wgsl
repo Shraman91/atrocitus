@@ -326,7 +326,7 @@ fn shade(in: Varyings) -> vec4<f32> {
     var tangent = vec3(1.0 / 255.0, 1.0 / 255.0, 1.0);
     var mantle_fill = vec3(0.0);
     var roughness = 0.93;
-    if kind == 0u {
+    if kind == 0u || kind == 10u {
         ink *= textureSampleLevel(atlas, nearest, in.uv, 0.0);
         glow = textureSampleLevel(emission, nearest, in.uv, 0.0).r;
         let plate = textureSampleLevel(normals, nearest, in.uv, 0.0);
@@ -335,6 +335,19 @@ fn shade(in: Varyings) -> vec4<f32> {
         // The authored plate's coverage supplies a cool fill for readable silhouettes.
         mantle_fill = vec3(0.44, 0.46, 0.54) * plate.a;
         roughness = mix(0.93, mix(0.68, 0.24, glow), plate.a);
+        if kind == 10u {
+            let pixel = vec2<i32>(floor(in.world_xy / in.shape.z));
+            let seed = bitcast<u32>(pixel.x) * 0x045d9f3bu ^ bitcast<u32>(pixel.y) * 0x27d4eb2du;
+            let grain = f32(((seed ^ (seed >> 13u)) * 0x85ebca6bu) >> 24u) / 255.0;
+            let height = clamp(1.0 + f32(pixel.y) / 135.0, 0.0, 1.0);
+            let threshold = 0.08 + height * 0.65 + grain * 0.24;
+            if in.shape.y >= threshold {
+                discard;
+            }
+            let edge = clamp((in.shape.y + 0.18 - threshold) * 3.1 + in.shape.y * 0.7, 0.15, 1.0);
+            ink = vec4(mix(ink.rgb, vec3(0.279, 0.250, 0.309), edge), ink.a);
+            glow = 0.0;
+        }
     } else if kind == 3u || kind == 4u {
         let radius = length(in.local * 2.0 - 1.0);
         if radius > 1.0 || (kind == 4u && radius < 1.0 - in.shape.x) {
@@ -375,6 +388,11 @@ fn shade(in: Varyings) -> vec4<f32> {
     } else if kind == 9u {
         let radial = max(0.0, 1.0 - length(in.local * 2.0 - 1.0));
         return vec4(ink.rgb, ink.a * radial * radial);
+    } else if kind == 11u {
+        let delta = abs(in.local * 2.0 - 1.0);
+        let diamond = 1.0 - smoothstep(0.24, 0.88, delta.x + delta.y);
+        let halo = 0.32 * (1.0 - smoothstep(0.26, 1.0, length(delta)));
+        return vec4(ink.rgb * 1.12, ink.a * max(diamond, halo));
     }
 
     if ink.a < 0.004 {

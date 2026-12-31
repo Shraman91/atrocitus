@@ -131,3 +131,31 @@ To regenerate the GPU frames and terminal streams in PowerShell, run the fixture
 $env:ATROCITUS_ASCENSION_UI_CAPTURE_DIR = 'target/ascension-ui-captures'
 cargo test --features gpu interface_draws_real_game_menus_at_native_output_sizes -- --nocapture
 ```
+## Phase 8 combat presentation
+
+The GPU images are 1280×800 readbacks from the Dread Keep renderer. The fixture advances the existing encounter to each attack and captures controlled weak-point and defeat states. The deflection uses the regular player damage resolver. The terminal images replay the corresponding 160×50 ANSI frames.
+
+| Moment | Native GPU | Terminal |
+|---|---|---|
+| Entrance | [Entrance](ascension-phase-8/entrance-native.png) | |
+| Root countdown | [Rising roots](ascension-phase-8/rising-roots-native.png) | [Terminal](ascension-phase-8/rising-roots-terminal.png) |
+| Root impact | [Root impact](ascension-phase-8/root-impact-native.png) | |
+| Seed pod | [Blighted spores](ascension-phase-8/blighted-spores-native.png) | |
+| Active sweep | [Sweeping bough](ascension-phase-8/sweeping-bough-native.png) | [Terminal](ascension-phase-8/sweeping-bough-terminal.png) |
+| Stomp | [Root tremor](ascension-phase-8/root-tremor-native.png) | |
+| Exposed heart | [Heart](ascension-phase-8/exposed-heart-native.png) | |
+| Perfect deflection | [Deflection](ascension-phase-8/perfect-deflect-native.png) | [Terminal](ascension-phase-8/perfect-deflect-terminal.png) |
+| Dissolution | [Ash](ascension-phase-8/dissolution-native.png) | [Terminal](ascension-phase-8/dissolution-terminal.png) |
+
+Earlier captures provide the [Phase 5 root warning](ascension-phase-5/greatwood-telegraph-native.png) and [Phase 6 perspective](ascension-phase-6/greatwood-perspective-native.png).
+
+Review of the final frames checked the countdown against the persistent warning outline, the active sweep against the outer edge, the intact growths against burst growths, and readability of the health and attack cues. The revised frames keep the upper crown inside the viewport and the keyboard hint out of the boss bar.
+
+The optimized terminal release validated the mantle assets and passed live Windows ConPTY playback at 120×40, 160×50, and 200×60. Each run continued into Dread Keep, opened the pack and map, paused, and exited through the title with TrueColor and alternate-screen restoration.
+
+The optimized GPU release continued into Dread Keep through the title’s mouse target. Dread Keep and Gloomwood Deep both returned from the map overlay to the native world after resize, minimize and restore, fullscreen, and return to windowed mode.
+
+```powershell
+$env:ATROCITUS_ASCENSION_COMBAT_CAPTURE_DIR = 'target/ascension-combat-captures'
+cargo test --features gpu combat_effects_render_from_live_encounter_states_in_both_editions -- --nocapture
+```

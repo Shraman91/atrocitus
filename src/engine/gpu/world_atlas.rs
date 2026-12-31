@@ -134,7 +134,7 @@ impl WorldImages for AtlasWriter<'_> {
                 sprite.draw_frame(frame, w as i32 / 2, h as i32, false, grid_pixel);
             }
             ImageSource::Encounter(sprite, frame) => {
-                sprite.draw_frame_at(frame, 0, 0, false, grid_pixel);
+                sprite.draw_cinematic_frame_at(frame, 0, 0, false, grid_pixel);
             }
         }
         if let ImageSource::Glow(sprite) = source {

@@ -91,3 +91,20 @@ The repeat draws uploaded zero bytes for the ground, mesh, sprite atlas and loca
 ## Phase 7 interface workload
 
 The interface coverage atlas uses 2,949,120 bytes of R8 texture storage per GPU pipeline and is uploaded at creation. The compositor reuses the instance buffer and draws the coverage atlas, panel rules and meter fills in one batch. Background-only cells skip font sampling. This calculation describes texture storage. Phase 7 did not measure the UI’s isolated frame time.
+## Phase 8 combat effects
+
+The shared combat pool holds up to 128 shards and 24 short-lived bands. The GPU caps visible combat motes at 24, 48, 80, and 128 for Low through Ultra. Countdown rings and sweep outlines are outside that cosmetic cap. The terminal samples every second shard at full motion and every fourth shard in reduced motion. The GPU reuses the transparent instance buffer and resident sprite atlas. The encounter fixture checks Low’s mote cap and zero software world-frame upload bytes. Isolated particle GPU timing remains unmeasured.
+
+High preset on Windows with Intel Iris Xe and Vulkan, using a 480×300 world presented at 1280×800. World draws include architecture, sprites, warnings, and effects.
+
+| Captured state | Combat motes | World draws |
+|---|---:|---:|
+| Entrance | 0 | 14 |
+| Root countdown | 0 | 15 |
+| Root impact | 18 | 19 |
+| Seed pod impact | 22 | 19 |
+| Active sweep | 30 | 31 |
+| Stomp impact | 24 | 17 |
+| Exposed heart | 0 | 15 |
+| Perfect deflection | 18 | 21 |
+| Dissolution | 19 | 19 |

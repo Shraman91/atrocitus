@@ -17,6 +17,9 @@ impl ForestScene {
         list.camera = camera;
         list.arena = Some(view);
         self.exploration_lights(part, &mut list.draws.lights);
+        if let Some(light) = self.boss.presentation_light(center) {
+            list.draws.lights.push(light);
+        }
         self.arena_floor_ink(list, center);
         for prop in &self.world.props {
             let anchor = [prop.x as f32, prop.base_y as f32];
@@ -84,6 +87,9 @@ impl ForestScene {
         }
         list.ground();
         self.particles.draw_world(list, |x, y| (x, y));
+        self.particles
+            .combat
+            .draw_native(list, self.player.accessibility().reduced_motion);
 
         list.overlay(0.06);
         for text in &self.floating_texts {
@@ -160,7 +166,7 @@ impl ForestScene {
         {
             stain.draw_world(list, 0, 0, self.time);
         }
-        let pulse = 0.82 + 0.18 * (self.time * 13.0).sin();
+        let pulse = self.warning_pulse();
         let ring = |list: &mut WorldList<'_>, at, radius, rgb: [u8; 3], opacity: f32| {
             list.sector(
                 at,
@@ -177,7 +183,7 @@ impl ForestScene {
                         center,
                         (SWEEP_INNER_RADIUS, outer),
                         (self.boss.sweep_angle, SWEEP_HALF_ANGLE),
-                        Color::rgba(245, 118, 58, (138.0 * pulse) as u8),
+                        Color::rgba(245, 118, 58, (120.0 * pulse) as u8),
                     );
                     if (IMPACT..=SWEEP_ACTIVE_END).contains(&self.boss.cycle) {
                         let t = (self.boss.cycle - IMPACT) / (SWEEP_ACTIVE_END - IMPACT);
@@ -186,8 +192,14 @@ impl ForestScene {
                         list.sector(
                             center,
                             (SWEEP_INNER_RADIUS, outer),
-                            (angle, 0.22),
-                            Color::rgba(255, 224, 148, 165),
+                            (angle, SWEEP_CONTACT_ANGLE),
+                            Color::rgba(255, 211, 137, 106),
+                        );
+                        list.sector(
+                            center,
+                            (outer - 2.0, outer),
+                            (angle, SWEEP_CONTACT_ANGLE),
+                            Color::rgba(255, 228, 169, 178),
                         );
                     }
                 }
@@ -217,6 +229,14 @@ impl ForestScene {
                         color,
                         138.0,
                     );
+                    if let Some(radius) = self.boss.target_countdown_radius() {
+                        list.sector(
+                            self.boss.target,
+                            ((radius - 1.3).max(0.0), radius),
+                            (0.0, std::f32::consts::PI),
+                            Color::rgba(243, 223, 167, 170),
+                        );
+                    }
                 }
             }
         }
@@ -243,19 +263,27 @@ impl ForestScene {
                 8,
                 Color::rgba(14, 11, 22, 120),
             );
+        } else if ash > 0.0 && self.boss.settling > 0.0 {
+            list.ground();
+            list.draw_ellipse(
+                center.0.round() as i32,
+                center.1.round() as i32,
+                (19.0 + 14.0 * ash) as i32,
+                (5.0 + 4.0 * ash) as i32,
+                Color::rgba(93, 79, 92, (158.0 * ash) as u8),
+            );
         }
         if ash < 1.0 {
             list.camera_facing([center.0, center.1]);
-            let opacity = ((1.0 - ash) * 255.0) as u8;
             self.boss.pose_parts(self.time, |part, frame, dx, dy| {
                 let (x, y) = part.top_left(frame);
-                list.encounter_sprite(
+                list.dissolving_rig(
                     part.sprite,
                     frame,
                     [(x + dx) as f32, (y + dy) as f32],
                     TREE_SCALE,
                     part.mirrored,
-                    opacity,
+                    ash,
                 );
             });
         }

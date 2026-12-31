@@ -85,3 +85,11 @@ Windows workspace checks, strict Clippy and independent release builds passed fo
 The interface uses native-output GPU typography and analytic controls, with shared keyboard and mouse state. The title, mantle selection, inventory, merchants, dialogue, map, settings, HUD, pause, death and victory received layout or presentation changes. The world routes view uses the existing discovery, corruption and gateway state. [UI design system](UI_DESIGN_SYSTEM.md)
 
 On Windows, workspace checks, strict Clippy and independent release builds passed in both feature configurations. The terminal suite passed 125 tests and the GPU suite passed 136, with one benchmark ignored in each. The workspace formatter reports 60 paths with pre-existing drift, down from 63 in Phase 6. [Gameplay captures and verification](VISUAL_QA_REPORT.md#phase-7-interface)
+
+Phase 7 was pushed to `origin/main` as `94c92f2`.
+
+## Phase 8 — Combat presentation
+
+Combat hitboxes and resolved hits emit directional weapon trails, impact shards, deflection arcs, guard-break rings, spell effects and ash through the shared particle state. Greatwood uses rusted bark and mint-lit growths, countdown marks on the target circles, phase-specific lighting and an ash dissolution in both editions. The Hollow Executioner remains a headless controller fixture. [Combat presentation design](HD2D_RENDER_PIPELINE.md#phase-8-combat-presentation)
+
+Windows workspace checks, strict Clippy, and independent release builds passed for both build configurations. The terminal suite passed 126 tests and the GPU suite passed 138, with one benchmark ignored in each. The workspace formatter reports 59 paths with pre-existing drift, down from 60 in Phase 7. [Encounter captures and verification](VISUAL_QA_REPORT.md#phase-8-combat-presentation)

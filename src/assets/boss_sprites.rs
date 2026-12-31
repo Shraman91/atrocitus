@@ -85,12 +85,43 @@ impl CharSprite {
 
     /// Draw `frame` with its TOP-LEFT at (x, y). `put(x, y, colour, emissive)` is called per visible pixel.
     pub fn draw_frame_at<F: FnMut(i32, i32, Rgb, bool)>(&self, frame: usize, x: i32, y: i32, flip_x: bool, mut put: F) {
+        self.draw_pixels(frame, x, y, flip_x, false, &mut put);
+    }
+
+    pub fn draw_cinematic_frame_at(
+        &self,
+        frame: usize,
+        x: i32,
+        y: i32,
+        flip_x: bool,
+        mut put: impl FnMut(i32, i32, Rgb, bool),
+    ) {
+        self.draw_pixels(frame, x, y, flip_x, true, &mut put);
+    }
+
+    fn draw_pixels(
+        &self,
+        frame: usize,
+        x: i32,
+        y: i32,
+        flip_x: bool,
+        cinematic: bool,
+        put: &mut impl FnMut(i32, i32, Rgb, bool),
+    ) {
         let rows = self.frames[frame % self.frames.len()];
         let (w, _) = self.size();
         for (j, row) in rows.iter().enumerate() {
             for (i, ch) in row.chars().enumerate() {
                 if let Some(rgb) = palette(ch) {
+                    if cinematic && self.name == "canopy" && !crown_edge(i, j, w) {
+                        continue;
+                    }
                     let dx = if flip_x { w - 1 - i } else { i };
+                    let rgb = if cinematic {
+                        surface_ink(ch, rgb, i as i32, j as i32, self.name == "sac" && frame < 2)
+                    } else {
+                        rgb
+                    };
                     put(x + dx as i32, y + j as i32, rgb, is_emissive(ch));
                 }
             }
@@ -107,6 +138,39 @@ impl CharSprite {
     pub fn draw<F: FnMut(i32, i32, Rgb, bool)>(&self, t: f32, feet_x: i32, feet_y: i32, flip_x: bool, put: F) {
         self.draw_frame(self.frame_at(t), feet_x, feet_y, flip_x, put);
     }
+}
+
+fn crown_edge(x: usize, y: usize, width: usize) -> bool {
+    let tip = (x + 5) % 19;
+    let top = 1 + tip.min(19 - tip) + (x / 19 * 7) % 5;
+    let side = (y + y / 7) % 13;
+    y >= top && x.min(width - 1 - x) >= side.min(13 - side)
+}
+
+fn surface_ink(token: char, rgb: Rgb, x: i32, y: i32, live_sac: bool) -> Rgb {
+    use crate::engine::Color;
+    let base = Color::rgb(rgb[0], rgb[1], rgb[2]);
+    let grain = ((x * 43 + y * 13 + x * y * 3) % 29) as f32 / 28.0;
+    let curl = (x + y / 4 + (y / 5).pow(2) / 3) % 9;
+    let rim = Color::rgb(133, 143, 151);
+    let ink = match token {
+        'f' | 'F' | 'E' | 'z' if live_sac => {
+            let glow = if token == 'E' || token == 'f' { 0.94 } else if token == 'F' { 0.72 } else { 0.30 };
+            Color::rgb(39, 85, 64).lerp(Color::rgb(170, 255, 190), glow + grain * 0.06)
+        }
+        'W' | 'B' | '$' | '!' | '{' | '}' | '#' | '@' => match curl {
+            0 => base.lerp(rim, 0.32 + grain * 0.13),
+            1 | 8 => base.scale(0.67 + grain * 0.24),
+            _ => base.scale(0.86 + grain * 0.29),
+        },
+        'M' | 'L' | 'm' | 'l' if grain > 0.75 => base.lerp(Color::rgb(180, 170, 97), 0.32),
+        '<' | '>' | 'v' => {
+            let mint = Color::rgb(177, 255, 219);
+            base.lerp(mint, if curl <= 1 { 0.37 } else { grain * 0.17 })
+        }
+        _ => base,
+    };
+    [ink.r, ink.g, ink.b]
 }
 
 /// One piece of the boss rig.
@@ -141,6 +205,16 @@ impl BossPart {
     pub fn draw<F: FnMut(i32, i32, Rgb, bool)>(&self, frame: usize, origin_x: i32, origin_y: i32, put: F) {
         let (dx, dy) = self.top_left(frame);
         self.sprite.draw_frame_at(frame, origin_x + dx, origin_y + dy, self.mirrored, put);
+    }
+
+    pub fn draw_cinematic(
+        &self,
+        frame: usize,
+        origin: (i32, i32),
+        put: impl FnMut(i32, i32, Rgb, bool),
+    ) {
+        let (x, y) = self.top_left(frame);
+        self.sprite.draw_cinematic_frame_at(frame, origin.0 + x, origin.1 + y, self.mirrored, put);
     }
 }
 

@@ -3,6 +3,9 @@ use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use rand::RngExt;
 
+mod combat;
+pub(crate) use combat::CombatTone;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParticleType {
     Ember,
@@ -42,12 +45,14 @@ impl Default for Particle {
 
 pub struct ParticleSystem {
     pool: Vec<Particle>,
+    pub(crate) combat: combat::CombatEffects,
 }
 
 impl ParticleSystem {
     pub fn new(capacity: usize) -> Self {
         Self {
             pool: vec![Particle::default(); capacity],
+            combat: combat::CombatEffects::new(),
         }
     }
 
@@ -146,6 +151,7 @@ impl ParticleSystem {
     }
 
     pub fn update(&mut self, dt: f32) {
+        self.combat.update(dt);
         for p in self.pool.iter_mut().filter(|p| p.active) {
             p.life -= dt;
             if p.life <= 0.0 {

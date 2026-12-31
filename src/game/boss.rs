@@ -1,6 +1,8 @@
 //! Data-driven headless boss framework supporting multi-phase rules,
 //! telegraphed attack cycling, posture-break stagger, and idempotent reward payout.
 
+pub(crate) mod presentation;
+
 use serde::{Deserialize, Serialize};
 use std::fs;
 
@@ -205,7 +207,10 @@ impl BossController {
     /// Applies HP + posture damage, handles phase transitions, posture stagger, and defeat.
     /// Returns `true` if the boss transitioned to `Defeated`.
     pub fn apply_hit(&mut self, damage: i32, posture_damage: f32) -> bool {
-        if matches!(self.state, BossEncounterState::Dormant | BossEncounterState::Defeated) {
+        if matches!(
+            self.state,
+            BossEncounterState::Dormant | BossEncounterState::Defeated
+        ) {
             return false;
         }
         self.hp = (self.hp - damage.max(0)).max(0);
