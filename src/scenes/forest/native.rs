@@ -1,7 +1,7 @@
 use super::*;
 use crate::engine::text::FontSize;
 use crate::engine::world_ink::WorldInk;
-use crate::engine::world_scene::{Ground, WorldList, WorldView};
+use crate::engine::world_scene::{Atmosphere, Ground, WorldList, WorldView};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) fn next_ground_generation() -> u64 {
@@ -207,11 +207,18 @@ impl ForestScene {
             camera,
             arena: None,
             ambient: self.lighting.ambient,
+            atmosphere: Atmosphere::Chapel,
             time: self.time,
             fade: 0.0,
-            corruption: 0.0,
+            corruption: self.player.corruption().shader_intensity(),
             flash: self.traversal_flash_alpha() as f32 / 255.0,
+            damage_flash: self.native_damage_flash(),
         })
+    }
+
+    pub(super) fn native_damage_flash(&self) -> f32 {
+        (self.player.flinch_timer.max(0.0) * 0.32).min(0.10)
+            * self.player.accessibility().flash_scale()
     }
 }
 

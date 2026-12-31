@@ -111,6 +111,12 @@ Reuse the PNG/RON loader and the shared world sprite submission. Validate paired
 
 The principal risks are pivot drift under camera rotation, loss of small details in the terminal, stale atlas entries, invalid companion plates, and a missing asset directory in a packaged build. Require an asset validator, preserved procedural fallbacks, native atlas residency after warm-up, gameplay and class-selection captures, terminal playback at the required grid sizes, and full terminal and GPU verification.
 
+## Phase 5 approved lighting, materials and atmosphere
+
+Use the existing forward world pass for material response, fog, and reflections. Precede it with an optional directional depth pass for the Chapel and Keep. Reuse the existing mesh and sprite residency. Cache a floor-level visibility profile for strong point lights that need wall blocking. Apply regional grading before the existing native UI composition and retain gameplay-driven light, hazard and damage inputs. [Pass scheduling](../src/engine/gpu/pipeline.rs) · [World shading](../shaders/native_world.wgsl) · [Point-light visibility](../src/engine/gpu/native_local_shadows.rs)
+
+The visual risks are shadow acne, detached contact shadows, fog obscuring warning shapes, muted character contrast, and liquid highlights overpowering nearby objects. The workload risks are per-frame static uploads and shadow processing on Low. Verify visible mesh and sprite occlusion, changes to puddle highlights, residency, all existing projection and combat tests, matched quality captures, independent release builds, and measured GPU pass costs.
+
 ## Later dependencies and gates
 
 | Phase | Depends on | Gate |

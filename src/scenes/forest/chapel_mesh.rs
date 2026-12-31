@@ -35,8 +35,61 @@ pub(super) fn build(world: &World) -> WorldMesh {
         };
         mesh.piece(true, |mesh| sculpt(mesh, x, z));
     }
+    wet_flagstones(&mut mesh, world.width as f32, world.height as f32);
     retaining_walls(&mut mesh, world.width, world.height);
     mesh
+}
+
+fn wet_flagstones(mesh: &mut WorldMesh, width: f32, height: f32) {
+    let outline = [
+        [-1.0, -0.2],
+        [-0.61, -0.78],
+        [0.17, -0.95],
+        [0.71, -0.63],
+        [1.0, 0.18],
+        [0.58, 0.72],
+        [-0.19, 0.87],
+        [-0.77, 0.63],
+    ];
+    for (x, z, rx, rz) in [
+        (0.36, 0.44, 12., 6.),
+        (0.54, 0.52, 15., 7.),
+        (0.49, 0.71, 9., 5.),
+    ] {
+        let center = [width * x, 0.14, height * z];
+        let edge = |i: usize| {
+            let [x, z] = outline[i];
+            [center[0] + x * rx, center[1], center[2] + z * rz]
+        };
+        let uv = |i: usize| outline[i].map(|axis| axis * 0.5 + 0.5);
+        mesh.piece(false, |mesh| {
+            for i in 0..outline.len() {
+                let j = (i + 1) % outline.len();
+                let a = edge(j);
+                let b = edge(i);
+                mesh.face(
+                    [
+                        center,
+                        a,
+                        b,
+                        [
+                            (b[0] + center[0]) * 0.5,
+                            center[1],
+                            (b[2] + center[2]) * 0.5,
+                        ],
+                    ],
+                    [
+                        [0.5, 0.5],
+                        uv(j),
+                        uv(i),
+                        uv(i).map(|axis| (axis + 0.5) * 0.5),
+                    ],
+                    Material::Water,
+                    WHITE,
+                );
+            }
+        });
+    }
 }
 
 fn retaining_walls(mesh: &mut WorldMesh, width: usize, height: usize) {
@@ -234,7 +287,7 @@ fn pew(mesh: &mut WorldMesh, left: f32, z: f32) {
 }
 
 fn altar(mesh: &mut WorldMesh, left: f32, z: f32) {
-    use Material::{Bronze, Limestone, Shale};
+    use Material::{Arcane, Bronze, Cloth, Glass, Limestone, Shale};
     mesh.prism(
         [left + 3.0, 0., z - 5.],
         [left + 27., 1.1, z + 5.],
@@ -271,6 +324,36 @@ fn altar(mesh: &mut WorldMesh, left: f32, z: f32) {
         Limestone,
         PALE_STONE,
     );
+    mesh.surface(
+        [
+            [left + 12.2, 6.4, z + 4.18],
+            [left + 17.8, 6.4, z + 4.18],
+            [left + 17.8, 15.1, z + 4.18],
+            [left + 12.2, 15.1, z + 4.18],
+        ],
+        Cloth,
+        Color::rgb(192, 138, 151),
+    );
+    for x in [left + 7.0, left + 23.0] {
+        mesh.prism(
+            [x - 1.1, 15., z - 1.1],
+            [x + 1.1, 15.7, z + 1.1],
+            Bronze,
+            WHITE,
+        );
+        mesh.prism(
+            [x - 0.45, 15.70, z - 0.45],
+            [x + 0.45, 17.8, z + 0.45],
+            Arcane,
+            Color::rgb(187, 207, 245),
+        );
+        mesh.prism(
+            [x - 0.78, 15.71, z - 0.78],
+            [x + 0.78, 18.1, z + 0.78],
+            Glass,
+            Color::rgb(138, 177, 192),
+        );
+    }
 }
 
 fn column(mesh: &mut WorldMesh, left: f32, z: f32) {

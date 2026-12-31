@@ -19,10 +19,20 @@ pub struct WorldView<'a> {
     pub camera: [f32; 4],
     pub arena: Option<View>,
     pub ambient: Color,
+    pub atmosphere: Atmosphere,
     pub time: f32,
     pub fade: f32,
     pub corruption: f32,
     pub flash: f32,
+    pub damage_flash: f32,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Atmosphere {
+    #[default]
+    Neutral,
+    Chapel,
+    Keep,
 }
 
 #[derive(Clone, Copy)]
@@ -47,9 +57,12 @@ pub enum Shape {
     Ring,
     Line([f32; 4]),
     GateMist,
+    Liquid,
+    Mote,
     Sector { inner: f32, angle: f32, half: f32 },
 }
 
+#[derive(Clone, Copy)]
 pub struct Quad {
     pub rect: [f32; 4],
     pub shape: Shape,
@@ -64,6 +77,7 @@ pub struct Quad {
 #[derive(Clone, Copy)]
 pub enum Placement {
     Ground,
+    Elevated { height: f32 },
     Billboard { z: f32 },
     CameraFacing { anchor: [f32; 2] },
     Overlay { depth: f32 },
@@ -134,7 +148,7 @@ impl<'a> WorldList<'a> {
                     w *= scale;
                     h *= scale;
                 }
-                Placement::Ground => {
+                Placement::Ground | Placement::Elevated { .. } => {
                     let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)];
                     if corners
                         .iter()
@@ -283,6 +297,20 @@ impl<'a> WorldList<'a> {
 }
 
 impl WorldInk for WorldList<'_> {
+    fn liquid(&mut self, x: i32, y: i32, rx: i32, ry: i32, color: Color) {
+        self.push(
+            [
+                (x - rx) as f32,
+                (y - ry) as f32,
+                (2 * rx + 1) as f32,
+                (2 * ry + 1) as f32,
+            ],
+            Shape::Liquid,
+            color,
+            false,
+        );
+    }
+
     fn mantle(
         &mut self,
         frame: &MantleFrame,

@@ -42,6 +42,28 @@ pub enum Material {
     Shale,
     Moss,
     InteriorWall,
+    Cloth,
+    Glass,
+    Water,
+    Arcane,
+}
+
+impl Material {
+    /// Roughness, metallic response, emissive strength and coverage.
+    pub(crate) const fn surface(self) -> [f32; 4] {
+        match self {
+            Self::Ground => [0.91, 0.00, 0.00, 1.0],
+            Self::Limestone | Self::InteriorWall => [0.84, 0.00, 0.00, 1.0],
+            Self::BlackOak => [0.72, 0.00, 0.00, 1.0],
+            Self::Bronze => [0.37, 0.68, 0.00, 1.0],
+            Self::Shale => [0.71, 0.09, 0.00, 1.0],
+            Self::Moss => [0.95, 0.00, 0.00, 1.0],
+            Self::Cloth => [0.93, 0.00, 0.00, 1.0],
+            Self::Glass => [0.18, 0.00, 0.00, 0.67],
+            Self::Water => [0.21, 0.00, 0.00, 1.0],
+            Self::Arcane => [0.41, 0.13, 0.65, 1.0],
+        }
+    }
 }
 
 pub struct MeshVertex {
@@ -61,6 +83,15 @@ pub struct MeshPiece {
 }
 
 impl MeshPiece {
+    pub(crate) fn casts_shadow_near(&self, center: [f32; 2], radius: f32) -> bool {
+        let [lo, hi] = self.bounds;
+        hi[1] > 0.5
+            && lo[0] <= center[0] + radius
+            && hi[0] >= center[0] - radius
+            && lo[2] <= center[1] + radius
+            && hi[2] >= center[1] - radius
+    }
+
     pub fn visible_in_arena(&self, view: View) -> bool {
         let [lo, hi] = self.bounds;
         let mut visible = [false; 4];

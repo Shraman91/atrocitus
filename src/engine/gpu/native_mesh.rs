@@ -1,4 +1,5 @@
 use super::native::{COLOR_FORMAT, DEPTH_FORMAT, linear};
+use super::native_lighting::FrameLighting;
 use super::world_atlas::{extent, upload};
 use crate::engine::world_scene::WorldView;
 use bytemuck::{Pod, Zeroable};
@@ -6,7 +7,7 @@ use std::ops::Range;
 use wgpu::util::DeviceExt;
 
 const TILE: u32 = 32;
-const MATERIAL_COUNT: u32 = 5;
+const MATERIAL_COUNT: u32 = 9;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -16,7 +17,14 @@ struct Vertex {
     uv: [f32; 2],
     tint: [f32; 4],
     material: u32,
+    surface: [f32; 4],
 }
+
+pub(super) const MESH_VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: std::mem::size_of::<Vertex>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Uint32, 5 => Float32x4],
+};
 
 struct Buffers {
     generation: u64,
@@ -28,6 +36,7 @@ pub(super) struct MeshGpu {
     pipeline: wgpu::RenderPipeline,
     buffers: Option<Buffers>,
     batches: Vec<(Range<u32>, bool)>,
+    shadow_batches: Vec<Range<u32>>,
     pub atlas_view: wgpu::TextureView,
 }
 
@@ -37,6 +46,7 @@ pub(super) struct MeshStats {
     pub triangles: usize,
     pub pieces: usize,
     pub draws: usize,
+    pub shadow_draws: usize,
 }
 
 impl MeshGpu {
@@ -53,11 +63,7 @@ impl MeshGpu {
                 module: shader,
                 entry_point: Some("vs_mesh"),
                 compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Uint32],
-                })],
+                buffers: &[Some(MESH_VERTEX_LAYOUT)],
             },
             fragment: Some(wgpu::FragmentState {
                 module: shader,
@@ -103,6 +109,7 @@ impl MeshGpu {
             pipeline,
             buffers: None,
             batches: Vec::new(),
+            shadow_batches: Vec::new(),
             atlas_view: atlas.create_view(&Default::default()),
         }
     }
@@ -111,6 +118,7 @@ impl MeshGpu {
         &mut self,
         device: &wgpu::Device,
         view: &WorldView<'_>,
+        lighting: &FrameLighting,
     ) -> Result<MeshStats, &'static str> {
         let mut stats = MeshStats::default();
         let mesh = view.mesh;
@@ -131,6 +139,7 @@ impl MeshGpu {
                     uv: v.uv,
                     tint: linear(v.tint),
                     material: v.material as u32,
+                    surface: v.material.surface(),
                 })
                 .collect();
             let vertex_bytes = bytemuck::cast_slice(&vertices);
@@ -174,6 +183,21 @@ impl MeshGpu {
             }
         }
         stats.draws = self.batches.len();
+        self.shadow_batches.clear();
+        if lighting.shadow_size > 0 {
+            for piece in mesh.pieces.iter().filter(|piece| {
+                piece.casts_shadow_near(lighting.center, lighting.shadow_radius + 96.0)
+            }) {
+                if let Some(batch) = self.shadow_batches.last_mut()
+                    && batch.end == piece.indices.start
+                {
+                    batch.end = piece.indices.end;
+                } else {
+                    self.shadow_batches.push(piece.indices.clone());
+                }
+            }
+        }
+        stats.shadow_draws = self.shadow_batches.len();
         Ok(stats)
     }
 
@@ -185,6 +209,15 @@ impl MeshGpu {
         for (range, fades) in &self.batches {
             let instance = u32::from(*fades);
             pass.draw_indexed(range.clone(), 0, instance..instance + 1);
+        }
+    }
+
+    pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let buffers = self.buffers.as_ref().expect("world mesh prepared");
+        pass.set_vertex_buffer(0, buffers.vertices.slice(..));
+        pass.set_index_buffer(buffers.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for range in &self.shadow_batches {
+            pass.draw_indexed(range.clone(), 0, 0..1);
         }
     }
 }
@@ -225,7 +258,17 @@ fn material_texel(material: u32, x: u32, y: u32) -> [u8; 4] {
             [149, 106, 56],
             noise / 2 + weather + i32::from(y % 8 == 1) * 17,
         ),
-        _ => ([72, 84, 56], weather + noise / 2),
+        4 => ([72, 84, 56], weather + noise / 2),
+        5 => (
+            [104, 44, 57],
+            weather + noise / 4 - i32::from(x.is_multiple_of(3)) * 8,
+        ),
+        6 => (
+            [73, 125, 140],
+            weather / 2 + i32::from(x + y < TILE / 2) * 23,
+        ),
+        7 => ([47, 85, 97], weather / 3 + noise / 4),
+        _ => ([103, 80, 147], weather + noise / 2),
     };
     let [r, g, b] = base.map(|v| (v + variation).clamp(0, 255) as u8);
     [r, g, b, 255]

@@ -5,7 +5,10 @@ mod device;
 pub mod glyph_atlas;
 mod input_winit;
 mod native;
+mod native_lighting;
+mod native_local_shadows;
 mod native_mesh;
+mod native_shadow;
 #[cfg(test)]
 mod native_tests;
 mod pipeline;

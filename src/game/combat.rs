@@ -260,7 +260,7 @@ impl HazardPuddle {
             Color::rgba(180, 50, 40, alpha)
         };
 
-        fb.draw_ellipse(sx, sy, r, (r as f32 * 0.6).round() as i32, col);
+        fb.liquid(sx, sy, r, (r as f32 * 0.6).round() as i32, col);
 
         // Bubbles
         let bubble_seed = (time * 6.0 + self.x) as i32;

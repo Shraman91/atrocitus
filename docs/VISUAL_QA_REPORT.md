@@ -62,3 +62,17 @@ The first capture set showed dark cloth and armor losing their silhouettes again
 The [terminal Chapel frame](ascension-phase-4/chapel-terminal.png) replays the game's 160×50 ANSI output from the same fixture. The software lighting at this spawn is dark enough to suppress most armor detail. The terminal release passed Windows ConPTY playback with bundled art at 120×40, 160×50, and 200×60. Each run loaded a Knight checkpoint, opened pause, restored the alternate screen and exited cleanly. Dedicated terminal emulator and multi-platform presentation checks remain open.
 
 The Windows GPU release loaded the bundled assets from an isolated installation-shaped folder and presented the native Keep. The window successfully resized from 1280×800 to 1009×682, minimized and restored, entered 1536×864 borderless fullscreen and returned to windowed mode. Opening and closing the map after each change confirmed that native presentation resumed.
+
+## Phase 5 lighting
+
+The 1280×800 comparison captures use the same Chapel scene, player position, aim and UI. The High capture shows shadows from the arches, pews and Knight, airborne dust, and reflected light on wet flagstones. Low keeps the contact shadows and base haze. The wet stone retains the underlying tiles so it reads as part of the floor.
+
+| Before lighting update | Phase 5 High | Phase 5 Low |
+|---|---|---|
+| [Phase 4 nave](ascension-phase-4/chapel-nave-native.png) | [High nave](ascension-phase-5/chapel-nave-native.png) | [Low nave](ascension-phase-5/chapel-nave-low.png) |
+
+The Greatwood fixture shows the same shadow direction during the perspective transition and root warning. The weak points and warning remain visible against the floor, and the UI composites above the depth-dependent effects. The offscreen checks also compare floor pixels with and without a wall and verify that steady point lights reuse their occlusion rows. [Perspective transition](ascension-phase-5/greatwood-transition-native.png) · [Root warning](ascension-phase-5/greatwood-telegraph-native.png)
+
+The optimized terminal release passed Windows ConPTY playback at 120×40, 160×50 and 200×60. The smoke fixture loaded the Keep, opened pause, restored the alternate screen and exited cleanly at each size. Dedicated terminal emulator and non-Windows display checks remain open.
+
+The optimized GPU release presented the native Keep after resize, minimize and restore, fullscreen, and return to windowed mode. Opening and closing the map after each display change verified the transition to the overlay renderer and back to native lighting.

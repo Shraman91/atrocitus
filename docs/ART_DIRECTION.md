@@ -25,3 +25,9 @@ Trial a 48×64 player canvas at two source texels per visual world unit, with a 
 | Alchemist | Goggles, respirator, belt vials | Salt-treated canvas, oxidized teal, luminous green compounds |
 
 Keep facial features and fast-moving weapons legible with a small number of bright clusters. Concentrate emission in glass, catalysts, and etched details. Use the cloak planes and equipment profiles to distinguish the front, back, side and three-quarter views at gameplay scale.
+
+## Native lighting
+
+Use cool directional light and warm torch pools to separate Chapel arches and pews from the floor. Keep the fog brightest through the openings and leave the combat lanes readable. Wet stones catch narrow reflections, while broad limestone faces remain matte.
+
+In the Keep, use violet haze behind the arena and warm embers around the encounter. Keep Greatwood's amber weak points and attack warnings brighter than the atmosphere. Preserve strong silhouettes and contact shadows through the camera transition.

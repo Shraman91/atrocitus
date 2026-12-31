@@ -6,8 +6,8 @@ use super::native::{self, NativeGpu};
 use super::timestamps::{PassTimes, Timestamps};
 use super::viewport::ViewportRect;
 use crate::engine::framebuffer::Framebuffer;
-use crate::engine::render_backend::PostProcessConfig;
-use crate::engine::world_scene::WorldView;
+use crate::engine::render_backend::{PostProcessConfig, QualityPreset};
+use crate::engine::world_scene::{Atmosphere, WorldView};
 use crate::ui::UiCanvas;
 use bytemuck::{Pod, Zeroable};
 use std::borrow::Cow;
@@ -550,11 +550,16 @@ impl GpuPipeline {
         fx: PostProcessConfig,
         crt_strength: f32,
         distortion: f32,
-        scale: u32,
+        quality: QualityPreset,
     ) -> Result<(), &'static str> {
+        let scale = match quality {
+            QualityPreset::Low => 2,
+            QualityPreset::Medium | QualityPreset::High => 3,
+            QualityPreset::Ultra => 4,
+        };
         let sw = world.camera[2] as u32 * scale;
         let sh = world.camera[3] as u32 * scale;
-        native_gpu.prepare(device, queue, world, [sw, sh])?;
+        native_gpu.prepare(device, queue, world, [sw, sh], quality)?;
         self.scene_upload_bytes = 0;
         self.ensure_scene_textures(device, sw, sh, native::COLOR_FORMAT);
         self.compose(
@@ -604,7 +609,16 @@ impl GpuPipeline {
                 fx.vignette_strength * 0.45,
                 crt_strength,
             ],
-            mood_params: [time_secs, 0.0, corruption_intensity, 0.0],
+            mood_params: [
+                time_secs,
+                native.map_or(0.0, |(_, world)| world.damage_flash),
+                corruption_intensity,
+                native.map_or(0.0, |(_, world)| match world.atmosphere {
+                    Atmosphere::Neutral => 0.0,
+                    Atmosphere::Chapel => 1.0,
+                    Atmosphere::Keep => 2.0,
+                }),
+            ],
             native_params: native.map_or([0.0; 4], |(_, world)| {
                 [
                     if self.surface_format.is_srgb() {
@@ -698,7 +712,9 @@ impl GpuPipeline {
             .timestamps
             .as_ref()
             .filter(|times| native.is_some() && times.ready());
+        let shadow = native.is_some_and(|(renderer, _)| renderer.stats.shadow_size > 0);
         if let Some((renderer, _)) = native {
+            renderer.encode_shadows(&mut encoder, measure.map(|t| t.writes(8)));
             renderer.encode(&mut encoder, &self.scene_view, measure.map(|t| t.writes(0)));
         }
 
@@ -791,7 +807,7 @@ impl GpuPipeline {
         if measure.is_some()
             && let Some(timestamps) = &mut self.timestamps
         {
-            timestamps.map(fx.enable_bloom);
+            timestamps.map(fx.enable_bloom, shadow);
         }
     }
 }

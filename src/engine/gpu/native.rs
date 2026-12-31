@@ -1,9 +1,13 @@
+use super::native_lighting::{FrameLighting, LightingUniforms, MAX_LIGHTS, select_lights};
+use super::native_local_shadows::LocalShadows;
 use super::native_mesh::MeshGpu;
+use super::native_shadow::ShadowMap;
 use super::world_atlas::{AtlasWriter, WorldAtlas, extent, upload};
 use crate::assets::SpriteBank;
 use crate::engine::Color;
 use crate::engine::cursor::{CursorRenderer, CursorStyle};
 use crate::engine::input::InputState;
+use crate::engine::render_backend::QualityPreset;
 use crate::engine::world_mesh::{CameraDepth, HEIGHT_TO_SCREEN};
 use crate::engine::world_scene::{
     Ground, Placement, Quad, Shape, WorldDraws, WorldList, WorldView,
@@ -16,7 +20,6 @@ use std::ops::Range;
 
 pub(super) const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub(super) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const MAX_LIGHTS: usize = 24;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -29,6 +32,14 @@ struct Instance {
     placement: [f32; 4],
 }
 
+pub(super) const INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: std::mem::size_of::<Instance>() as u64,
+    step_mode: wgpu::VertexStepMode::Instance,
+    attributes: &wgpu::vertex_attr_array![
+        0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4
+    ],
+};
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Uniforms {
@@ -38,6 +49,7 @@ struct Uniforms {
     arena_origin_yaw: [f32; 4],
     arena_lens: [f32; 4],
     time_and_light_count: [f32; 4],
+    lighting: LightingUniforms,
     lights: [[[f32; 4]; 2]; MAX_LIGHTS],
 }
 
@@ -52,6 +64,11 @@ pub(super) struct NativeStats {
     pub mesh_triangles: usize,
     pub mesh_pieces: usize,
     pub target_rebuilds: usize,
+    pub lights: usize,
+    pub shadow_size: u32,
+    pub shadow_draws: usize,
+    pub motes: usize,
+    pub local_shadow_rows: usize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -66,6 +83,11 @@ struct Target {
     view: wgpu::TextureView,
 }
 
+struct GroundTexture {
+    generation: u64,
+    view: wgpu::TextureView,
+}
+
 pub(super) struct NativeGpu {
     atlas: WorldAtlas,
     mesh: MeshGpu,
@@ -73,12 +95,17 @@ pub(super) struct NativeGpu {
     uniform: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     bind_group: Option<wgpu::BindGroup>,
-    terrain_generation: Option<u64>,
+    ground: Option<GroundTexture>,
     sampler: wgpu::Sampler,
     cutout: wgpu::RenderPipeline,
     transparent: wgpu::RenderPipeline,
     additive: wgpu::RenderPipeline,
     depth: Option<Target>,
+    shadow: ShadowMap,
+    local_shadows: LocalShadows,
+    shadow_instances: Vec<Instance>,
+    shadow_range: Range<u32>,
+    light_candidates: Vec<(f32, usize)>,
     instances: Vec<Instance>,
     alpha: Vec<(Instance, DrawMode)>,
     batches: Vec<(DrawMode, Range<u32>)>,
@@ -130,6 +157,17 @@ impl NativeGpu {
                     count: None,
                 },
                 texture_slot(6),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                texture_slot(8),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -145,17 +183,15 @@ impl NativeGpu {
                     module: &shader,
                     entry_point: Some("vs_world"),
                     compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<Instance>() as u64,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &wgpu::vertex_attr_array![
-                            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4
-                        ],
-                    })],
+                    buffers: &[Some(INSTANCE_LAYOUT)],
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some(if blend.is_none() { "fs_cutout" } else { "fs_transparent" }),
+                    entry_point: Some(if blend.is_none() {
+                        "fs_cutout"
+                    } else {
+                        "fs_transparent"
+                    }),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: COLOR_FORMAT,
@@ -184,24 +220,32 @@ impl NativeGpu {
             },
             alpha: wgpu::BlendComponent::OVER,
         };
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("native-world-uniforms"),
+            size: std::mem::size_of::<Uniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
+        let shadow = ShadowMap::new(device, &shader, &uniform, &atlas.color, &sampler);
         Self {
             atlas,
             mesh: MeshGpu::new(device, queue, &pipeline_layout, &shader),
             draws: WorldDraws::default(),
-            uniform: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("native-world-uniforms"),
-                size: std::mem::size_of::<Uniforms>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            uniform,
             bind_group: None,
-            terrain_generation: None,
-            sampler: device.create_sampler(&wgpu::SamplerDescriptor::default()),
+            ground: None,
+            sampler,
             cutout: pipeline("native-cutout", None),
             transparent: pipeline("native-transparent", Some(wgpu::BlendState::ALPHA_BLENDING)),
             additive: pipeline("native-additive", Some(blend_add)),
             layout,
             depth: None,
+            shadow,
+            local_shadows: LocalShadows::new(device),
+            shadow_instances: Vec::new(),
+            shadow_range: 0..0,
+            light_candidates: Vec::new(),
             instances: Vec::new(),
             alpha: Vec::new(),
             batches: Vec::new(),
@@ -255,9 +299,14 @@ impl NativeGpu {
         queue: &wgpu::Queue,
         view: &WorldView<'_>,
         size: [u32; 2],
+        quality: QualityPreset,
     ) -> Result<(), &'static str> {
+        let lighting = FrameLighting::new(view, quality);
+        if self.shadow.resize(device, lighting.shadow_size) {
+            self.bind_group = None;
+        }
         self.ensure_ground(device, queue, &view.ground)?;
-        let mesh_stats = self.mesh.prepare(device, view)?;
+        let mesh_stats = self.mesh.prepare(device, view, &lighting)?;
         self.stats.mesh_bytes = mesh_stats.bytes;
         self.stats.mesh_triangles = mesh_stats.triangles;
         self.stats.mesh_pieces = mesh_stats.pieces;
@@ -292,44 +341,47 @@ impl NativeGpu {
             view.ambient.b.max(102) as f32 / 255.0,
             0.0,
         ];
-        let [x, y, w, h] = view.camera;
-        let mut count = 0;
-        for (light, slot) in self
-            .draws
-            .lights
-            .iter()
-            .filter(|light| {
-                light.radius > 0.0
-                    && (view.arena.is_some()
-                        || (light.x + light.radius >= x
-                            && light.x - light.radius <= x + w
-                            && light.y + light.radius >= y
-                            && light.y - light.radius <= y + h))
-            })
-            .zip(uniforms.lights.iter_mut())
-        {
-            let flicker = (view.time * 9.0 + light.x * 0.27).sin() * light.flicker_amount;
-            *slot = [
-                [
-                    light.x,
-                    light.y,
-                    light.radius,
-                    (light.intensity + flicker).max(0.0),
-                ],
-                linear(light.color),
-            ];
-            count += 1;
-        }
+        uniforms.lighting = lighting.uniforms;
+        let count = select_lights(
+            &mut uniforms.lights,
+            &mut self.light_candidates,
+            &self.draws.lights,
+            view,
+            &lighting,
+        );
         uniforms.time_and_light_count = [view.time, count as f32, 0.0, 0.0];
+        self.stats.lights = count;
+        let local_budget = match quality {
+            QualityPreset::Low => 0,
+            QualityPreset::Medium => 4,
+            QualityPreset::High => 8,
+            QualityPreset::Ultra => 12,
+        };
+        self.stats.local_shadow_rows =
+            self.local_shadows
+                .prepare(queue, view, &mut uniforms.lights[..count], local_budget);
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniforms));
 
         self.instances.clear();
         self.alpha.clear();
         self.batches.clear();
-        for quad in &self.draws.quads {
-            let (mut instance, edge) = instance(quad, &self.atlas, depth, view.arena);
+        self.shadow_instances.clear();
+        for quad in self.draws.quads.iter().copied().chain(lighting.motes(view)) {
+            let (mut instance, edge) = instance(&quad, &self.atlas, depth, view.arena);
             if matches!(quad.shape, Shape::Image(..)) {
                 self.stats.sprites += 1;
+                if lighting.shadow_size > 0
+                    && !quad.transparent
+                    && matches!(
+                        quad.placement,
+                        Placement::Billboard { .. } | Placement::CameraFacing { .. }
+                    )
+                {
+                    self.shadow_instances.push(instance);
+                }
+            }
+            if matches!(quad.shape, Shape::Mote) {
+                self.stats.motes += 1;
             }
             if !quad.transparent {
                 self.instances.push(instance);
@@ -363,6 +415,12 @@ impl NativeGpu {
             }
             self.instances.push(instance);
         }
+        let shadow_start = self.instances.len() as u32;
+        self.instances.extend_from_slice(&self.shadow_instances);
+        self.shadow_range = shadow_start..self.instances.len() as u32;
+        self.stats.shadow_size = lighting.shadow_size;
+        self.stats.shadow_draws =
+            mesh_stats.shadow_draws + usize::from(!self.shadow_range.is_empty());
         if self.instances.len() > self.capacity {
             self.capacity = self.instances.len().next_power_of_two();
             self.buffer = instance_buffer(device, self.capacity);
@@ -382,33 +440,48 @@ impl NativeGpu {
         queue: &wgpu::Queue,
         ground: &Ground<'_>,
     ) -> Result<(), &'static str> {
-        if self.terrain_generation == Some(ground.generation) {
+        if self
+            .ground
+            .as_ref()
+            .is_none_or(|resident| resident.generation != ground.generation)
+        {
+            let max = device.limits().max_texture_dimension_2d;
+            let [w, h] = ground.size;
+            if w == 0
+                || h == 0
+                || w > max
+                || h > max
+                || w as usize * h as usize != ground.pixels.len()
+            {
+                return Err("terrain texture dimensions exceed the native renderer's limits");
+            }
+            let ground_texture = texture(
+                device,
+                "native-ground",
+                ground.size,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+            );
+            let rgba: Vec<_> = ground
+                .pixels
+                .iter()
+                .flat_map(|c| [c.r, c.g, c.b, 255])
+                .collect();
+            upload(queue, &ground_texture, [0, 0], ground.size, 4, &rgba);
+            self.stats.terrain_bytes = rgba.len();
+            self.ground = Some(GroundTexture {
+                generation: ground.generation,
+                view: ground_texture.create_view(&Default::default()),
+            });
+            self.bind_group = None;
+        }
+        if self.bind_group.is_some() {
             return Ok(());
         }
-        let max = device.limits().max_texture_dimension_2d;
-        let [w, h] = ground.size;
-        if w == 0 || h == 0 || w > max || h > max || w as usize * h as usize != ground.pixels.len()
-        {
-            return Err("terrain texture dimensions exceed the native renderer's limits");
-        }
-        let ground_texture = texture(
-            device,
-            "native-ground",
-            ground.size,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let rgba: Vec<_> = ground
-            .pixels
-            .iter()
-            .flat_map(|c| [c.r, c.g, c.b, 255])
-            .collect();
-        upload(queue, &ground_texture, [0, 0], ground.size, 4, &rgba);
-        self.stats.terrain_bytes = rgba.len();
         let color = self.atlas.color.create_view(&Default::default());
         let emissive = self.atlas.emission.create_view(&Default::default());
         let normal = self.atlas.normal.create_view(&Default::default());
-        let ground_view = ground_texture.create_view(&Default::default());
+        let ground_view = &self.ground.as_ref().expect("terrain validated").view;
         let tex = |binding, view| wgpu::BindGroupEntry {
             binding,
             resource: wgpu::BindingResource::TextureView(view),
@@ -424,16 +497,31 @@ impl NativeGpu {
                 tex(1, &color),
                 tex(2, &emissive),
                 tex(3, &normal),
-                tex(4, &ground_view),
+                tex(4, ground_view),
                 tex(6, &self.mesh.atlas_view),
+                tex(7, &self.shadow.view),
+                tex(8, &self.local_shadows.view),
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
             ],
         }));
-        self.terrain_generation = Some(ground.generation);
         Ok(())
+    }
+
+    pub fn encode_shadows(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        self.shadow.encode(
+            encoder,
+            &self.mesh,
+            &self.buffer,
+            self.shadow_range.clone(),
+            timestamps,
+        );
     }
 
     pub fn encode(
@@ -525,6 +613,8 @@ fn instance(
             5.0
         }
         Shape::GateMist => 6.0,
+        Shape::Liquid => 8.0,
+        Shape::Mote => 9.0,
         Shape::Sector { inner, angle, half } => {
             shape = [inner, angle.cos(), angle.sin(), half.cos()];
             7.0
@@ -537,6 +627,13 @@ fn instance(
             [0.0, 0.0, quad.bias, 0.0],
             arena.map_or_else(
                 || depth.of(0.0, center),
+                |view| view.normalized_depth(view.depth(quad.rect[0] + quad.rect[2] * 0.5, center)),
+            ),
+        ),
+        Placement::Elevated { height } => (
+            [4.0, height, quad.bias, 0.0],
+            arena.map_or_else(
+                || depth.of(height, center),
                 |view| view.normalized_depth(view.depth(quad.rect[0] + quad.rect[2] * 0.5, center)),
             ),
         ),
@@ -591,7 +688,7 @@ pub(super) fn linear(color: Color) -> [f32; 4] {
     ]
 }
 
-fn texture(
+pub(super) fn texture(
     device: &wgpu::Device,
     label: &str,
     [width, height]: [u32; 2],

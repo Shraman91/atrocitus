@@ -59,3 +59,18 @@ The 301-frame offscreen Chapel fixture ran on Windows with Intel Iris Xe and Vul
 | GPU composite | 0.470 | 0.601 | 0.616 |
 
 These are offscreen phase timings. Interactive FPS and broader hardware targets remain to be measured.
+
+## Phase 5 lighting
+
+Windows, Intel Iris Xe, Vulkan. The debug offscreen nave fixture used a fixed gameplay state and a 1280×800 output. High renders the world at 480×300 with a 768×768 directional shadow map. Low renders at 320×200 with base fog and contact shadows. The table compares each complete preset, including its internal resolution. It uses 15 timestamp samples per preset after warm-up.
+
+| Preset and pass | Median ms | p95 ms | p99 ms |
+|---|---:|---:|---:|
+| High world | 0.740 | 0.807 | 0.807 |
+| High directional shadows | 0.094 | 0.103 | 0.103 |
+| Low world | 0.341 | 0.426 | 0.426 |
+| Low directional shadows | 0 | 0 | 0 |
+
+The separate 301-frame High courtyard fixture measured 0.395 ms median CPU scene extraction and 0.635 ms median GPU world time. Its steady frame recorded five sprites, 382 mesh triangles, 18 world draws, six shadow draws, seven selected lights and 36 motes. It repeated with zero atlas, terrain, mesh and point-light visibility uploads after warm-up. The first local light visibility row uploaded 512 bytes. All native fixtures avoided a full software world framebuffer upload.
+
+The High shadow map occupies 2.25 MiB of depth texels. The point-light visibility texture uses 6 KiB. Low uses a one-texel directional placeholder and skips directional shadow submission. Interactive frame pacing and broader GPU hardware remain unmeasured.

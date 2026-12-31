@@ -32,3 +32,11 @@ The Dread Keep uses the native path in exploration, through the Greatwood encoun
 The native sprite atlas uses one 2048×2048 layout for color, emissive intensity and tangent-space normals. The authored mantle submits the existing world quad footprint with UVs into its 48×64 source frame. Texture upload occurs when a frame first enters the resident set. The stationary frame uses the same slot across draws and resizes. Other sprite types carry neutral normals and keep their existing emissive behavior. Mirroring the UVs also mirrors the authored tangent x component. The normal plate's alpha identifies the player texels that receive minimum fill for silhouette visibility.
 
 The game keeps one validated mantle library for the life of the process. Installing new plates requires a restart so both the compiled preview images and GPU residency are rebuilt. This path supplies material data for the Phase 5 lighting work.
+
+## Phase 5 forward world passes
+
+An optional depth pass precedes the existing cutout, transparent and additive world draws. It projects visible upright sprite silhouettes and nearby raised meshes into an orthographic light view snapped to shadow texels. Caster bindings are separate from receiver bindings. The forward shader samples four neighboring shadow texels and retains existing foot pivots and the arena projection.
+
+Point lights are culled and ranked against the view. Long-range local visibility uses cached 128-sample polar depth rows in a 128×12 R32Float texture. Rows key on room generation and light position and radius. Flicker and animated intensity reuse resident rows. The renderer tracks shadow draws, texture uploads, selected lights and atmospheric motes, and measures the shadow pass separately on timestamp-capable adapters.
+
+Fog, shaft scattering, and liquid reflections are evaluated at the fragment's world position. Motes use depth-tested additive quads. Their placement is seeded from world cells and does not consume gameplay RNG. The final composite applies regional grading, accessibility-scaled damage feedback and existing corruption effects before drawing UI glyphs.

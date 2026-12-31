@@ -1,7 +1,7 @@
 use super::*;
 use crate::engine::world_ink::WorldInk;
 use crate::engine::world_mesh::{Material, WorldMesh};
-use crate::engine::world_scene::{Ground, WorldList, WorldView};
+use crate::engine::world_scene::{Atmosphere, Ground, WorldList, WorldView};
 
 impl ForestScene {
     pub(in crate::scenes::forest) fn extract_keep<'a>(
@@ -131,10 +131,12 @@ impl ForestScene {
             arena: Some(view),
             player_anchor: [self.player.x, self.player.y],
             ambient: Color::rgb(121, 133, 157),
+            atmosphere: Atmosphere::Keep,
             time: self.time,
             fade: 0.0,
-            corruption: 0.0,
+            corruption: self.player.corruption().shader_intensity(),
             flash: self.traversal_flash_alpha() as f32 / 255.0,
+            damage_flash: self.native_damage_flash(),
         }
     }
 

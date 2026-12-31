@@ -126,6 +126,13 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
         // Preserve linear midtones and compress only the upper range.
         let peak = max(color.r, max(color.g, color.b));
         color /= 1.0 + max(peak - 0.72, 0.0) * 0.85;
+        let zone = u_scene.mood_params.w;
+        if zone > 0.0 {
+            let luma = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let shadows = 1.0 - smoothstep(0.06, 0.45, luma);
+            let grade = select(vec3<f32>(0.94, 1.00, 1.07), vec3<f32>(1.02, 0.95, 1.06), zone > 1.5);
+            color *= mix(vec3<f32>(1.0), grade, shadows);
+        }
     } else {
         // Legacy footage was lit and encoded by the CPU before this pass.
         color = (color * (2.51 * color + vec3<f32>(0.03))) / (color * (2.43 * color + vec3<f32>(0.59)) + vec3<f32>(0.14));

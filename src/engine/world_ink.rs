@@ -32,6 +32,9 @@ pub(crate) trait WorldInk {
     fn set_pixel_add(&mut self, x: i32, y: i32, color: Color);
     fn in_bounds(&self, x: i32, y: i32) -> bool;
     fn draw_ellipse(&mut self, x: i32, y: i32, rx: i32, ry: i32, color: Color);
+    fn liquid(&mut self, x: i32, y: i32, rx: i32, ry: i32, color: Color) {
+        self.draw_ellipse(x, y, rx, ry, color);
+    }
     fn contact_shadow(&mut self, x: i32, y: i32, rx: i32, ry: i32, color: Color) {
         self.draw_ellipse(x, y, rx, ry, color);
     }

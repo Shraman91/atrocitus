@@ -216,14 +216,20 @@ impl GpuApp {
                             "Acquire {:.2} / present {:.2} ms",
                             acquire_ms, self.present_ms
                         );
-                        let build = format!("Depth target rebuilds {}", stats.target_rebuilds);
+                        let build = format!(
+                            "Lights {} / shadow {}px / motes {}",
+                            stats.lights, stats.shadow_size, stats.motes,
+                        );
                         let mesh_upload = format!("Mesh upload {} B", stats.mesh_bytes);
                         let gpu_times = pipeline.pass_times().map_or_else(
                             || "GPU timestamps pending/unavailable".to_owned(),
                             |times| {
                                 format!(
-                                    "GPU W:{:.2} B:{:.2} C:{:.2} ms",
-                                    times.world_ms, times.bloom_ms, times.composite_ms
+                                    "GPU W:{:.2} S:{:.2} B:{:.2} C:{:.2} ms",
+                                    times.world_ms,
+                                    times.shadow_ms,
+                                    times.bloom_ms,
+                                    times.composite_ms
                                 )
                             },
                         );
@@ -248,11 +254,6 @@ impl GpuApp {
                     }
                     render_ms = ms(render_start);
                     let encode_start = Instant::now();
-                    let scale = match self.quality {
-                        QualityPreset::Low => 2,
-                        QualityPreset::Medium | QualityPreset::High => 3,
-                        QualityPreset::Ultra => 4,
-                    };
                     match pipeline.render_native(
                         &gpu.device,
                         &gpu.queue,
@@ -265,7 +266,7 @@ impl GpuApp {
                         fx,
                         crt,
                         distortion,
-                        scale,
+                        self.quality,
                     ) {
                         Ok(()) => {
                             mode = if world.arena.is_some() {

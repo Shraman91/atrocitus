@@ -50,4 +50,22 @@ The five classes now use authored 48×64 directional sprite sheets and separate 
 
 The asset validator passed 860 referenced frames and 240 directional clips. The authoring script reproduced all 35 PNG and RON files byte-for-byte. Windows workspace checks, strict Clippy and independent release builds passed with both feature configurations. The terminal suite passed 122 tests and the GPU suite passed 129, with one benchmark ignored in each. The repository-wide formatting check reports the same 63 paths as the Phase 3 baseline.
 
-Item-driven equipment artwork, dedicated turn blends, and live NPC interaction poses remain open. The asset guide records the available source plates and the specifications for extending them. Phase 5 awaits approval.
+Item-driven equipment artwork, dedicated turn blends, and live NPC interaction poses remain open. The asset guide records the available source plates and the specifications for extending them. Phase 4 was pushed to `origin/main` as `edb1c64`.
+
+## Phase 5 — GPU lighting, materials and atmosphere
+
+The Chapel and Keep now use material shading, a directional shadow pass for geometry and cutout sprites, and wall occlusion for strong nearby lights. Height and distance haze, depth-tested dust and embers, reflective wet stone and liquid ripples use the existing native world projection. Presets control lighting and atmospheric costs. Combat resources and world state use the existing simulation.
+
+- [Native lighting and pass design](NATIVE_GPU_ARCHITECTURE.md#phase-5-forward-world-passes)
+- [Lighting captures and visual QA](VISUAL_QA_REPORT.md#phase-5-lighting)
+- [High and Low GPU timings](PERFORMANCE_REPORT.md#phase-5-lighting)
+
+Run the native lighting profile from the repository root.
+
+```sh
+cargo run --release --features gpu -- --renderer gpu --gpu-pipeline native --quality high
+```
+
+Windows workspace checks, strict Clippy and independent release builds passed for both editions. The terminal suite passed 122 tests and the GPU suite passed 131, with one benchmark ignored in each. The workspace formatter reports the same 63 paths as Phase 4.
+
+The current reflections approximate sky and local light. Full scene reflections, depth of field, film grain and additional region weather remain open. Phase 6 awaits approval.

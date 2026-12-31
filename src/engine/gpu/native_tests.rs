@@ -134,7 +134,7 @@ fn authored_mantles_render_and_stay_resident() {
                     fx,
                     0.,
                     0.,
-                    3,
+                    QualityPreset::High,
                 )
                 .unwrap();
             assert!(native.stats.sprites > 0);
@@ -213,7 +213,7 @@ fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
                 fx,
                 0.0,
                 0.0,
-                3,
+                QualityPreset::High,
             )
             .unwrap();
         assert_eq!(count.get(), 0, "native rendered through Scene::render");
@@ -221,6 +221,7 @@ fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
         let stats = native.stats;
         assert!(stats.sprites > 0 && stats.draw_calls >= 2 && stats.instance_bytes > 0);
         assert!(stats.mesh_pieces > 0 && stats.mesh_triangles >= 24);
+        assert!(stats.shadow_draws > 0 && stats.lights > 0);
         if frame == 0 {
             assert!(
                 stats.atlas_bytes > 0
@@ -240,6 +241,7 @@ fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
                 (0, 0, 0, 0)
             );
             cpu_ms.push(extraction);
+            assert_eq!(stats.local_shadow_rows, 0);
         }
         if frame % 12 == 0 {
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
@@ -257,6 +259,10 @@ fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
         println!(
             "GPU world p50/p95/p99 ms: {:?}",
             percentile_summary(gpu_times.iter().map(|t| t.world_ms).collect())
+        );
+        println!(
+            "GPU shadow p50/p95/p99 ms: {:?}",
+            percentile_summary(gpu_times.iter().map(|t| t.shadow_ms).collect())
         );
         println!(
             "GPU bloom p50/p95/p99 ms: {:?}",
@@ -353,7 +359,7 @@ fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
             QualityPreset::Low.post_process_config(),
             0.0,
             0.0,
-            4,
+            QualityPreset::Low,
         )
         .unwrap();
     assert_eq!(
@@ -400,13 +406,59 @@ fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
                 fx,
                 0.0,
                 0.0,
-                3,
+                QualityPreset::High,
             )
             .unwrap();
         let nave = capture(&device, &queue, &target, 1280, 800);
         image::save_buffer(
             dir.join("chapel-nave-native.png"),
             &nave,
+            1280,
+            800,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+        for quality in [QualityPreset::High, QualityPreset::Low] {
+            let mut world_times = Vec::new();
+            let mut shadow_times = Vec::new();
+            for sample in 0..72 {
+                presenter
+                    .render_native(
+                        &device,
+                        &queue,
+                        &target_view,
+                        (1280, 800),
+                        viewport,
+                        &world,
+                        &mut native,
+                        &ui,
+                        quality.post_process_config(),
+                        0.,
+                        0.,
+                        quality,
+                    )
+                    .unwrap();
+                if sample >= 12 && sample % 4 == 0 {
+                    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                    if let Some(times) = presenter.pass_times() {
+                        world_times.push(times.world_ms);
+                        shadow_times.push(times.shadow_ms);
+                    }
+                }
+            }
+            if !world_times.is_empty() {
+                println!(
+                    "Chapel nave {} GPU world {:?}, shadow {:?} ms (p50/p95/p99)",
+                    quality.as_str(),
+                    percentile_summary(world_times),
+                    percentile_summary(shadow_times),
+                );
+            }
+        }
+        let low = capture(&device, &queue, &target, 1280, 800);
+        image::save_buffer(
+            dir.join("chapel-nave-low.png"),
+            &low,
             1280,
             800,
             image::ColorType::Rgba8,
@@ -519,7 +571,7 @@ fn verify_keep_transition(
                 fx,
                 0.0,
                 0.0,
-                3,
+                QualityPreset::High,
             )
             .unwrap();
         assert_eq!((count.get(), pipeline.scene_upload_bytes), (0, 0));
@@ -621,7 +673,7 @@ pub(crate) fn capture_victory_fixture(
                 fx,
                 0.0,
                 0.0,
-                3,
+                QualityPreset::High,
             )
             .unwrap();
         let pixels = capture(&device, &queue, &target, 1280, 800);
@@ -643,6 +695,11 @@ struct OcclusionFixture {
     ground: Vec<crate::engine::Color>,
     player_anchor: [f32; 2],
     arena: Option<crate::game::camera::encounter::View>,
+    atmosphere: crate::engine::world_scene::Atmosphere,
+    point_light: Option<crate::engine::lighting::PointLight>,
+    liquid: bool,
+    time: f32,
+    generation: u64,
 }
 
 impl Scene for OcclusionFixture {
@@ -664,6 +721,19 @@ impl Scene for OcclusionFixture {
         use crate::engine::world_scene::{Ground, WorldView};
         list.camera = [0.0, 0.0, 160.0, 100.0];
         list.arena = self.arena;
+        if let Some(light) = self.point_light {
+            list.draws.lights.push(light);
+        }
+        if self.liquid {
+            list.ground();
+            list.liquid(
+                110,
+                52,
+                16,
+                10,
+                crate::engine::Color::rgba(42, 126, 133, 190),
+            );
+        }
         if self.arena.is_some() {
             list.camera_facing([80.0, 60.0]);
             list.sprite(&self.sprite, -10, -25, false, 255);
@@ -677,15 +747,17 @@ impl Scene for OcclusionFixture {
             mesh: &self.mesh,
             player_anchor: self.player_anchor,
             ground: Ground {
-                generation: u64::MAX - u64::from(self.arena.is_some()),
+                generation: self.generation - u64::from(self.arena.is_some()),
                 size: [160, 100],
                 pixels: &self.ground,
             },
             ambient: crate::engine::Color::WHITE,
-            time: 11.0,
+            atmosphere: self.atmosphere,
+            time: self.time,
             fade: 0.0,
             corruption: 0.0,
             flash: 0.0,
+            damage_flash: 0.0,
         })
     }
 }
@@ -724,6 +796,11 @@ fn verify_mesh_occlusion(device: &wgpu::Device, queue: &wgpu::Queue, bank: &Spri
         ground: vec![Color::rgb(0, 0, 100); 160 * 100],
         player_anchor: [5.0, 5.0],
         arena: None,
+        atmosphere: Default::default(),
+        point_light: None,
+        liquid: false,
+        time: 11.0,
+        generation: u64::MAX,
     };
     let target = new_target(device, 256, 160, wgpu::TextureFormat::Rgba8Unorm);
     let color = target.create_view(&Default::default());
@@ -751,7 +828,7 @@ fn verify_mesh_occlusion(device: &wgpu::Device, queue: &wgpu::Queue, bank: &Spri
                 fx,
                 0.,
                 0.,
-                2,
+                QualityPreset::Low,
             )
             .unwrap();
         capture(device, queue, &target, 256, 160)
@@ -813,6 +890,148 @@ fn verify_mesh_occlusion(device: &wgpu::Device, queue: &wgpu::Queue, bank: &Spri
             "billboard or floor depth diverged from the shared view at blend {blend}, yaw {yaw}"
         );
     }
+}
+
+#[test]
+fn native_lighting_casts_shadows_and_scales_effects_with_quality() {
+    use crate::engine::Color;
+    use crate::engine::lighting::PointLight;
+    use crate::engine::world_mesh::{Material, WorldMesh};
+    use crate::engine::world_scene::Atmosphere;
+
+    let Some((device, queue)) = gpu_device() else {
+        return;
+    };
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let bank = SpriteBank::build();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let target = new_target(&device, 320, 200, format);
+    let color = target.create_view(&Default::default());
+    let viewport = ViewportRect::fit(320, 200, 160., 100., false);
+    let mut renderer = NativeGpu::new(&device, &queue);
+    let mut presenter = GpuPipeline::new(&device, &queue, format);
+    let mut render = |fixture: &OcclusionFixture, quality: QualityPreset| {
+        let scene = SceneManager::new(Box::new(fixture.clone()));
+        let mut ui = UiCanvas::new(160, 50);
+        let world = renderer
+            .extract(
+                &queue,
+                &scene,
+                &bank,
+                &mut ui,
+                &InputState::new(),
+                fixture.time,
+            )
+            .unwrap()
+            .unwrap();
+        presenter
+            .render_native(
+                &device,
+                &queue,
+                &color,
+                (320, 200),
+                viewport,
+                &world,
+                &mut renderer,
+                &ui,
+                quality.post_process_config(),
+                0.,
+                0.,
+                quality,
+            )
+            .unwrap();
+        assert_eq!(presenter.scene_upload_bytes, 0);
+        (capture(&device, &queue, &target, 320, 200), renderer.stats)
+    };
+    let floor = WorldMesh::chunked_floor(160, 100);
+    let mut wall = WorldMesh::chunked_floor(160, 100);
+    wall.piece(true, |mesh| {
+        mesh.prism(
+            [43.0, 0.0, 35.0],
+            [56.0, 24.0, 41.0],
+            Material::Limestone,
+            Color::WHITE,
+        );
+    });
+    let unobstructed = OcclusionFixture {
+        mesh: Rc::new(floor),
+        sprite: crate::assets::sprites::Sprite::new(1, 1),
+        ground: vec![Color::rgb(123, 123, 123); 160 * 100],
+        player_anchor: [5.0, 5.0],
+        arena: None,
+        atmosphere: Atmosphere::Chapel,
+        point_light: None,
+        liquid: false,
+        time: 10.0,
+        generation: 701,
+    };
+    let obstructed = OcclusionFixture {
+        mesh: Rc::new(wall),
+        generation: 702,
+        ..unobstructed.clone()
+    };
+    let (open, _) = render(&unobstructed, QualityPreset::High);
+    let (shadowed, stats) = render(&obstructed, QualityPreset::High);
+    let pixel = |x: usize, y: usize| (y * 2 * 320 + x * 2) * 4;
+    let contrast = |open: &[u8], blocked: &[u8], x: usize, y: usize| {
+        let i = pixel(x, y);
+        i32::from(open[i]) - i32::from(blocked[i])
+    };
+    assert!(
+        (57..65).any(|x| (43..48).any(|y| contrast(&open, &shadowed, x, y) > 15)),
+        "the directional mesh shadow must darken visible ground behind the wall"
+    );
+    assert_eq!(stats.shadow_size, 768);
+    assert!(stats.shadow_draws > 0 && stats.motes > 0);
+    let (_, low) = render(&obstructed, QualityPreset::Low);
+    assert_eq!((low.shadow_size, low.shadow_draws, low.motes), (0, 0, 0));
+    assert_eq!((low.terrain_bytes, low.mesh_bytes), (0, 0));
+
+    let light = Some(PointLight {
+        x: 32.0,
+        y: 38.0,
+        radius: 85.0,
+        intensity: 2.1,
+        color: Color::rgb(255, 159, 67),
+        flicker_amount: 0.04,
+    });
+    let local_open = OcclusionFixture {
+        atmosphere: Atmosphere::Neutral,
+        point_light: light,
+        ..unobstructed
+    };
+    let local_wall = OcclusionFixture {
+        atmosphere: Atmosphere::Neutral,
+        point_light: light,
+        ..obstructed
+    };
+    let (open, _) = render(&local_open, QualityPreset::High);
+    let (blocked, local) = render(&local_wall, QualityPreset::High);
+    assert!(
+        contrast(&open, &blocked, 65, 38) > 9,
+        "the wall must attenuate the nearby point light"
+    );
+    assert_eq!(local.local_shadow_rows, 1);
+    let (_, steady) = render(&local_wall, QualityPreset::High);
+    assert_eq!(steady.local_shadow_rows, 0);
+
+    let mut pond = OcclusionFixture {
+        atmosphere: Atmosphere::Chapel,
+        liquid: true,
+        ..local_wall
+    };
+    let (early, _) = render(&pond, QualityPreset::High);
+    pond.time += 2.0;
+    let (late, _) = render(&pond, QualityPreset::High);
+    assert!(
+        (102..118).any(|x| (46..58).any(|y| {
+            let i = pixel(x, y);
+            early[i..i + 3] != late[i..i + 3]
+        })),
+        "ripples should change reflective liquid highlights"
+    );
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert!(pollster::block_on(validation.pop()).is_none());
 }
 
 fn percentile_summary(mut values: Vec<f64>) -> [f64; 3] {

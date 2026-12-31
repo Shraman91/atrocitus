@@ -31,3 +31,13 @@ For world coordinates rotated into camera space `(rx, ry)`, the Keep projects fl
 The player selects a directional pose from shared simulation state and anchors it at the existing ground position. In the Keep, both renderers apply the encounter yaw before picking the direction. Terminal and legacy GPU use the compiled 24×32 plate. The native world pass samples the full 48×64 source in the same logical footprint. Depth still follows the foot anchor, including during the perspective transition and dodges.
 
 The authored atlas maps use the same texel layout for albedo, emission and normals. The shader samples the three together at each cutout texel. Class selection and the gallery retain their transparent UiCanvas interiors and draw the appropriate preview size below them.
+
+## Phase 5 lighting and atmosphere
+
+The native Chapel and Keep use a cool directional key and the existing point lights. Geometry supplies its surface roughness, metallic response, emission and pixel coverage. Mantles sample their authored normals and emissions. Cloth and moss stay matte, while bronze, glass, water and arcane details give different material responses. Raised meshes and alpha-tested upright sprites share a directional shadow map. Existing ground-contact ellipses still anchor figures at their feet.
+
+Nearby strong lights sample a cached angular visibility profile built from a horizontal section through the room geometry. This leaves arches open above their pillars and attenuates floor-level light through walls. The shader softens the result at blocker edges and at elevation. Short-range fill lights use direct falloff.
+
+Depth and height control the haze applied to the native world surfaces. Chapel shafts use cool directional scattering and drifting dust. The Keep uses violet haze and warm aerial motes. Emissive weak points and combat warning shapes retain stronger contrast. The reflective wet flagstones and existing hazard puddles use animated surface normals, local light highlights and a stylized sky reflection.
+
+Low renders with a smaller internal image, a smaller light budget, base fog, and contact shadows. Medium enables the shadow map and light-blocking profiles with reduced budgets. High and Ultra increase the light and mote budgets and shadow resolution. Layout, movement, collision, saved data and target picking all use their existing coordinate spaces.
