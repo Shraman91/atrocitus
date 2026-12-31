@@ -102,7 +102,7 @@ impl Scene for AdventurerDialogueScene {
             "[Space / Click] Continue  ·  [Esc] Leave"
         };
 
-        draw_dialogue_box(
+        if let Some(aperture) = draw_dialogue_box(
             ui,
             &DialogueBoxSpec {
                 speaker: "UNKNOWN ADVENTURER",
@@ -117,7 +117,16 @@ impl Scene for AdventurerDialogueScene {
                 prompt,
                 time: self.time,
                 border: BorderKind::Rounded,
+                portrait: true,
             },
-        );
+        ) {
+            crate::ui::widgets::portrait(
+                fb,
+                ui,
+                aperture,
+                crate::assets::portraits::Portrait::Adventurer.sprite(),
+                Palette::MAGE_CYAN,
+            );
+        }
     }
 }

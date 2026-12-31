@@ -8,7 +8,7 @@ mod native;
 use arena::{Encounter, Phase};
 use super::backpack::BackpackScene;
 use super::blight_rite::BlightRiteScene;
-use super::map::MapScene;
+use super::map::{MapScene, WorldChart};
 use super::progression::ProgressionScene;
 use super::settings::SettingsScene;
 use super::spellbook::SpellbookScene;
@@ -46,7 +46,6 @@ use crate::game::world::{
 };
 use crate::game::world_graph::{ASHEN_COLOSSEUM, WorldGraph, WorldState};
 use crate::ui::canvas::PanelStyle;
-use crate::ui::layout::Rect;
 use crate::ui::UiCanvas;
 use rand::RngExt;
 
@@ -90,6 +89,7 @@ pub struct ForestScene {
     area_banner_timer: f32,
     controls_hint_timer: f32,
     show_controls: bool,
+    hints_preference: bool,
     show_debug: bool,
     is_paused: bool,
     pause_selected: usize,
@@ -201,6 +201,7 @@ impl ForestScene {
             area_banner_timer: 5.0,
             controls_hint_timer: 8.0,
             show_controls: true,
+            hints_preference: true,
             show_debug: false,
             is_paused: false,
             pause_selected: 0,
@@ -445,6 +446,10 @@ impl Scene for ForestScene {
     fn set_user_settings(&mut self, settings: &UserSettings) {
         self.player.set_accessibility(settings.accessibility);
         self.bindings.clone_from(&settings.bindings);
+        if self.hints_preference != settings.assistance.control_hints {
+            self.hints_preference = settings.assistance.control_hints;
+            self.show_controls = self.hints_preference;
+        }
     }
 
     fn apply_blight_rite(&mut self, world: WorldState, corruption: CorruptionState) {
@@ -490,7 +495,19 @@ impl Scene for ForestScene {
             if input.just_pressed(VirtualKey::S) || input.just_pressed(VirtualKey::Down) {
                 self.pause_selected = (self.pause_selected + 1).min(PAUSE_ITEMS.len() - 1);
             }
-            if input.just_pressed(VirtualKey::Enter) || input.just_pressed(VirtualKey::Space) {
+            let hovered = crate::ui::widgets::pause_hover(
+                input,
+                self.camera.screen_w as usize,
+                self.camera.screen_h as usize / 2,
+                PAUSE_ITEMS.len(),
+            );
+            if let Some(index) = hovered {
+                self.pause_selected = index;
+            }
+            if input.just_pressed(VirtualKey::Enter)
+                || input.just_pressed(VirtualKey::Space)
+                || (input.mouse_left_just_pressed && hovered.is_some())
+            {
                 match self.pause_selected {
                     0 => self.is_paused = false,
                     1 => self.show_controls = !self.show_controls,
@@ -529,7 +546,10 @@ impl Scene for ForestScene {
 
         // Hotkeys for Inventory (B), Spells (K), Map (M)
         if input.action_pressed(Action::Backpack) {
-            return SceneTransition::Push(Box::new(BackpackScene::new(self.inventory.clone())));
+            return SceneTransition::Push(Box::new(BackpackScene::with_class(
+                self.inventory.clone(),
+                self.player.equipped_class,
+            )));
         }
 
         if input.action_pressed(Action::Spellbook) {
@@ -582,9 +602,21 @@ impl Scene for ForestScene {
             }) {
                 markers.push(("◇", gate, Palette::GOLD_TRIM));
             }
+            let mut moonroot_surveyed = false;
             if let Some(passage) = self.moonroot_passage(&part_cfg) {
-                markers.push(("◈", passage, Color::rgb(202, 162, 229)));
+                moonroot_surveyed = self.discovered_landmarks.iter().any(|name| name == "Moonroot Pools");
+                if moonroot_surveyed {
+                    markers.push(("◈", passage, Color::rgb(202, 162, 229)));
+                }
             }
+            let chart = WorldChart::new(
+                &self.world_graph,
+                &self.world_state,
+                self.player.corruption(),
+                part_cfg.id.region_id(),
+            )
+            .with_encounter(self.boss.active())
+            .with_hidden_route(moonroot_surveyed);
             let map = MapScene::new(
                 format!("{} - MAP", part_cfg.name.to_uppercase()),
                 self.map_grid.clone(),
@@ -595,7 +627,8 @@ impl Scene for ForestScene {
                 markers,
                 (self.world.width as f32, self.world.height as f32),
             )
-            .with_forest_terrain(&self.world, part_cfg.landmarks);
+            .with_forest_terrain(&self.world, part_cfg.landmarks)
+            .with_world_chart(chart);
             return SceneTransition::Push(Box::new(map));
         }
 
@@ -1602,6 +1635,8 @@ impl ForestScene {
         let key = |action| self.bindings.key(action).label();
         super::combat_hud::draw_player(ui, &self.player, &key(Action::TogglePace));
         super::combat_hud::draw_durability(ui, self.inventory.forge);
+        super::combat_hud::draw_loadout(ui, &self.player, &self.inventory);
+        super::combat_hud::draw_region(ui, &part_cfg.name);
 
         // Retrieved Souls Banner
         if self.retrieved_souls_banner_timer > 0.0 {
@@ -1615,9 +1650,7 @@ impl ForestScene {
         } else if self.victory_banner_timer > 0.0
             && let Some(ending) = self.world_state.quest_stage(KEEP_ENDING).and_then(EndingKind::from_stage)
         {
-            ui.print_centered(rows / 2 + 6, ending.title(), Palette::TEXT_GOLD, hud_bg);
-            ui.print_centered(rows / 2 + 7, ending.epilogue(), Palette::TEXT_BRIGHT, hud_bg);
-            ui.print_centered(rows / 2 + 9, "[Enter] Continue", Palette::TEXT_GOLD, hud_bg);
+            super::combat_hud::draw_victory(ui, ending.title(), ending.epilogue());
         }
 
         if self.can_open_rite() {
@@ -1680,28 +1713,17 @@ impl ForestScene {
             self.draw_greatwood_health(ui);
         }
         if self.is_paused {
-            let pw = 42;
-            let ph = 16;
-            let px = (cols.saturating_sub(pw)) / 2;
-            let py = (rows.saturating_sub(ph)) / 2;
-
-            let panel_rect = Rect::new(px as i32, py as i32, pw as i32, ph as i32);
-            ui.draw_panel(panel_rect, "PAUSED - ATROCITUS", PanelStyle::double());
-
-            for (i, opt) in PAUSE_ITEMS.iter().enumerate() {
-                let is_sel = i == self.pause_selected;
-                let text = if is_sel {
-                    format!(" > {} < ", opt)
-                } else {
-                    format!("   {}   ", opt)
-                };
-                let col = if is_sel {
-                    Palette::TEXT_GOLD
-                } else {
-                    Palette::TEXT_MUTED
-                };
-                let ox = px + (pw.saturating_sub(text.len())) / 2;
-                ui.print(ox, py + 3 + i * 2, &text, col, None);
+            use crate::ui::widgets::{button, pause_button, pause_panel};
+            let rect = pause_panel(ui.cols, ui.rows, PAUSE_ITEMS.len());
+            ui.draw_panel(rect, "Paused", PanelStyle::double());
+            for (i, &item) in PAUSE_ITEMS.iter().enumerate() {
+                button(
+                    ui,
+                    pause_button(rect, i),
+                    item,
+                    i == self.pause_selected,
+                    true,
+                );
             }
         }
     }

@@ -1,6 +1,26 @@
 use super::layout::{text_width, Rect};
 use crate::assets::palette::Palette;
 use crate::engine::color::Color;
+use unicode_width::UnicodeWidthChar;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Paint {
+    #[default]
+    Text,
+    Display,
+    Edge(u8),
+    Meter(u8),
+    WordmarkFallback,
+    Continuation,
+}
+
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+pub(crate) struct Wordmark {
+    pub text: &'static str,
+    pub row: usize,
+    pub color: Color,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UiCell {
@@ -9,6 +29,7 @@ pub struct UiCell {
     pub bg: Option<Color>,
     pub bold: bool,
     pub dim: bool,
+    pub(crate) paint: Paint,
 }
 
 impl UiCell {
@@ -19,6 +40,7 @@ impl UiCell {
             bg,
             bold: false,
             dim: false,
+            paint: Paint::Text,
         }
     }
 
@@ -29,7 +51,13 @@ impl UiCell {
             bg,
             bold,
             dim,
+            paint: Paint::Text,
         }
+    }
+
+    pub(crate) const fn paint(mut self, paint: Paint) -> Self {
+        self.paint = paint;
+        self
     }
 }
 
@@ -83,6 +111,7 @@ pub struct UiCanvas {
     pub cells: Vec<Option<UiCell>>,
     pub debug_rects: Vec<(Rect, Color)>,
     pub debug_enabled: bool,
+    pub(crate) wordmark: Option<Wordmark>,
 }
 
 impl UiCanvas {
@@ -94,6 +123,7 @@ impl UiCanvas {
             cells: vec![None; count],
             debug_rects: Vec::with_capacity(32),
             debug_enabled: false,
+            wordmark: None,
         }
     }
 
@@ -105,11 +135,13 @@ impl UiCanvas {
         self.rows = rows;
         self.cells = vec![None; cols * rows];
         self.debug_rects.clear();
+        self.wordmark = None;
     }
 
     pub fn clear(&mut self) {
         self.cells.fill(None);
         self.debug_rects.clear();
+        self.wordmark = None;
     }
 
     #[inline]
@@ -149,11 +181,49 @@ impl UiCanvas {
         bold: bool,
         dim: bool,
     ) {
-        for (cur_x, ch) in (x..).zip(text.chars()) {
+        let mut col = x;
+        for ch in text.chars() {
             if ch == '\n' {
                 break;
             }
-            self.set_cell(cur_x, y, UiCell::styled(ch, fg, bg, bold, dim));
+            let width = ch.width().unwrap_or(0) as i32;
+            if width == 0 {
+                continue;
+            }
+            if col + width > self.cols as i32 {
+                break;
+            }
+            if col >= 0 {
+                self.set_cell(col, y, UiCell::styled(ch, fg, bg, bold, dim));
+                for tail in 1..width {
+                    self.set_cell(
+                        col + tail,
+                        y,
+                        UiCell::new(' ', fg, bg).paint(Paint::Continuation),
+                    );
+                }
+            }
+            col += width;
+        }
+    }
+
+    pub(crate) fn wordmark(
+        &mut self,
+        row: usize,
+        text: &'static str,
+        terminal: &[&str],
+        color: Color,
+    ) {
+        self.wordmark = Some(Wordmark { text, row, color });
+        for (offset, line) in terminal.iter().enumerate() {
+            let x = self.cols.saturating_sub(text_width(line)) / 2;
+            for (col, ch) in line.chars().enumerate() {
+                self.set_cell(
+                    (x + col) as i32,
+                    (row + offset) as i32,
+                    UiCell::new(ch, color, None).paint(Paint::WordmarkFallback),
+                );
+            }
         }
     }
 
@@ -230,22 +300,24 @@ impl UiCanvas {
         let right = rect.right() - 1;
         let bottom = rect.bottom() - 1;
 
-        // Corners
-        self.set_cell(rect.x, rect.y, UiCell::new(tl, style.border_color, style.bg_color));
-        self.set_cell(right, rect.y, UiCell::new(tr, style.border_color, style.bg_color));
-        self.set_cell(rect.x, bottom, UiCell::new(bl, style.border_color, style.bg_color));
-        self.set_cell(right, bottom, UiCell::new(br, style.border_color, style.bg_color));
+        // Edge bits describe which sides continue past the midpoint of each cell.
+        let edge =
+            |ch, bits| UiCell::new(ch, style.border_color, style.bg_color).paint(Paint::Edge(bits));
+        self.set_cell(rect.x, rect.y, edge(tl, 10));
+        self.set_cell(right, rect.y, edge(tr, 9));
+        self.set_cell(rect.x, bottom, edge(bl, 6));
+        self.set_cell(right, bottom, edge(br, 5));
 
         // Horizontal bars
         for c in (rect.x + 1)..right {
-            self.set_cell(c, rect.y, UiCell::new(horiz, style.border_color, style.bg_color));
-            self.set_cell(c, bottom, UiCell::new(horiz, style.border_color, style.bg_color));
+            self.set_cell(c, rect.y, edge(horiz, 3));
+            self.set_cell(c, bottom, edge(horiz, 3));
         }
 
         // Vertical bars
         for r in (rect.y + 1)..bottom {
-            self.set_cell(rect.x, r, UiCell::new(vert, style.border_color, style.bg_color));
-            self.set_cell(right, r, UiCell::new(vert, style.border_color, style.bg_color));
+            self.set_cell(rect.x, r, edge(vert, 12));
+            self.set_cell(right, r, edge(vert, 12));
         }
 
         // Title bar centered along top border
@@ -254,9 +326,16 @@ impl UiCanvas {
             let available = rect.w.saturating_sub(4);
             if t_width <= available {
                 let start_x = rect.x + (rect.w - t_width - 2) / 2;
-                self.set_cell(start_x, rect.y, UiCell::new('┤', style.border_color, style.bg_color));
+                self.set_cell(start_x, rect.y, edge('┤', 1));
                 self.print_styled(start_x + 1, rect.y, title, style.title_color, style.bg_color, true, false);
-                self.set_cell(start_x + 1 + t_width, rect.y, UiCell::new('├', style.border_color, style.bg_color));
+                for col in start_x + 1..start_x + 1 + t_width {
+                    if let Some(cell) = self.get_cell(col, rect.y)
+                        && cell.paint != Paint::Continuation
+                    {
+                        self.set_cell(col, rect.y, cell.paint(Paint::Display));
+                    }
+                }
+                self.set_cell(start_x + 1 + t_width, rect.y, edge('├', 2));
             }
         }
     }

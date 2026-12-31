@@ -121,7 +121,7 @@ impl Scene for DialogueScene {
             "[Space / Click] Continue  ·  [Esc] Leave"
         };
 
-        draw_dialogue_box(
+        if let Some(aperture) = draw_dialogue_box(
             ui,
             &DialogueBoxSpec {
                 speaker: "THE VEILED FIREKEEPER",
@@ -136,7 +136,16 @@ impl Scene for DialogueScene {
                 prompt,
                 time: self.time,
                 border: BorderKind::Double,
+                portrait: true,
             },
-        );
+        ) {
+            crate::ui::widgets::portrait(
+                fb,
+                ui,
+                aperture,
+                crate::assets::portraits::Portrait::Firekeeper.sprite(),
+                Palette::BONFIRE_ORANGE,
+            );
+        }
     }
 }

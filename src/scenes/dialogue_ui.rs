@@ -1,8 +1,8 @@
 use crate::assets::palette::Palette;
 use crate::engine::color::Color;
-use crate::ui::canvas::{BorderKind, PanelStyle, UiCell};
-use crate::ui::layout::{text_width, Rect};
 use crate::ui::UiCanvas;
+use crate::ui::canvas::{BorderKind, PanelStyle};
+use crate::ui::layout::{Rect, text_width};
 use unicode_width::UnicodeWidthChar;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,7 @@ pub struct DialogueBoxSpec<'a> {
     pub prompt: &'a str,
     pub time: f32,
     pub border: BorderKind,
+    pub portrait: bool,
 }
 
 /// Parses inline dark-fantasy dialogue markup into runs:
@@ -165,19 +166,27 @@ pub fn wrap_styled(raw: &str, max_width: usize, char_limit: usize) -> Vec<Vec<(c
         .collect()
 }
 
-pub fn draw_dialogue_box(ui: &mut UiCanvas, spec: &DialogueBoxSpec<'_>) {
+pub fn draw_dialogue_box(ui: &mut UiCanvas, spec: &DialogueBoxSpec<'_>) -> Option<Rect> {
     let bg = Some(Color::rgb(18, 16, 19));
     let footer = Color::rgb(27, 23, 25);
     let brass = Color::rgb(113, 92, 69);
-    let panel_h = 11usize;
+    let panel_h = if spec.portrait { 13usize } else { 11 };
     let panel_y = ui.rows.saturating_sub(panel_h + 2);
-    let panel_w = ui.cols.saturating_sub(8).min(86);
-    if panel_w < 12 || ui.rows < panel_h {
-        return;
+    let panel_w = ui
+        .cols
+        .saturating_sub(8)
+        .min(if spec.portrait { 96 } else { 86 });
+    if panel_w < 40 || ui.rows < panel_h {
+        return None;
     }
     let panel_x = ui.cols.saturating_sub(panel_w) / 2;
 
-    let panel_rect = Rect::new(panel_x as i32, panel_y as i32, panel_w as i32, panel_h as i32);
+    let panel_rect = Rect::new(
+        panel_x as i32,
+        panel_y as i32,
+        panel_w as i32,
+        panel_h as i32,
+    );
     let title = format!(" {} {} ", spec.emblem, spec.speaker);
     ui.draw_panel(
         panel_rect,
@@ -228,12 +237,13 @@ pub fn draw_dialogue_box(ui: &mut UiCanvas, spec: &DialogueBoxSpec<'_>) {
     }
 
     // Body text with UTF-8-safe typewriter reveal and inline color tones.
-    let text_max_w = panel_w.saturating_sub(8);
+    let text_inset = if spec.portrait { 22 } else { 4 };
+    let text_max_w = panel_w.saturating_sub(text_inset + 4);
     let wrapped = wrap_styled(spec.raw_line, text_max_w, spec.chars_revealed);
     let max_body_rows = panel_h.saturating_sub(6);
     for (row_idx, line) in wrapped.iter().take(max_body_rows).enumerate() {
         let row = (panel_y + 3 + row_idx) as i32;
-        let mut col = (panel_x + 4) as i32;
+        let mut col = (panel_x + text_inset) as i32;
         for &(ch, tone) in line {
             let (fg, bold, dim) = match tone {
                 SpanTone::Normal => (Palette::TEXT_BRIGHT, false, false),
@@ -243,7 +253,7 @@ pub fn draw_dialogue_box(ui: &mut UiCanvas, spec: &DialogueBoxSpec<'_>) {
             };
             let width = UnicodeWidthChar::width(ch).unwrap_or(0) as i32;
             if width > 0 {
-                ui.set_cell(col, row, UiCell::styled(ch, fg, bg, bold, dim));
+                ui.print_styled(col, row, ch.encode_utf8(&mut [0; 4]), fg, bg, bold, dim);
                 col += width;
             }
         }
@@ -261,7 +271,15 @@ pub fn draw_dialogue_box(ui: &mut UiCanvas, spec: &DialogueBoxSpec<'_>) {
     ui.print(panel_x + 4, footer_row, indicator, ink, Some(footer));
 
     let prompt_x = (panel_x + panel_w).saturating_sub(text_width(spec.prompt) + 4);
-    ui.print(prompt_x, footer_row, spec.prompt, Palette::TEXT_GOLD, Some(footer));
+    ui.print(
+        prompt_x,
+        footer_row,
+        spec.prompt,
+        Palette::TEXT_GOLD,
+        Some(footer),
+    );
+    spec.portrait
+        .then(|| Rect::from_dims((panel_x + 4) as i32, (panel_y + 3) as i32, 15, 8))
 }
 
 #[cfg(test)]
@@ -283,8 +301,14 @@ mod tests {
     fn revealing_a_word_keeps_its_final_line_position() {
         let line = "Ash {remembers}";
         let partial = wrap_styled(line, 10, 6);
-        assert_eq!(partial[0].iter().map(|&(ch, _)| ch).collect::<String>(), "Ash");
-        assert_eq!(partial[1], vec![('r', SpanTone::Accent), ('e', SpanTone::Accent)]);
+        assert_eq!(
+            partial[0].iter().map(|&(ch, _)| ch).collect::<String>(),
+            "Ash"
+        );
+        assert_eq!(
+            partial[1],
+            vec![('r', SpanTone::Accent), ('e', SpanTone::Accent)]
+        );
     }
 
     #[test]
@@ -307,6 +331,7 @@ mod tests {
                     prompt: "[Space] Continue",
                     time: 0.5,
                     border: BorderKind::Double,
+                    portrait: false,
                 },
             );
             assert!(ui.get_cell((cols / 2) as i32, (rows - 13) as i32).is_some());

@@ -46,3 +46,6 @@ Fog, shaft scattering, and liquid reflections are evaluated at the fragment's wo
 The Colosseum and the two wooded regions now submit native world frames. The lobby reuses its terminal HUD, interaction prompts, NPC poses, and point lights. Forest exploration uses one scene extractor with a regional ground mesh and atmosphere. Keep exploration and the Greatwood sequence still use the shared encounter view. Overlay scenes and software debug modes retain legacy presentation.
 
 Each room caches its mesh and uses a unique ground generation for terrain and light visibility. The sprite atlas also stores the lit color clusters on sconces, bonfires, mooncaps and Keep braziers. Animated frames resolve once per atlas residency. Region names in the GPU status distinguish Colosseum, Chapel, Autumn, Gloomwood and Keep.
+## Output-resolution interface
+
+The final pass blends interface instances after world lighting, grading, fog, and post-processing. A single GPU atlas holds outline coverage for the two embedded faces and original status symbols. Panel rules and resource meters use analytic coverage in the same instance batch. Surface-format conversion keeps palette colors stable on linear and sRGB swapchains. The scene viewport maps window clicks to the shared logical menu bounds. [UI design system](UI_DESIGN_SYSTEM.md)

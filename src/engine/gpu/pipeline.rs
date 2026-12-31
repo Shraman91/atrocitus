@@ -1,14 +1,15 @@
 //! WGSL render pipeline: scene upload (nearest-neighbor pixel-art), half-res
 //! separable bloom, atmospheric post-process composite, and instanced `UiCanvas` overlay.
 
-use super::glyph_atlas::{self, ATLAS_H, ATLAS_W};
+use super::glyph_atlas::{self, INTERFACE_ATLAS_H, INTERFACE_ATLAS_W};
 use super::native::{self, NativeGpu};
 use super::timestamps::{PassTimes, Timestamps};
 use super::viewport::ViewportRect;
+use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::render_backend::{PostProcessConfig, QualityPreset};
 use crate::engine::world_scene::{Atmosphere, WorldView};
-use crate::ui::UiCanvas;
+use crate::ui::{UiCanvas, canvas::Paint};
 use bytemuck::{Pod, Zeroable};
 use std::borrow::Cow;
 use wgpu::util::DeviceExt;
@@ -31,6 +32,7 @@ struct GlyphInstance {
     cell_data: [u32; 4],
     fg_color: [f32; 4],
     bg_color: [f32; 4],
+    rect: [f32; 4],
 }
 
 pub struct GpuPipeline {
@@ -67,6 +69,60 @@ pub struct GpuPipeline {
     glyph_scratch: Vec<GlyphInstance>,
     glyph_buf: wgpu::Buffer,
     glyph_capacity: usize,
+}
+
+fn pack_interface(ui: &UiCanvas, srgb_target: bool, instances: &mut Vec<GlyphInstance>) {
+    let color =
+        |ink: Color| [ink.r, ink.g, ink.b, ink.a].map(|component| f32::from(component) / 255.0);
+    let transfer = if srgb_target { 8 } else { 0 };
+    instances.clear();
+    for (i, cell) in ui.cells.iter().enumerate() {
+        let Some(cell) = cell else { continue };
+        if matches!(cell.paint, Paint::WordmarkFallback | Paint::Continuation)
+            || (cell.ch == ' ' && cell.bg.is_none())
+        {
+            continue;
+        }
+        let (shape, glyph) = match cell.paint {
+            Paint::Edge(bits) => (16, u32::from(bits)),
+            Paint::Meter(fill) => (32, u32::from(fill)),
+            _ => (
+                0,
+                glyph_atlas::interface_glyph(cell.ch, cell.paint == Paint::Display),
+            ),
+        };
+        let display = if cell.paint == Paint::Display { 64 } else { 0 };
+        let empty = if shape == 0 && cell.ch == ' ' { 128 } else { 0 };
+        let flags =
+            transfer | shape | display | empty | u32::from(cell.bold) | (u32::from(cell.dim) << 1);
+        let row = i / ui.cols;
+        let col = i % ui.cols;
+        let wide = col + 1 < ui.cols
+            && ui.cells[i + 1].is_some_and(|next| next.paint == Paint::Continuation);
+        instances.push(GlyphInstance {
+            cell_data: [0, 0, glyph, flags],
+            fg_color: color(cell.fg),
+            bg_color: cell.bg.map_or([0.; 4], color),
+            rect: [col as f32, row as f32, if wide { 2.0 } else { 1.0 }, 1.0],
+        });
+    }
+    if let Some(mark) = ui.wordmark {
+        let width = (ui.cols as f32 * 0.063).clamp(5.0, 9.0);
+        let start = (ui.cols as f32 - mark.text.chars().count() as f32 * width) * 0.5;
+        for (i, ch) in mark.text.chars().enumerate() {
+            instances.push(GlyphInstance {
+                cell_data: [0, 0, glyph_atlas::interface_glyph(ch, true), transfer],
+                fg_color: color(mark.color),
+                bg_color: [0.; 4],
+                rect: [
+                    start + i as f32 * width,
+                    mark.row as f32 - 0.9,
+                    width,
+                    width * 0.55,
+                ],
+            });
+        }
+    }
 }
 
 impl GpuPipeline {
@@ -135,7 +191,7 @@ impl GpuPipeline {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
                     },
@@ -144,7 +200,7 @@ impl GpuPipeline {
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
             ],
@@ -209,6 +265,11 @@ impl GpuPipeline {
                 wgpu::VertexAttribute {
                     offset: 32,
                     shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 48,
+                    shader_location: 3,
                     format: wgpu::VertexFormat::Float32x4,
                 },
             ],
@@ -325,12 +386,12 @@ impl GpuPipeline {
             &bloom_b_view,
         );
 
-        let atlas_bytes = glyph_atlas::build_glyph_atlas();
+        let atlas_bytes = glyph_atlas::build_interface_atlas();
         let atlas_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ui-glyph-atlas"),
             size: wgpu::Extent3d {
-                width: ATLAS_W as u32,
-                height: ATLAS_H as u32,
+                width: INTERFACE_ATLAS_W as u32,
+                height: INTERFACE_ATLAS_H as u32,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -350,12 +411,12 @@ impl GpuPipeline {
             &atlas_bytes,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(ATLAS_W as u32),
-                rows_per_image: Some(ATLAS_H as u32),
+                bytes_per_row: Some(INTERFACE_ATLAS_W as u32),
+                rows_per_image: Some(INTERFACE_ATLAS_H as u32),
             },
             wgpu::Extent3d {
-                width: ATLAS_W as u32,
-                height: ATLAS_H as u32,
+                width: INTERFACE_ATLAS_W as u32,
+                height: INTERFACE_ATLAS_H as u32,
                 depth_or_array_layers: 1,
             },
         );
@@ -370,7 +431,7 @@ impl GpuPipeline {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&s_nearest),
+                    resource: wgpu::BindingResource::Sampler(&s_linear),
                 },
             ],
         });
@@ -622,71 +683,38 @@ impl GpuPipeline {
                     Atmosphere::Gloomwood => 5.0,
                 }),
             ],
-            native_params: native.map_or([0.0; 4], |(_, world)| {
+            native_params: native.map_or(
                 [
                     if self.surface_format.is_srgb() {
-                        2.0
-                    } else {
-                        1.0
-                    },
-                    world.fade,
-                    world.flash,
-                    if world.corruption >= 0.25 {
-                        world.corruption * 0.10
+                        -1.0
                     } else {
                         0.0
                     },
-                ]
-            }),
+                    0.0,
+                    0.0,
+                    0.0,
+                ],
+                |(_, world)| {
+                    [
+                        if self.surface_format.is_srgb() {
+                            2.0
+                        } else {
+                            1.0
+                        },
+                        world.fade,
+                        world.flash,
+                        if world.corruption >= 0.25 {
+                            world.corruption * 0.10
+                        } else {
+                            0.0
+                        },
+                    ]
+                },
+            ),
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
 
-        // Pack visible UiCanvas cells into instanced GPU quads.
-        self.glyph_scratch.clear();
-        for row in 0..ui.rows {
-            let base = row * ui.cols;
-            for col in 0..ui.cols {
-                let Some(cell) = ui.cells[base + col] else {
-                    continue;
-                };
-                if cell.ch == ' ' && cell.bg.is_none() {
-                    continue;
-                }
-                let mut flags = 0u32;
-                if cell.bold {
-                    flags |= 1;
-                }
-                if cell.dim {
-                    flags |= 2;
-                }
-                let bg_color = if let Some(bg) = cell.bg {
-                    flags |= 4;
-                    [
-                        bg.r as f32 / 255.0,
-                        bg.g as f32 / 255.0,
-                        bg.b as f32 / 255.0,
-                        bg.a as f32 / 255.0,
-                    ]
-                } else {
-                    [0.0; 4]
-                };
-                self.glyph_scratch.push(GlyphInstance {
-                    cell_data: [
-                        col as u32,
-                        row as u32,
-                        glyph_atlas::lookup_glyph(cell.ch),
-                        flags,
-                    ],
-                    fg_color: [
-                        cell.fg.r as f32 / 255.0,
-                        cell.fg.g as f32 / 255.0,
-                        cell.fg.b as f32 / 255.0,
-                        cell.fg.a as f32 / 255.0,
-                    ],
-                    bg_color,
-                });
-            }
-        }
+        pack_interface(ui, self.surface_format.is_srgb(), &mut self.glyph_scratch);
         if self.glyph_scratch.len() > self.glyph_capacity {
             self.glyph_capacity = self.glyph_scratch.len().next_power_of_two();
             self.glyph_buf = device.create_buffer(&wgpu::BufferDescriptor {

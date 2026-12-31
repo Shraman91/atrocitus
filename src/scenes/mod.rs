@@ -113,7 +113,7 @@ impl SceneManager {
         let post_process = QualityPreset::High.post_process_config();
         user_settings.normalize();
         audio::set_settings(user_settings.audio);
-        initial_scene.set_post_process_config(post_process);
+        initial_scene.set_post_process_config(user_settings.graphics.apply(post_process));
         initial_scene.set_user_settings(&user_settings);
         let fade_state = if user_settings.accessibility.reduced_motion {
             FadeState::None
@@ -136,7 +136,7 @@ impl SceneManager {
 
     fn configure_scene(&self, scene: &mut dyn Scene) {
         scene.on_resize(self.viewport.0, self.viewport.1);
-        scene.set_post_process_config(self.post_process);
+        scene.set_post_process_config(self.user_settings.graphics.apply(self.post_process));
         scene.set_user_settings(&self.user_settings);
     }
 
@@ -148,13 +148,14 @@ impl SceneManager {
         }
         for scene in &mut self.scenes {
             scene.set_user_settings(&self.user_settings);
+            scene.set_post_process_config(self.user_settings.graphics.apply(self.post_process));
         }
     }
 
     pub fn set_post_process_config(&mut self, config: PostProcessConfig) {
         self.post_process = config;
         for scene in &mut self.scenes {
-            scene.set_post_process_config(config);
+            scene.set_post_process_config(self.user_settings.graphics.apply(config));
         }
     }
 
@@ -269,6 +270,7 @@ impl SceneManager {
             // Render underlying scene first
             let base_idx = self.scenes.len() - 2;
             self.scenes[base_idx].render(fb, ui, bank);
+            ui.wordmark = None;
         }
 
         if let Some(active_scene) = self.scenes.last() {
@@ -293,6 +295,9 @@ impl SceneManager {
                 cell.fg = cell.fg.lerp(Color::WHITE, 0.60);
                 cell.bg = cell.bg.map(|background| background.scale(0.36));
                 cell.dim = false;
+            }
+            if let Some(wordmark) = &mut ui.wordmark {
+                wordmark.color = wordmark.color.lerp(Color::WHITE, 0.60);
             }
         }
     }

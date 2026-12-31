@@ -203,6 +203,44 @@ pub struct UserSettings {
     pub audio: AudioSettings,
     pub accessibility: AccessibilitySettings,
     pub bindings: KeyBindings,
+    pub graphics: GraphicsSettings,
+    pub assistance: AssistanceSettings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AssistanceSettings {
+    pub control_hints: bool,
+}
+
+impl Default for AssistanceSettings {
+    fn default() -> Self {
+        Self {
+            control_hints: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GraphicsSettings {
+    pub bloom: bool,
+}
+
+impl Default for GraphicsSettings {
+    fn default() -> Self {
+        Self { bloom: true }
+    }
+}
+
+impl GraphicsSettings {
+    pub fn apply(
+        self,
+        mut config: crate::engine::render_backend::PostProcessConfig,
+    ) -> crate::engine::render_backend::PostProcessConfig {
+        config.enable_bloom &= self.bloom;
+        config
+    }
 }
 
 impl UserSettings {

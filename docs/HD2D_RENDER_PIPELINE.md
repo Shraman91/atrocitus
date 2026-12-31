@@ -49,3 +49,6 @@ The Colosseum and all forest regions use the original map bounds, route data, pr
 The Colosseum seating follows the existing perimeter and frames the gate. The Chapel keeps the floor under its window remnants and rubble. Autumn uses depth-tested timber and animated crowns. Gloomwood shades the same painted pools with the Phase 5 reflective material. Keep trim and crenellations sit on the existing wall lines, while the arena's projected floor, attack warnings and camera transforms retain their existing coordinates.
 
 Foliage can fade in front of the player or an enemy within combat distance. The angle and shape of paths and openings remain authored by the world data. Prop variation and sway use world anchors and presentation time.
+## Interface composition
+
+World passes keep their rendering resolution. The UI maps the logical scene layout into the surface viewport at presentation, then draws text and analytic meter and border shapes after world effects. Portrait and equipment layers use punched apertures in the UI. The terminal consumes the same controls and content through its character grid. [UI design system](UI_DESIGN_SYSTEM.md)

@@ -6,10 +6,24 @@ use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::engine::input::{InputState, VirtualKey};
 use crate::game::classes::{ClassDef, SaveData};
+use crate::game::combat::CombatData;
 use crate::game::equipment::LayeredGear;
 use crate::ui::canvas::PanelStyle;
 use crate::ui::layout::Rect;
 use crate::ui::UiCanvas;
+use crate::ui::widgets::button;
+
+fn confirmation(cols: usize, rows: usize) -> (Rect, Rect, Rect) {
+    let panel = Rect::from_dims(
+        cols.saturating_sub(52) as i32 / 2,
+        rows.saturating_sub(8) as i32 / 2,
+        52,
+        8,
+    );
+    let accept = Rect::new(panel.x + 5, panel.y + 5, 19, 1);
+    let cancel = Rect::new(panel.x + 28, panel.y + 5, 19, 1);
+    (panel, accept, cancel)
+}
 
 pub struct ClassSelectScene {
     classes: Vec<ClassDef>,
@@ -19,6 +33,8 @@ pub struct ClassSelectScene {
     time: f32,
     term_cols: usize,
     term_rows: usize,
+    reduced_motion: bool,
+    combat: CombatData,
 }
 
 impl Default for ClassSelectScene {
@@ -29,7 +45,10 @@ impl Default for ClassSelectScene {
 
 impl ClassSelectScene {
     pub fn new() -> Self {
-        let classes = ClassDef::load_all();
+        let mut classes = ClassDef::load_all();
+        if classes.is_empty() {
+            classes = ClassDef::builtin_classes();
+        }
         let save = SaveData::load();
         let initial_idx = if let Some(current) = save.chosen_class {
             classes.iter().position(|c| c.kind() == current).unwrap_or(0)
@@ -45,11 +64,17 @@ impl ClassSelectScene {
             time: 0.0,
             term_cols: 120,
             term_rows: 40,
+            reduced_motion: false,
+            combat: CombatData::load(),
         }
     }
 }
 
 impl Scene for ClassSelectScene {
+    fn set_user_settings(&mut self, settings: &crate::game::settings::UserSettings) {
+        self.reduced_motion = settings.accessibility.reduced_motion;
+    }
+
     fn on_resize(&mut self, w: usize, h: usize) {
         self.term_cols = w;
         self.term_rows = h / 2;
@@ -61,14 +86,18 @@ impl Scene for ClassSelectScene {
         input: &InputState,
         _bank: &SpriteBank,
     ) -> SceneTransition {
-        self.time += dt;
-        self.preview_timer += dt;
+        if !self.reduced_motion {
+            self.time += dt;
+            self.preview_timer += dt;
+        }
 
         if self.confirm_modal {
+            let (_, accept, cancel) = confirmation(self.term_cols, self.term_rows);
+            let (x, y) = (input.mouse_cell.0 as i32, input.mouse_cell.1 as i32);
             if input.just_pressed(VirtualKey::Enter)
                 || input.just_pressed(VirtualKey::Space)
                 || input.action_pressed(crate::game::settings::Action::Interact)
-                || input.mouse_left_just_pressed
+                || (input.mouse_left_just_pressed && accept.contains(x, y))
             {
                 let chosen = self.classes[self.selected_idx].kind();
                 let mut save = SaveData::load();
@@ -77,7 +106,9 @@ impl Scene for ClassSelectScene {
                 return SceneTransition::Pop;
             }
 
-            if input.just_pressed(VirtualKey::Escape) {
+            if input.just_pressed(VirtualKey::Escape)
+                || (input.mouse_left_just_pressed && cancel.contains(x, y))
+            {
                 self.confirm_modal = false;
             }
             return SceneTransition::None;
@@ -105,7 +136,7 @@ impl Scene for ClassSelectScene {
         let card_gap = 2;
         let total_w = num_cards * card_w + (num_cards - 1) * card_gap;
         let start_col = (self.term_cols.saturating_sub(total_w)) / 2;
-        let start_row = 6;
+        let start_row = 5;
         let card_h = 16;
 
         let mx = input.mouse_cell.0;
@@ -258,15 +289,82 @@ impl Scene for ClassSelectScene {
         // Details Panel for currently selected class
         let cur = &self.classes[self.selected_idx];
         let det_row = start_row + card_h + 1;
-        let det_h = 5;
+        let det_h = 9;
         let det_rect = Rect::new(start_col as i32, det_row as i32, total_w as i32, det_h);
-        ui.draw_panel(det_rect, "CLASS ATTRIBUTES", PanelStyle::single());
+        ui.draw_panel(det_rect, "Mantle details", PanelStyle::single());
 
-        let title_line = format!("{}: {}", cur.name, cur.title);
-        ui.print(start_col + 2, det_row + 1, &title_line, cur.accent_color(), Some(Color::rgb(14, 16, 22)));
-
-        let gear_line = format!("Loadout: {} & {}  |  {}", cur.weapon_name, cur.offhand_name, cur.gear_summary);
-        ui.print(start_col + 2, det_row + 2, &gear_line, Palette::TEXT_NORMAL, Some(Color::rgb(14, 16, 22)));
+        let bg = PanelStyle::single().bg_color;
+        use crate::game::classes::ClassKind;
+        let stats = &self.combat;
+        let (description, attribute) = match cur.kind() {
+            ClassKind::Knight => (
+                "Hold ground with a shield and answer pressure with a guard counter.",
+                format!(
+                    "Opening strike  {} damage   ·   Shield reduction  {:.0}%",
+                    stats.knight.combo1_damage,
+                    stats.knight.shield_damage_reduction * 100.0
+                ),
+            ),
+            ClassKind::Assassin => (
+                "Slip to a new angle with Shadowstep and strike with short blades.",
+                format!(
+                    "Opening strike  {} damage   ·   Shadowstep recovery  {:.1}s",
+                    stats.assassin.combo1_damage, stats.assassin.shadowstep_cooldown
+                ),
+            ),
+            ClassKind::Mage => (
+                "Spend mana on ranged sorcery and use Nova when enemies close in.",
+                format!(
+                    "Bolt  {} damage   ·   Nova  {:.0} mana   ·   Recovery  {:.1}s",
+                    stats.mage.bolt_damage, stats.mage.nova_mana_cost, stats.mage.nova_cooldown
+                ),
+            ),
+            ClassKind::Hunter => (
+                "Cut in close or fire the flintlock to cover an opening.",
+                format!(
+                    "Blade  {} damage   ·   Flintlock  {} damage   ·   Recovery  {:.1}s",
+                    stats.hunter.blade_damage,
+                    stats.hunter.flintlock_damage,
+                    stats.hunter.flintlock_cooldown
+                ),
+            ),
+            ClassKind::Alchemist => (
+                "Throw reagents and conjure the Arcane Eye to control space.",
+                format!(
+                    "Acid puddle  {:.0} damage/s   ·   Arcane Eye recovery  {:.1}s",
+                    stats.alchemist.vial_puddle_dps, stats.alchemist.eye_cooldown
+                ),
+            ),
+            ClassKind::Wanderer => (
+                "Fight with the equipment you carry.",
+                format!("Health  {}", stats.player.max_health),
+            ),
+        };
+        for (i, (line, color)) in [
+            (cur.title.clone(), cur.accent_color()),
+            (cur.lore.clone(), Palette::TEXT_NORMAL),
+            (description.to_owned(), Palette::TEXT_BRIGHT),
+            (attribute, Palette::TEXT_GOLD),
+            (
+                format!("Main hand   {}", cur.weapon_name),
+                Palette::TEXT_NORMAL,
+            ),
+            (
+                format!("Off hand     {}", cur.offhand_name),
+                Palette::TEXT_MUTED,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.print(
+                start_col + 3,
+                det_row + i + 1,
+                &crate::ui::truncate_ellipsis(&line, total_w - 6),
+                color,
+                bg,
+            );
+        }
 
         // Footer Instructions
         ui.print_centered(
@@ -278,17 +376,18 @@ impl Scene for ClassSelectScene {
 
         // Confirmation Modal Popup
         if self.confirm_modal {
-            let mw = 52;
-            let mh = 8;
-            let mx = (ui.cols.saturating_sub(mw)) / 2;
-            let my = (ui.rows.saturating_sub(mh)) / 2;
-
-            let modal_rect = Rect::new(mx as i32, my as i32, mw as i32, mh as i32);
+            let (modal_rect, accept, cancel) = confirmation(ui.cols, ui.rows);
             ui.draw_panel(modal_rect, "CONFIRM SELECTION", PanelStyle::double());
 
             let bg = Some(Color::rgb(14, 16, 22));
-            ui.print_centered(my + 2, &format!("AWAKEN AS {}?", cur.name), Palette::TEXT_GOLD, bg);
-            ui.print_centered(my + 4, "[ENTER / CLICK] CONFIRM    [ESC] CANCEL", Palette::TEXT_BRIGHT, bg);
+            ui.print_centered(
+                modal_rect.y as usize + 2,
+                &format!("Awaken as {}?", cur.name),
+                Palette::TEXT_GOLD,
+                bg,
+            );
+            button(ui, accept, "Confirm [Enter]", true, true);
+            button(ui, cancel, "Cancel [Esc]", false, true);
         }
     }
 }

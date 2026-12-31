@@ -68,6 +68,221 @@ fn gpu_device() -> Option<(wgpu::Device, wgpu::Queue)> {
 }
 
 #[test]
+fn interface_draws_real_game_menus_at_native_output_sizes() {
+    use crate::assets::palette::Palette;
+    use crate::game::{
+        inventory::Inventory,
+        map::MapGrid,
+        settings::UserSettings,
+        world::World,
+        world_graph::{ASHEN_COLOSSEUM, WorldGraph, WorldState},
+    };
+    use crate::scenes::{
+        backpack::BackpackScene,
+        blacksmith::BlacksmithScene,
+        class_select::ClassSelectScene,
+        dialogue::DialogueScene,
+        lobby::LobbyScene,
+        map::{MapScene, WorldChart},
+        witch_shop::WitchShopScene,
+    };
+
+    let Some((device, queue)) = gpu_device() else {
+        return;
+    };
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut gpu = GpuPipeline::new(&device, &queue, format);
+    let bank = SpriteBank::build();
+    let settings = UserSettings {
+        accessibility: crate::game::settings::AccessibilitySettings {
+            reduced_motion: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut title = TitleScene::new();
+    let press = |key| {
+        let mut input = InputState::new();
+        input.press_key_for_test(key);
+        input
+    };
+    title.update(0.0, &press(VirtualKey::Enter), &bank);
+    let mut settings_scene =
+        SceneManager::with_settings(Box::new(TitleScene::new()), settings.clone());
+    for key in [
+        VirtualKey::Enter,
+        VirtualKey::Down,
+        VirtualKey::Down,
+        VirtualKey::Enter,
+    ] {
+        settings_scene.update(1.0 / 60.0, &press(key), &bank);
+    }
+    let mut lobby = LobbyScene::new(World::build(280, 190));
+    lobby.player.set_class(Some(ClassKind::Knight));
+    let mut inventory = Inventory::new();
+    inventory.add_debug_items();
+    let mut map = MapGrid::new(280, 190);
+    map.reveal(140.0, 95.0, 73.0);
+    let graph = WorldGraph::default();
+    let mut state = WorldState::default();
+    for region in graph.regions.iter().filter(|region| region.is_playable) {
+        state.discover(&region.id);
+    }
+    state.unlock(crate::game::narrative::GREATWOOD_SLAIN);
+    let chart = WorldChart::new(&graph, &state, Default::default(), ASHEN_COLOSSEUM);
+    let make_map = |chart| {
+        MapScene::new(
+            "ASHEN COLOSSEUM".into(),
+            map.clone(),
+            (140.0, 95.0),
+            0.0,
+            (145.0, 110.0),
+            (140.0, 14.0),
+            vec![("F", (155.0, 120.0), Palette::BONFIRE_ORANGE)],
+            (280.0, 190.0),
+        )
+        .with_world_chart(chart)
+    };
+    let mut world_map = make_map(WorldChart::new(
+        &graph,
+        &state,
+        Default::default(),
+        ASHEN_COLOSSEUM,
+    ));
+    world_map.update(0.0, &press(VirtualKey::Tab), &bank);
+    let mut scenes: Vec<(&str, Box<dyn Scene>)> = vec![
+        ("title", Box::new(title)),
+        ("classes", Box::new(ClassSelectScene::new())),
+        (
+            "backpack",
+            Box::new(BackpackScene::with_class(
+                inventory,
+                Some(ClassKind::Knight),
+            )),
+        ),
+        ("witch", Box::new(WitchShopScene::with_souls(480))),
+        (
+            "forge",
+            Box::new(BlacksmithScene::with_loadout(
+                Some(ClassKind::Knight),
+                Default::default(),
+                480,
+            )),
+        ),
+        ("dialogue", Box::new(DialogueScene::new())),
+        ("map", Box::new(make_map(chart))),
+        ("world-routes", Box::new(world_map)),
+    ];
+    let capture_dir =
+        std::env::var_os("ATROCITUS_ASCENSION_UI_CAPTURE_DIR").map(std::path::PathBuf::from);
+    if let Some(dir) = &capture_dir {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let mut fb = Framebuffer::new(160, 100);
+    let mut ui = UiCanvas::new(160, 50);
+    let quality = QualityPreset::High;
+    for (width, height) in [(1280, 720), (1920, 1080), (2560, 1440), (1920, 800)] {
+        let target = new_target(&device, width, height, format);
+        let view = target.create_view(&Default::default());
+        let viewport = ViewportRect::fit(width, height, 160.0, 100.0, false);
+        for (name, scene) in &mut scenes {
+            if width != 1280 && *name != "title" {
+                continue;
+            }
+            fb.clear(crate::engine::color::Color::BLACK);
+            ui.clear();
+            lobby.on_resize(160, 100);
+            if *name != "title" && *name != "classes" {
+                lobby.render(&mut fb, &mut ui, &bank);
+            }
+            scene.on_resize(160, 100);
+            scene.set_user_settings(&settings);
+            scene.update(0.8, &InputState::new(), &bank);
+            scene.render(&mut fb, &mut ui, &bank);
+            gpu.render(
+                &device,
+                &queue,
+                &view,
+                width,
+                height,
+                viewport,
+                &fb,
+                &ui,
+                quality.post_process_config(),
+                0.0,
+                0.0,
+                0.0,
+            );
+            let pixels = capture(&device, &queue, &target, width, height);
+            assert!(
+                pixels
+                    .chunks_exact(4)
+                    .filter(|p| p[0] > 130 && p[1] > 110)
+                    .count()
+                    > 50,
+                "{name} {width}x{height}"
+            );
+            if let Some(dir) = &capture_dir {
+                let suffix = if width == 1280 {
+                    String::new()
+                } else {
+                    format!("-{width}x{height}")
+                };
+                image::save_buffer(
+                    dir.join(format!("{name}{suffix}.png")),
+                    &pixels,
+                    width,
+                    height,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+                if width == 1280 {
+                    let mut ansi = Vec::new();
+                    DiffRenderer::new(160, 50)
+                        .encode_to(&fb, &ui, &mut ansi)
+                        .unwrap();
+                    std::fs::write(dir.join(format!("{name}.ansi")), ansi).unwrap();
+                }
+            }
+        }
+        if width == 1280 {
+            fb.clear(crate::engine::color::Color::BLACK);
+            ui.clear();
+            settings_scene.on_resize(160, 100);
+            settings_scene.render(&mut fb, &mut ui, &bank);
+            gpu.render(
+                &device,
+                &queue,
+                &view,
+                width,
+                height,
+                viewport,
+                &fb,
+                &ui,
+                quality.post_process_config(),
+                0.0,
+                0.0,
+                0.0,
+            );
+            if let Some(dir) = &capture_dir {
+                let pixels = capture(&device, &queue, &target, width, height);
+                image::save_buffer(
+                    dir.join("settings.png"),
+                    &pixels,
+                    width,
+                    height,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+        }
+    }
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
 fn every_existing_region_submits_native_scenery_and_renders_in_terminal() {
     use crate::engine::world_scene::Atmosphere;
     use crate::game::world::World;

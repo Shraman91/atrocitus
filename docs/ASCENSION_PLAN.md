@@ -123,6 +123,10 @@ Keep the existing area files authoritative for footprints, travel, landmarks and
 
 The principal risks are obscured actors, mismatch between visible and walkable ground, visual clutter over warnings, and resource churn while crossing regions. Verify authored travel routes and old checkpoints, the Greatwood camera and targeting, all five regional render paths, and representative gameplay frames in both editions.
 
+## Phase 7 interface gates
+
+Build the interface on the Phase 6 viewport and scene stack. Use shared layout bounds for rendering and mouse targets, route item and purchase actions through the current transaction handlers, and keep terminal width accounting in the ANSI encoder. The GPU pass owns output-resolution typography, flat fills, panel rules and meter coverage. Check menu fit at all three supported terminal grids and test the GPU at common desktop sizes and an ultrawide viewport. Validate readability against both bright and dark scenery and inspect portrait and class preview apertures for occlusion. [UI design system](UI_DESIGN_SYSTEM.md)
+
 ## Later dependencies and gates
 
 | Phase | Depends on | Gate |

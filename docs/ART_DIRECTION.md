@@ -41,3 +41,6 @@ In the Keep, use violet haze behind the arena and warm embers around the encount
 | Autumnal Woods | Layered amber crowns, warm litter, broken fences and fallen timber along the caravan route. | Use compact trunks and pale trail shoulders. Fade foliage over the player and nearby enemies. |
 | Gloomwood Deep | Twisted bare branches, hanging moss, mooncaps and quiet reflective pools. | Use concentrated teal highlights for vegetation. The dry trail remains visible through the haze. |
 | Dread Keep | Violet stone, layered battlements, slit reliefs and crimson oath banners around the existing dais. | Keep the circular combat floor open and the weak points and warnings brighter than the background. |
+## Interface art
+
+The title combines a bronze Cinzel wordmark, a dying rose window, two layers of ruined cloisters and drifting ash. Interface panels use charcoal surfaces and a single bronze rule. Reserve crimson for danger, pale gold for focused actions and region accents for characters and resources. The four NPC portraits emphasize the Firekeeper’s veil and filigree, the Adventurer’s scarf, Valen’s forge goggles, and Morgana’s violet brim. [UI design system](UI_DESIGN_SYSTEM.md)

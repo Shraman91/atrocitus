@@ -2,7 +2,7 @@
 // Passes:
 //   1. Bloom threshold + separable horizontal/vertical blur (half-resolution friendly)
 //   2. Composite viewport quad (nearest-neighbor pixel-art + bloom + vignette + optional CRT)
-//   3. Instanced UiCanvas glyph overlay (crisp monospace bitmap atlas, alpha-transparent holes)
+//   3. Output-resolution text and vector interface
 
 struct SceneUniforms {
     // x, y = normalized rect origin [0,1], z, w = normalized rect size [0,1]
@@ -176,75 +176,94 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    return vec4<f32>(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    let bounded = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(select(bounded, ui_linear(bounded), native_transfer < 0.0), 1.0);
 }
 
-// -----------------------------------------------------------------------------
-// Instanced UI Glyph Overlay Pass
-// -----------------------------------------------------------------------------
-
+// UI quads are projected directly into the output surface after world effects.
 @group(1) @binding(0) var t_atlas: texture_2d<f32>;
 @group(1) @binding(1) var s_atlas: sampler;
 
 struct GlyphInstance {
-    // x = col, y = row, z = glyph_index (0..255), w = flags (bit0=bold, bit1=dim, bit2=has_bg)
     @location(0) cell_data: vec4<u32>,
     @location(1) fg_color: vec4<f32>,
     @location(2) bg_color: vec4<f32>,
+    @location(3) rect: vec4<f32>,
 };
 
 struct GlyphVsOut {
     @builtin(position) clip_pos: vec4<f32>,
-    @location(0) atlas_uv: vec2<f32>,
+    @location(0) local: vec2<f32>,
     @location(1) fg_color: vec4<f32>,
     @location(2) bg_color: vec4<f32>,
-    @location(3) has_bg: f32,
+    @location(3) @interpolate(flat) paint: vec2<u32>,
 };
 
 @vertex
-fn vs_ui_glyph(
-    @builtin(vertex_index) v_idx: u32,
-    inst: GlyphInstance,
-) -> GlyphVsOut {
-    let local = quad_vertex(v_idx);
-    let cols = max(u_scene.texel_and_grid.z, 1.0);
-    let rows = max(u_scene.texel_and_grid.w, 1.0);
-
-    let cell_uv = (vec2<f32>(f32(inst.cell_data.x), f32(inst.cell_data.y)) + local) / vec2<f32>(cols, rows);
-    let clip = rect_uv_to_clip(u_scene.viewport_rect, cell_uv);
-
-    let glyph_idx = inst.cell_data.z & 255u;
-    let gx = f32(glyph_idx & 15u);
-    let gy = f32(glyph_idx >> 4u);
-    let atlas_uv = (vec2<f32>(gx, gy) + local) / vec2<f32>(16.0, 16.0);
-
+fn vs_ui_glyph(@builtin(vertex_index) index: u32, inst: GlyphInstance) -> GlyphVsOut {
+    let local = quad_vertex(index);
+    let grid = max(u_scene.texel_and_grid.zw, vec2<f32>(1.0));
+    let uv = (inst.rect.xy + local * inst.rect.zw) / grid;
     let flags = inst.cell_data.w;
-    var fg = inst.fg_color;
-    if ((flags & 1u) != 0u) {
-        fg = vec4<f32>(min(fg.rgb * 1.18 + vec3<f32>(0.04), vec3<f32>(1.0)), fg.a);
-    } else if ((flags & 2u) != 0u) {
-        fg = vec4<f32>(fg.rgb * 0.68, fg.a);
-    }
-
+    let style = select(1.0, 0.78, (flags & 2u) != 0u)
+        * select(1.0, 1.12, (flags & 1u) != 0u);
     var out: GlyphVsOut;
-    out.clip_pos = vec4<f32>(clip, 0.0, 1.0);
-    out.atlas_uv = atlas_uv;
-    out.fg_color = fg;
+    out.clip_pos = vec4<f32>(rect_uv_to_clip(u_scene.viewport_rect, uv), 0.0, 1.0);
+    out.local = local;
+    out.paint = inst.cell_data.zw;
+    out.fg_color = vec4<f32>(clamp(inst.fg_color.rgb * style, vec3<f32>(0.0), vec3<f32>(1.0)), inst.fg_color.a);
     out.bg_color = inst.bg_color;
-    out.has_bg = select(0.0, 1.0, (flags & 4u) != 0u);
     return out;
+}
+
+fn ui_linear(rgb: vec3<f32>) -> vec3<f32> {
+    return select(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb > vec3<f32>(0.04045));
 }
 
 @fragment
 fn fs_ui_glyph(in: GlyphVsOut) -> @location(0) vec4<f32> {
-    let cov = textureSampleLevel(t_atlas, s_atlas, in.atlas_uv, 0.0).r;
-    if (in.has_bg < 0.5) {
-        if (cov < 0.05) {
-            discard;
+    let id = in.paint.x;
+    let flags = in.paint.y;
+    let p = in.local;
+    let pixel = fwidth(p);
+    var bg = in.bg_color;
+    var coverage = 0.0;
+    if ((flags & 16u) != 0u) {
+        let segment = select(2u, 1u, p.x < 0.5);
+        let vertical = select(8u, 4u, p.y < 0.5);
+        let h = select(0.0, 1.0 - smoothstep(pixel.y * 0.25, pixel.y * 1.25, abs(p.y - 0.5)), (id & segment) != 0u);
+        let v = select(0.0, 1.0 - smoothstep(pixel.x * 0.25, pixel.x * 1.25, abs(p.x - 0.5)), (id & vertical) != 0u);
+        coverage = max(h, v);
+    } else if ((flags & 32u) != 0u) {
+        let band = 1.0 - smoothstep(0.20 - pixel.y * 0.5, 0.20 + pixel.y * 0.5, abs(p.y - 0.5));
+        let fraction = f32(id) / 255.0;
+        let partial = 1.0 - smoothstep(fraction - pixel.x * 0.5, fraction + pixel.x * 0.5, p.x);
+        coverage = band * select(partial, fraction, id == 0u || id == 255u);
+        bg.a *= band;
+    } else if ((flags & 128u) == 0u) {
+        let tile = vec2<f32>(f32(id % 16u), f32(id / 16u));
+        let inset = vec2<f32>(0.5 / 48.0, 0.5 / 80.0);
+        let grid = vec2<f32>(16.0, 48.0);
+        let sample_offset = pixel * 0.24;
+        for (var y = -1; y <= 1; y += 2) {
+            for (var x = -1; x <= 1; x += 2) {
+                let tap = p + sample_offset * vec2<f32>(f32(x), f32(y));
+                let atlas_uv = (tile + clamp(tap, inset, 1.0 - inset)) / grid;
+                coverage += textureSampleLevel(t_atlas, s_atlas, atlas_uv, 0.0).r * 0.25;
+            }
         }
-        return vec4<f32>(in.fg_color.rgb, cov * in.fg_color.a);
+        if ((flags & 64u) != 0u) {
+            coverage = pow(coverage, 0.65);
+        }
     }
-    let rgb = mix(in.bg_color.rgb, in.fg_color.rgb, cov);
-    let a = max(in.bg_color.a, cov * in.fg_color.a);
-    return vec4<f32>(rgb, a);
+    let fg_alpha = coverage * in.fg_color.a;
+    let bg_alpha = bg.a * (1.0 - fg_alpha);
+    let alpha = fg_alpha + bg_alpha;
+    if (alpha < 0.004) {
+        discard;
+    }
+    let linear = (flags & 8u) != 0u;
+    let ink = select(in.fg_color.rgb, ui_linear(in.fg_color.rgb), linear);
+    let backing = select(bg.rgb, ui_linear(bg.rgb), linear);
+    return vec4<f32>((ink * fg_alpha + backing * bg_alpha) / alpha, alpha);
 }

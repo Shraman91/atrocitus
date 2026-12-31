@@ -6,7 +6,12 @@ All characters, bosses, environments, procedural sprites, dark-fantasy lore, dia
 
 The five Ascension mantle sprite sets use original silhouettes, palettes, equipment and poses authored in `tools/author_mantles.py`. The [asset manifest](assets/ASSET_MANIFEST.md) lists the bundled files and their provenance.
 
-No copyrighted third-party sprites, fonts, audio recordings, or game lore assets are bundled. The optional `gpu` bitmap glyph atlas is procedurally synthesized inside `src/engine/gpu/glyph_atlas.rs`.
+## Interface typography
+
+- IBM Plex Mono Medium by IBM Corp. under the SIL Open Font License 1.1. [License](assets/fonts/OFL-IBMPlexMono.txt) · [Source](https://github.com/google/fonts/tree/main/ofl/ibmplexmono)
+- Cinzel by Natanael Gama and the Cinzel Project Authors under the SIL Open Font License 1.1. [License](assets/fonts/OFL-Cinzel.txt) · [Source](https://github.com/google/fonts/tree/main/ofl/cinzel)
+
+The GPU edition rasterizes these fonts into a resident coverage atlas. Map and status symbols include the project’s original procedural glyphs.
 
 ## Rust Dependencies
 
@@ -20,6 +25,7 @@ Default (terminal-only) build:
 - `unicode-width` (`0.2`) — MIT / Apache-2.0 — Unicode terminal cell-width measurement
 
 Optional `--features gpu` build:
+- `ab_glyph` — Apache-2.0 — embedded font outline rasterization
 - `wgpu` (`30.0`) — MIT / Apache-2.0 — cross-platform GPU rendering API
 - `winit` (`0.30.13`) — Apache-2.0 — native window lifecycle and input handling
 - `pollster` (`1.0.3`) — MIT / Apache-2.0 — lightweight async executor for GPU adapter/device initialization

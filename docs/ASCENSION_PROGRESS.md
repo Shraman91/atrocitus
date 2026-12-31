@@ -78,4 +78,10 @@ All five playable regions now have native world scenes and shared regional groun
 - [Before and after captures in both renderers](VISUAL_QA_REPORT.md#phase-6-regional-scenery)
 - [Steady-state regional workload](PERFORMANCE_REPORT.md#phase-6-regional-scenery)
 
-Windows workspace checks, strict Clippy and independent release builds passed for both editions. The terminal suite passed 122 tests and the GPU suite passed 132, with one benchmark ignored in each. The workspace formatter reports the same 63 paths as Phase 5. Phase 7 awaits approval.
+Windows workspace checks, strict Clippy and independent release builds passed for both editions. The terminal suite passed 122 tests and the GPU suite passed 132, with one benchmark ignored in each. The workspace formatter reports the same 63 paths as Phase 5. Phase 6 was pushed to `origin/main` as `050ba32`.
+
+## Phase 7 — Interface overhaul
+
+The interface uses native-output GPU typography and analytic controls, with shared keyboard and mouse state. The title, mantle selection, inventory, merchants, dialogue, map, settings, HUD, pause, death and victory received layout or presentation changes. The world routes view uses the existing discovery, corruption and gateway state. [UI design system](UI_DESIGN_SYSTEM.md)
+
+On Windows, workspace checks, strict Clippy and independent release builds passed in both feature configurations. The terminal suite passed 125 tests and the GPU suite passed 136, with one benchmark ignored in each. The workspace formatter reports 60 paths with pre-existing drift, down from 63 in Phase 6. [Gameplay captures and verification](VISUAL_QA_REPORT.md#phase-7-interface)

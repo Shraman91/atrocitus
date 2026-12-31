@@ -88,3 +88,6 @@ Windows, Intel Iris Xe, Vulkan. The High fixtures submitted a 480×300 world at 
 | Dread Keep approach | 3 | 24 | 7 | 3 |
 
 The repeat draws uploaded zero bytes for the ground, mesh, sprite atlas and local light visibility. The native fixtures also reported zero complete software framebuffer upload bytes. The mesh and detail costs vary with the camera and visible scenery. The five-region comparison measures submitted work and residency. Interactive frame pacing remains unmeasured.
+## Phase 7 interface workload
+
+The interface coverage atlas uses 2,949,120 bytes of R8 texture storage per GPU pipeline and is uploaded at creation. The compositor reuses the instance buffer and draws the coverage atlas, panel rules and meter fills in one batch. Background-only cells skip font sampling. This calculation describes texture storage. Phase 7 did not measure the UI’s isolated frame time.

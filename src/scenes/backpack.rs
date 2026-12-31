@@ -1,223 +1,431 @@
 use super::{Scene, SceneTransition};
-use crate::assets::palette::Palette;
-use crate::assets::sprites::SpriteBank;
-use crate::engine::color::Color;
-use crate::engine::framebuffer::Framebuffer;
-use crate::engine::input::{InputState, VirtualKey};
-use crate::game::classes::SaveData;
-use crate::game::inventory::Inventory;
-use crate::ui::canvas::PanelStyle;
-use crate::ui::layout::{word_wrap, Rect};
-use crate::ui::UiCanvas;
+use crate::assets::{
+    mantles::MantlePose,
+    palette::Palette,
+    sprites::{Direction4, SpriteBank},
+};
+use crate::engine::{
+    color::Color,
+    framebuffer::Framebuffer,
+    input::{InputState, VirtualKey},
+    postprocess::PostProcessor,
+};
+use crate::game::{
+    classes::{ClassDef, ClassKind, SaveData},
+    inventory::Inventory,
+    trade::{PackAction, PackFeedback},
+};
+use crate::ui::{
+    Rect, UiCanvas,
+    canvas::{BorderKind, PanelStyle},
+    truncate_ellipsis,
+    widgets::{button, portrait},
+    word_wrap,
+};
+
+const FILTERS: [&str; 4] = ["All items", "Consumables", "Materials", "Other"];
+const COLS: usize = 5;
+const CAPACITY: usize = 20;
 
 pub struct BackpackScene {
     pub inventory: Inventory,
     feedback: Option<&'static str>,
-    selected_slot: usize, // 0..20
-    term_cols: usize,
-    term_rows: usize,
+    selected: usize,
+    filter: usize,
+    sort: bool,
+    class: Option<ClassDef>,
+    viewport: (usize, usize),
+    time: f32,
+    reduced_motion: bool,
+}
+
+fn panel(cols: usize, rows: usize) -> Rect {
+    let w = cols.saturating_sub(8).min(110);
+    Rect::from_dims(
+        ((cols - w) / 2) as i32,
+        (rows.saturating_sub(28) / 2) as i32,
+        w,
+        28,
+    )
+}
+
+fn slot(panel: Rect, index: usize) -> Rect {
+    Rect::new(
+        panel.x + 3 + (index % COLS) as i32 * 11,
+        panel.y + 6 + (index / COLS) as i32 * 4,
+        10,
+        4,
+    )
+}
+
+fn filter_button(panel: Rect, index: usize) -> Rect {
+    Rect::new(panel.x + 3 + index as i32 * 14, panel.y + 2, 14, 1)
 }
 
 impl BackpackScene {
     pub fn new(inventory: Inventory) -> Self {
+        Self::with_class(inventory, SaveData::load().chosen_class)
+    }
+
+    pub fn with_class(inventory: Inventory, kind: Option<ClassKind>) -> Self {
+        let class = kind.and_then(|kind| {
+            ClassDef::load_all()
+                .into_iter()
+                .find(|class| class.kind() == kind)
+        });
         Self {
             inventory,
             feedback: None,
-            selected_slot: 0,
-            term_cols: 120,
-            term_rows: 40,
+            selected: 0,
+            filter: 0,
+            sort: false,
+            class,
+            viewport: (120, 40),
+            time: 0.0,
+            reduced_motion: false,
         }
+    }
+
+    fn displayed_slots(&self) -> Vec<usize> {
+        let mut slots: Vec<usize> = (0..CAPACITY)
+            .filter(|&index| {
+                self.filter == 0
+                    || self.inventory.slots[index].as_ref().is_some_and(|item| {
+                        let consumable = item.category.eq_ignore_ascii_case("consumable");
+                        let material = item.category.eq_ignore_ascii_case("material");
+                        match self.filter {
+                            1 => consumable,
+                            2 => material,
+                            _ => !consumable && !material,
+                        }
+                    })
+            })
+            .collect();
+        if self.sort {
+            slots.sort_by_key(|&index| {
+                self.inventory.slots[index]
+                    .as_ref()
+                    .map_or((true, ""), |item| (false, item.name.as_str()))
+            });
+        }
+        slots
     }
 }
 
 impl Scene for BackpackScene {
-    fn pack_feedback(&mut self, feedback: crate::game::trade::PackFeedback) {
-        let msg = feedback.message;
-        let inventory = feedback.inventory;
-        self.feedback = Some(msg);
-        self.inventory = inventory;
-    }
-    fn on_resize(&mut self, w: usize, h: usize) {
-        self.term_cols = w;
-        self.term_rows = h / 2;
+    fn pack_feedback(&mut self, feedback: PackFeedback) {
+        self.feedback = Some(feedback.message);
+        self.inventory = feedback.inventory;
+        self.selected = self
+            .selected
+            .min(self.displayed_slots().len().saturating_sub(1));
     }
 
-    fn update(
-        &mut self,
-        _dt: f32,
-        input: &InputState,
-        _bank: &SpriteBank,
-    ) -> SceneTransition {
-        if input.just_pressed(VirtualKey::Escape) || input.action_pressed(crate::game::settings::Action::Backpack) {
+    fn set_user_settings(&mut self, settings: &crate::game::settings::UserSettings) {
+        self.reduced_motion = settings.accessibility.reduced_motion;
+    }
+
+    fn on_resize(&mut self, w: usize, h: usize) {
+        self.viewport = (w, h / 2);
+    }
+
+    fn update(&mut self, dt: f32, input: &InputState, _bank: &SpriteBank) -> SceneTransition {
+        if !self.reduced_motion {
+            self.time += dt;
+        }
+        if input.just_pressed(VirtualKey::Escape)
+            || input.action_pressed(crate::game::settings::Action::Backpack)
+        {
             return SceneTransition::Pop;
         }
-
-        // F5 debug hotkey: add items
         if input.just_pressed(VirtualKey::F5) {
-            return SceneTransition::Pack(crate::game::trade::PackAction::DebugItems);
+            return SceneTransition::Pack(PackAction::DebugItems);
+        }
+        let panel = panel(self.viewport.0, self.viewport.1);
+        let (x, y) = (input.mouse_cell.0 as i32, input.mouse_cell.1 as i32);
+        let clicked = input.mouse_left_just_pressed;
+        if let Some(filter) =
+            (0..FILTERS.len()).find(|&index| clicked && filter_button(panel, index).contains(x, y))
+        {
+            self.filter = filter;
+            self.selected = 0;
+        } else if input.just_pressed(VirtualKey::Tab) {
+            self.filter = (self.filter + 1) % FILTERS.len();
+            self.selected = 0;
+        }
+        if input.just_pressed(VirtualKey::Char('q'))
+            || (clicked && Rect::new(panel.x + 60, panel.y + 2, 21, 1).contains(x, y))
+        {
+            self.sort = !self.sort;
+            self.selected = 0;
         }
 
-        // Grid navigation: 5 columns x 4 rows
-        let col = self.selected_slot % 5;
-        let row = self.selected_slot / 5;
-
-        if (input.just_pressed(VirtualKey::A) || input.just_pressed(VirtualKey::Left)) && col > 0 {
-            self.selected_slot -= 1;
-        }
-        if (input.just_pressed(VirtualKey::D) || input.just_pressed(VirtualKey::Right)) && col < 4 {
-            self.selected_slot += 1;
-        }
-        if (input.just_pressed(VirtualKey::W) || input.just_pressed(VirtualKey::Up)) && row > 0 {
-            self.selected_slot -= 5;
-        }
-        if (input.just_pressed(VirtualKey::S) || input.just_pressed(VirtualKey::Down)) && row < 3 {
-            self.selected_slot += 5;
-        }
-
-        // Mouse hover / click on grid slots
-        let pw = (self.term_cols.saturating_sub(10)).min(94);
-        let ph = (self.term_rows.saturating_sub(6)).min(26);
-        let px = (self.term_cols.saturating_sub(pw)) / 2;
-        let py = (self.term_rows.saturating_sub(ph)) / 2;
-
-        let grid_ox = px + 4;
-        let grid_oy = py + 4;
-        let slot_w = 9;
-        let slot_h = 3;
-
-        for r in 0..4 {
-            for c in 0..5 {
-                let sx = grid_ox + c * (slot_w + 1);
-                let sy = grid_oy + r * (slot_h + 1);
-                if input.mouse_cell.0 >= sx
-                    && input.mouse_cell.0 < sx + slot_w
-                    && input.mouse_cell.1 >= sy
-                    && input.mouse_cell.1 < sy + slot_h
-                    && (input.mouse_moved || input.mouse_left_just_pressed)
-                {
-                    self.selected_slot = r * 5 + c;
-                }
+        let slots = self.displayed_slots();
+        let navigation = [
+            (
+                VirtualKey::Left,
+                VirtualKey::A,
+                self.selected
+                    .checked_sub(1)
+                    .filter(|_| !self.selected.is_multiple_of(COLS)),
+            ),
+            (
+                VirtualKey::Right,
+                VirtualKey::D,
+                (self.selected % COLS < COLS - 1).then_some(self.selected + 1),
+            ),
+            (
+                VirtualKey::Up,
+                VirtualKey::W,
+                self.selected.checked_sub(COLS),
+            ),
+            (VirtualKey::Down, VirtualKey::S, Some(self.selected + COLS)),
+        ];
+        for (arrow, letter, next) in navigation {
+            if (input.just_pressed(arrow) || input.just_pressed(letter))
+                && let Some(next) = next.filter(|&index| index < slots.len())
+            {
+                self.selected = next;
             }
         }
-
-        if input.just_pressed(VirtualKey::Enter) {
-            return SceneTransition::Pack(crate::game::trade::PackAction::Use(self.selected_slot));
+        if (input.mouse_moved || clicked)
+            && let Some(index) = (0..slots.len()).find(|&index| slot(panel, index).contains(x, y))
+        {
+            self.selected = index;
+        }
+        let use_rect = Rect::new(panel.x + 59, panel.bottom() - 3, 17, 1);
+        if (input.just_pressed(VirtualKey::Enter) || (clicked && use_rect.contains(x, y)))
+            && let Some(&index) = slots.get(self.selected)
+        {
+            return SceneTransition::Pack(PackAction::Use(index));
         }
         SceneTransition::None
     }
 
-    fn render(&self, _fb: &mut Framebuffer, ui: &mut UiCanvas, _bank: &SpriteBank) {
-        let pw = (ui.cols.saturating_sub(10)).min(94);
-        let ph = (ui.rows.saturating_sub(6)).min(26);
-        let px = (ui.cols.saturating_sub(pw)) / 2;
-        let py = (ui.rows.saturating_sub(ph)) / 2;
+    fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, bank: &SpriteBank) {
+        ui.clear();
+        PostProcessor::apply_fade(fb, Color::BLACK, 0.55);
+        let panel = panel(ui.cols, ui.rows);
+        let style = PanelStyle::double();
+        let bg = style.bg_color;
+        ui.draw_panel(panel, "Adventurer's pack", style);
+        for (index, label) in FILTERS.into_iter().enumerate() {
+            button(
+                ui,
+                filter_button(panel, index),
+                label,
+                self.filter == index,
+                true,
+            );
+        }
+        button(
+            ui,
+            Rect::new(panel.x + 60, panel.y + 2, 21, 1),
+            if self.sort {
+                "Sort by name"
+            } else {
+                "Sort by slot"
+            },
+            self.sort,
+            true,
+        );
 
-        let panel_rect = Rect::new(px as i32, py as i32, pw as i32, ph as i32);
-        ui.draw_panel(panel_rect, "ADVENTURER'S PACK & EQUIPMENT", PanelStyle::double());
-
-        let bg = Some(Color::rgb(14, 16, 22));
-
-        // 1. Left Section: 5x4 Grid Inventory
-        let grid_ox = px + 4;
-        let grid_oy = py + 3;
-        let slot_w = 9;
-        let slot_h = 3;
-
-        ui.print_bold(grid_ox, grid_oy - 1, "INVENTORY POUCH (5x4)", Palette::TEXT_GOLD, bg);
-
-        for r in 0..4 {
-            for c in 0..5 {
-                let slot_idx = r * 5 + c;
-                let sx = grid_ox + c * (slot_w + 1);
-                let sy = grid_oy + r * (slot_h + 1);
-                let is_sel = slot_idx == self.selected_slot;
-
-                let slot_rect = Rect::new(sx as i32, sy as i32, slot_w as i32, slot_h as i32);
-                let border_col = if is_sel {
-                    Palette::TEXT_GOLD
-                } else {
-                    Color::rgb(45, 48, 62)
-                };
-
-                let style = PanelStyle {
-                    border: if is_sel { crate::ui::canvas::BorderKind::Double } else { crate::ui::canvas::BorderKind::Single },
-                    border_color: border_col,
-                    title_color: border_col,
+        let slots = self.displayed_slots();
+        for (visible, &index) in slots.iter().enumerate() {
+            let rect = slot(panel, visible);
+            let focused = visible == self.selected;
+            let border = if focused {
+                Palette::GOLD_TRIM
+            } else {
+                Color::rgb(48, 48, 58)
+            };
+            let item = self.inventory.slots[index].as_ref();
+            ui.draw_panel(
+                rect,
+                "",
+                PanelStyle {
+                    border: BorderKind::Single,
+                    border_color: border,
+                    title_color: border,
                     bg_color: bg,
+                },
+            );
+            if let Some(item) = item {
+                let icon = crate::assets::portraits::pack_icon(&item.category);
+                let ink = item.rarity.color();
+                let backing = bg.unwrap_or(Color::BLACK);
+                ui.clear_rect(Rect::new(rect.x + 1, rect.y + 1, 3, 2));
+                let sample = |x: usize, y: usize| match icon.get(y).map(|row| row.as_bytes()[x]) {
+                    Some(b'+') => ink.lerp(Color::WHITE, 0.42),
+                    Some(b'#') => ink.scale(0.85),
+                    _ => backing,
                 };
-                ui.draw_panel(slot_rect, "", style);
-
-                // Slot item content
-                if let Some(item) = &self.inventory.slots[slot_idx] {
-                    let abbr: String = item.name.chars().take(6).collect();
-                    ui.print(sx + 1, sy + 1, &abbr, item.rarity.color(), bg);
-                    let count_str = format!("x{}", item.count);
-                    ui.print(sx + slot_w.saturating_sub(count_str.len() + 1), sy + slot_h - 2, &count_str, Palette::TEXT_MUTED, bg);
+                for row in 0..4 {
+                    for col in 0..3 {
+                        let (x, y) = (col * 2, row * 2);
+                        fb.set_overlay_quad(
+                            rect.x + 1 + col as i32,
+                            (rect.y + 1) * 2 + row as i32,
+                            [
+                                sample(x, y),
+                                sample(x + 1, y),
+                                sample(x, y + 1),
+                                sample(x + 1, y + 1),
+                            ],
+                        );
+                    }
                 }
+                ui.print_bold(
+                    (rect.x + 5) as usize,
+                    (rect.y + 2) as usize,
+                    &truncate_ellipsis(&format!("×{}", item.count), 4),
+                    ink,
+                    bg,
+                );
             }
         }
-
-        // Vertical divider
-        let div_x = grid_ox + 5 * (slot_w + 1) + 2;
-        for r in (py + 2)..(py + ph - 2) {
-            ui.print(div_x, r, "│", Color::rgb(40, 44, 56), bg);
+        if slots.is_empty() {
+            ui.print(
+                (panel.x + 4) as usize,
+                (panel.y + 7) as usize,
+                "No items in this category",
+                Palette::TEXT_MUTED,
+                bg,
+            );
         }
 
-        // 2. Right Section: Equipment Paper-Doll & Selected Item Tooltip
-        let right_ox = div_x + 3;
-        let right_w = (px + pw).saturating_sub(right_ox + 3);
-
-        ui.print_bold(right_ox, py + 2, "PAPER-DOLL EQUIPMENT", Palette::TEXT_GOLD, bg);
-
-        let save = SaveData::load();
-        let class_name = if let Some(c) = save.chosen_class { c.display_name() } else { "Adventurer" };
-
-        let equip_slots = [
-            ("HEAD", format!("{} Hood", class_name)),
-            ("TORSO", format!("{} Tunic", class_name)),
-            ("CAPE", "Traveler Cloak".to_string()),
-            ("MAIN", format!("{} Armament", class_name)),
-            ("OFF", "Buckler / Focus".to_string()),
-            ("ACC", "Bone Charm".to_string()),
-        ];
-
-        for (i, (slot_name, item_name)) in equip_slots.iter().enumerate() {
-            let ey = py + 4 + i * 2;
-            ui.print(right_ox, ey, &format!("[{:<4}]", slot_name), Palette::TEXT_MUTED, bg);
-            ui.print_bold(right_ox + 7, ey, item_name, Palette::TEXT_BRIGHT, bg);
-        }
-
-        let forge=&self.inventory.forge;
-        ui.print(right_ox,py+15,&format!("Power +{}  Guard +{}  Gear {}%",forge.power,forge.guard,100u8.saturating_sub(forge.wear)),Palette::TEXT_GOLD,bg);
-
-        // Horizontal line before tooltip
-        let tip_y = py + 17;
-        for c in right_ox..(right_ox + right_w) {
-            ui.print(c, tip_y - 1, "─", Color::rgb(40, 44, 56), bg);
-        }
-
-        // 3. Selected Item Tooltip
-        if let Some(item) = &self.inventory.slots[self.selected_slot] {
-            ui.print_bold(right_ox, tip_y, &format!("{} (x{})", item.name, item.count), item.rarity.color(), bg);
-            ui.print(right_ox, tip_y + 1, &format!("Category: {}", item.category), Palette::TEXT_MUTED, bg);
-
-            let desc_lines = word_wrap(&item.description, right_w);
-            for (idx, line) in desc_lines.iter().enumerate() {
-                if tip_y + 2 + idx < py + ph - 1 {
-                    ui.print(right_ox, tip_y + 2 + idx, line, Palette::TEXT_NORMAL, bg);
-                }
+        let right = panel.x as usize + 59;
+        let y = panel.y as usize;
+        let width = panel.right() as usize - right - 3;
+        let class = self.class.as_ref();
+        let preview = Rect::new(panel.right() - 18, panel.y + 5, 15, 9);
+        ui.print_bold(right, y + 5, "EQUIPMENT", Palette::TEXT_GOLD, bg);
+        if let Some(class) = class {
+            ui.print_bold(right, y + 7, &class.name, class.accent_color(), bg);
+            for (i, name) in [&class.weapon_name, &class.offhand_name]
+                .into_iter()
+                .enumerate()
+            {
+                ui.print(
+                    right,
+                    y + 9 + i * 2,
+                    &truncate_ellipsis(name, width - 17),
+                    Palette::TEXT_BRIGHT,
+                    bg,
+                );
+            }
+            if let Some(art) = bank.mantles.get(class.kind()) {
+                let frame = art.timed(Direction4::SouthEast, MantlePose::Idle, self.time);
+                portrait(fb, ui, preview, &frame.preview, class.accent_color());
             }
         } else {
-            ui.print(right_ox, tip_y, "Empty Inventory Slot", Palette::TEXT_DARK, bg);
+            ui.print(right, y + 8, "No mantle equipped", Palette::TEXT_MUTED, bg);
         }
-
-        // Footer instructions
-        ui.print_centered(
-            py + ph + 1,
-            self.feedback
-                .unwrap_or("[WASD/Hover] Select  |  [Enter] Use  |  [B / ESC] Close"),
-            Palette::TEXT_MUTED,
-            None,
+        let forge = self.inventory.forge;
+        ui.print(
+            right,
+            y + 14,
+            &format!(
+                "Power +{}   Guard +{}   Gear {}%",
+                forge.power,
+                forge.guard,
+                forge.durability()
+            ),
+            Palette::TEXT_GOLD,
+            bg,
         );
+
+        let item = slots
+            .get(self.selected)
+            .and_then(|&index| self.inventory.slots[index].as_ref());
+        if let Some(item) = item {
+            ui.print_bold(
+                right,
+                y + 16,
+                &truncate_ellipsis(&format!("{} ×{}", item.name, item.count), width),
+                item.rarity.color(),
+                bg,
+            );
+            ui.print(
+                right,
+                y + 17,
+                &truncate_ellipsis(&format!("{:?} · {}", item.rarity, item.category), width),
+                Palette::TEXT_MUTED,
+                bg,
+            );
+            for (i, line) in word_wrap(&item.description, width)
+                .iter()
+                .take(5)
+                .enumerate()
+            {
+                ui.print(right, y + 19 + i, line, Palette::TEXT_NORMAL, bg);
+            }
+        } else {
+            ui.print(
+                right,
+                y + 16,
+                "Empty inventory slot",
+                Palette::TEXT_MUTED,
+                bg,
+            );
+        }
+        button(
+            ui,
+            Rect::new(right as i32, panel.bottom() - 3, 17, 1),
+            "Use item",
+            false,
+            item.is_some(),
+        );
+        crate::ui::widgets::footer(
+            ui,
+            panel.bottom() as usize + 1,
+            self.feedback
+                .unwrap_or("[Tab] Filter   [Q] Sort   [Arrows] Select   [Enter] Use   [Esc] Close"),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::inventory::{Item, ItemRarity};
+
+    #[test]
+    fn sorting_and_filtering_keep_transaction_slot_indices() {
+        let item = |name: &str, category: &str| Item {
+            name: name.into(),
+            count: 1,
+            rarity: ItemRarity::Common,
+            description: String::new(),
+            category: category.into(),
+        };
+        let mut inventory = Inventory::new();
+        inventory.slots.fill(None);
+        inventory.slots[3] = Some(item("Zinc", "Material"));
+        inventory.slots[12] = Some(item("Antidote", "Consumable"));
+        inventory.slots[17] = Some(item("Tonic", "Consumable"));
+        let bank = SpriteBank::build();
+        let mut scene = BackpackScene::with_class(inventory, Some(ClassKind::Knight));
+        let mut press = |key| {
+            let mut input = InputState::new();
+            input.press_key_for_test(key);
+            scene.update(0.0, &input, &bank)
+        };
+        press(VirtualKey::Char('q'));
+        assert!(matches!(
+            press(VirtualKey::Enter),
+            SceneTransition::Pack(PackAction::Use(12))
+        ));
+        press(VirtualKey::Tab);
+        press(VirtualKey::Right);
+        assert!(matches!(
+            press(VirtualKey::Enter),
+            SceneTransition::Pack(PackAction::Use(17))
+        ));
+        press(VirtualKey::Tab);
+        assert!(matches!(
+            press(VirtualKey::Enter),
+            SceneTransition::Pack(PackAction::Use(3))
+        ));
     }
 }

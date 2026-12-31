@@ -295,6 +295,17 @@ impl Framebuffer {
         }
     }
 
+    pub(crate) fn set_overlay_quad(&mut self, x: i32, y: i32, samples: [Color; 4]) {
+        let [tl, tr, bl, br] = samples;
+        self.set_pixel(x, y, midpoint(midpoint(tl, bl), midpoint(tr, br)));
+        if let Some(detail) = self.detail.as_deref_mut().filter(|_| self.detail_ready) {
+            detail.set_pixel(x * 2, y * 2, tl);
+            detail.set_pixel(x * 2 + 1, y * 2, tr);
+            detail.set_pixel(x * 2, y * 2 + 1, bl);
+            detail.set_pixel(x * 2 + 1, y * 2 + 1, br);
+        }
+    }
+
     #[inline]
     pub fn set_pixel_blend(&mut self, x: i32, y: i32, color: Color) {
         if self.in_bounds(x, y) {

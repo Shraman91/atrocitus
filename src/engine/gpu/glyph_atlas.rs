@@ -1,7 +1,4 @@
-//! Procedural monospace bitmap glyph atlas (`16x16` grid of `8x16` cells, `R8Unorm`).
-//! Covers printable ASCII (`0x20..=0x7E`) plus every box-drawing, block-element,
-//! directional arrow, and status symbol used by Atrocitus's `UiCanvas` with zero
-//! external font-file dependencies.
+//! Resident GPU outline-font coverage and original interface symbols.
 
 pub const GLYPH_W: usize = 8;
 pub const GLYPH_H: usize = 16;
@@ -9,6 +6,103 @@ pub const ATLAS_COLS: usize = 16;
 pub const ATLAS_ROWS: usize = 16;
 pub const ATLAS_W: usize = ATLAS_COLS * GLYPH_W;
 pub const ATLAS_H: usize = ATLAS_ROWS * GLYPH_H;
+const FONT_CELL_W: usize = 48;
+const FONT_CELL_H: usize = 80;
+pub const INTERFACE_ATLAS_W: usize = ATLAS_COLS * FONT_CELL_W;
+pub const INTERFACE_ATLAS_H: usize = ATLAS_ROWS * 3 * FONT_CELL_H;
+
+pub fn interface_glyph(ch: char, display: bool) -> u32 {
+    match ch {
+        c if display && c.is_ascii_alphabetic() => 256 + c.to_ascii_uppercase() as u32,
+        '\u{00a0}'..='\u{00ff}' => 512 + ch as u32,
+        '\u{0100}'..='\u{017f}' => 384 + (ch as u32 - 0x100),
+        '\u{0370}'..='\u{03cf}' => 512 + (ch as u32 - 0x370),
+        '\u{0410}'..='\u{044f}' => 608 + (ch as u32 - 0x410),
+        'Ё' => 348,
+        'ё' => 349,
+        _ => lookup_glyph(ch),
+    }
+}
+
+pub fn build_interface_atlas() -> Vec<u8> {
+    use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
+
+    let body = FontRef::try_from_slice(include_bytes!(
+        "../../../assets/fonts/IBMPlexMono-Medium.ttf"
+    ))
+    .expect("embedded interface font");
+    let display = FontRef::try_from_slice(include_bytes!("../../../assets/fonts/Cinzel.ttf"))
+        .expect("embedded display font");
+    let mut atlas = vec![0; INTERFACE_ATLAS_W * INTERFACE_ATLAS_H];
+    let symbols = build_glyph_atlas();
+
+    let mut raster = |ch: char, slot: usize, font: &FontRef<'_>, size: f32| -> bool {
+        let scaled = font.as_scaled(PxScale::from(size));
+        let id = scaled.glyph_id(ch);
+        if id.0 == 0 {
+            return false;
+        }
+        let position = point((FONT_CELL_W as f32 - scaled.h_advance(id)) * 0.5, 65.0);
+        if let Some(glyph) = font.outline_glyph(id.with_scale_and_position(size, position)) {
+            let bounds = glyph.px_bounds();
+            let ox = (slot % ATLAS_COLS) * FONT_CELL_W;
+            let oy = (slot / ATLAS_COLS) * FONT_CELL_H;
+            glyph.draw(|x, y, coverage| {
+                let x = bounds.min.x as i32 + x as i32;
+                let y = bounds.min.y as i32 + y as i32;
+                if (1..FONT_CELL_W as i32 - 1).contains(&x)
+                    && (1..FONT_CELL_H as i32 - 1).contains(&y)
+                {
+                    atlas[(oy + y as usize) * INTERFACE_ATLAS_W + ox + x as usize] =
+                        (coverage * 255.0).round() as u8;
+                }
+            });
+        }
+        true
+    };
+    for ch in ' '..='~' {
+        raster(ch, ch as usize, &body, 98.0);
+    }
+    for ch in 'A'..='Z' {
+        raster(ch, 256 + ch as usize, &display, 76.0);
+    }
+    let mut missing = Vec::new();
+    for ch in ('\u{00a0}'..='\u{017f}')
+        .chain('\u{0370}'..='\u{03cf}')
+        .chain('\u{0410}'..='\u{044f}')
+        .chain(['Ё', 'ё'])
+        .chain(EXTRA_GLYPHS.iter().copied().take(10))
+    {
+        let slot = interface_glyph(ch, false) as usize;
+        if !raster(ch, slot, &body, 98.0) {
+            missing.push(slot);
+        }
+    }
+    for slot in missing {
+        for y in 0..FONT_CELL_H {
+            let source = (y + usize::from(b'?' / 16) * FONT_CELL_H) * INTERFACE_ATLAS_W
+                + usize::from(b'?' % 16) * FONT_CELL_W;
+            let dest = (y + (slot / ATLAS_COLS) * FONT_CELL_H) * INTERFACE_ATLAS_W
+                + (slot % ATLAS_COLS) * FONT_CELL_W;
+            atlas.copy_within(source..source + FONT_CELL_W, dest);
+        }
+    }
+    for (i, _) in EXTRA_GLYPHS.iter().enumerate().skip(10) {
+        let slot = 128 + i;
+        for y in 0..FONT_CELL_H {
+            for x in 0..FONT_CELL_W {
+                let source = ((slot / ATLAS_COLS) * GLYPH_H + y * GLYPH_H / FONT_CELL_H) * ATLAS_W
+                    + (slot % ATLAS_COLS) * GLYPH_W
+                    + x * GLYPH_W / FONT_CELL_W;
+                let dest = ((slot / ATLAS_COLS) * FONT_CELL_H + y) * INTERFACE_ATLAS_W
+                    + (slot % ATLAS_COLS) * FONT_CELL_W
+                    + x;
+                atlas[dest] = symbols[source];
+            }
+        }
+    }
+    atlas
+}
 
 /// Compact 5x7 uppercase/lowercase/digit/punctuation glyph bitmaps (LSB = rightmost bit of 5).
 const ASCII_5X7: [[u8; 7]; 95] = [

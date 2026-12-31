@@ -171,7 +171,11 @@ impl GpuApp {
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let fx = self.quality.post_process_config();
+        let fx = self
+            .scene_mgr
+            .user_settings()
+            .graphics
+            .apply(self.quality.post_process_config());
         let crt = if self.opts.crt { 0.45 } else { 0.0 };
         let distortion = if self.scene_mgr.user_settings().accessibility.reduced_motion {
             0.0

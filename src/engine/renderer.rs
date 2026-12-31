@@ -1,7 +1,9 @@
 use super::color::Color;
 use super::framebuffer::Framebuffer;
 use crate::ui::UiCanvas;
+use crate::ui::canvas::Paint;
 use std::io::{self, BufWriter, Write, stdout};
+use unicode_width::UnicodeWidthChar;
 
 /// Subcell glyph strategy used for framebuffer cells (never affects `UiCanvas` text).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -396,13 +398,17 @@ fn encode_diff_frame(
         let cell_row_offset = row * max_cols;
         let top_fb_offset = top_y * fb.width;
         let bot_fb_offset = bot_y * fb.width;
+        let mut continuation = false;
 
         for col in 0..cols {
             let cell_idx = cell_row_offset + col;
 
             if let Some(ui_cell) = ui.get_cell(col as i32, row as i32) {
                 let bg = match ui_cell.bg {
-                    Some(custom_bg) => custom_bg,
+                    Some(custom_bg) if custom_bg.a == 255 => custom_bg,
+                    Some(custom_bg) => custom_bg.blend_over(
+                        fb.pixels[top_fb_offset + col].lerp(fb.pixels[bot_fb_offset + col], 0.5),
+                    ),
                     None => {
                         let top_px = fb.pixels[top_fb_offset + col];
                         let bot_px = fb.pixels[bot_fb_offset + col];
@@ -410,8 +416,20 @@ fn encode_diff_frame(
                     }
                 };
 
+                let ch = if continuation {
+                    continuation = false;
+                    '\0'
+                } else if !ui_cell.ch.is_ascii() && ui_cell.ch.width() == Some(2) {
+                    continuation = col + 1 < cols
+                        && ui
+                            .get_cell(col as i32 + 1, row as i32)
+                            .is_some_and(|tail| tail.paint == Paint::Continuation);
+                    if continuation { ui_cell.ch } else { '◇' }
+                } else {
+                    ui_cell.ch
+                };
                 curr_cells[cell_idx] = Cell {
-                    ch: ui_cell.ch,
+                    ch,
                     fg: ui_cell.fg,
                     bg,
                     bold: ui_cell.bold,
@@ -495,6 +513,9 @@ fn encode_diff_frame(
         for col in start_col..=last_dirty {
             let idx = row_offset + col;
             let cell = curr_cells[idx];
+            if cell.ch == '\0' {
+                continue;
+            }
             if !*force_full_redraw && cell == prev_cells[idx] {
                 continue;
             }
@@ -558,7 +579,11 @@ fn encode_diff_frame(
             }
 
             push_char_utf8(ansi_buf, cell.ch);
-            cursor_col += 1;
+            cursor_col += if col + 1 < cols && curr_cells[idx + 1].ch == '\0' {
+                2
+            } else {
+                1
+            };
         }
     }
 
@@ -588,6 +613,23 @@ fn encode_diff_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_wide_glyph_reserves_columns_and_clears_its_tail_on_replacement() {
+        let fb = Framebuffer::new(6, 2);
+        let mut ui = UiCanvas::new(6, 1);
+        let mut renderer = DiffRenderer::new(6, 1);
+        let mut bytes = Vec::new();
+        ui.print(1, 0, "火!", Color::WHITE, Some(Color::BLACK));
+        renderer.encode_to(&fb, &ui, &mut bytes).unwrap();
+        let printed = String::from_utf8(bytes.clone()).unwrap();
+        assert!(printed.contains("火!"));
+        ui.clear();
+        ui.print(1, 0, "ab!", Color::WHITE, Some(Color::BLACK));
+        bytes.clear();
+        renderer.encode_to(&fb, &ui, &mut bytes).unwrap();
+        assert!(String::from_utf8(bytes).unwrap().contains("ab"));
+    }
 
     #[test]
     fn quadrant_cell_preserves_vertical_and_diagonal_edges() {

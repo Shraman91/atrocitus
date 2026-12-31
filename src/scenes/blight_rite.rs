@@ -127,6 +127,7 @@ impl Scene for BlightRiteScene {
                 prompt: "[↑/↓] Choose   [Enter] Confirm   [Esc] Leave",
                 time: self.time,
                 border: BorderKind::Double,
+                portrait: false,
             },
         );
 

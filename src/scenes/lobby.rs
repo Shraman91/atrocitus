@@ -4,7 +4,7 @@ use super::blacksmith::BlacksmithScene;
 use super::dialogue::DialogueScene;
 use super::forest::ForestScene;
 use super::gallery::GalleryScene;
-use super::map::MapScene;
+use super::map::{MapScene, WorldChart};
 use super::progression::ProgressionScene;
 use super::settings::SettingsScene;
 use super::spellbook::SpellbookScene;
@@ -38,7 +38,6 @@ use crate::game::trade::PackFeedback;
 use crate::game::world::{ForestPartId, World};
 use crate::game::world_graph::{ASHEN_COLOSSEUM, WorldGraph, WorldState};
 use crate::ui::canvas::PanelStyle;
-use crate::ui::layout::Rect;
 use crate::ui::UiCanvas;
 
 #[cfg(feature = "gpu")]
@@ -80,6 +79,7 @@ pub struct LobbyScene {
     area_banner_timer: f32,
     controls_hint_timer: f32,
     show_controls: bool,
+    hints_preference: bool,
     show_debug: bool,
     is_paused: bool,
     pause_selected: usize,
@@ -198,6 +198,7 @@ impl LobbyScene {
             area_banner_timer: 5.0,
             controls_hint_timer: 9.0,
             show_controls: true,
+            hints_preference: true,
             show_debug: false,
             is_paused: false,
             pause_selected: 0,
@@ -228,6 +229,10 @@ impl Scene for LobbyScene {
     fn set_user_settings(&mut self, settings: &UserSettings) {
         self.player.set_accessibility(settings.accessibility);
         self.bindings.clone_from(&settings.bindings);
+        if self.hints_preference != settings.assistance.control_hints {
+            self.hints_preference = settings.assistance.control_hints;
+            self.show_controls = self.hints_preference;
+        }
     }
 
     fn corruption_intensity(&self) -> Option<f32> {
@@ -358,6 +363,12 @@ impl Scene for LobbyScene {
             self.world.height as f32 * 0.5 - self.world.height as f32 * 0.38 + 24.0,
         );
         if !self.is_paused && input.action_pressed(Action::Map) {
+            let chart = WorldChart::new(
+                &self.world_graph,
+                &self.world_state,
+                self.player.corruption(),
+                ASHEN_COLOSSEUM,
+            );
             return SceneTransition::Push(Box::new(MapScene::new(
                 "THE ASHEN COLOSSEUM - MAP".to_string(),
                 self.map_grid.clone(),
@@ -372,12 +383,15 @@ impl Scene for LobbyScene {
                     ("W", (self.witch.x, self.witch.y), Color::rgb(190, 80, 245)),
                 ],
                 (self.world.width as f32, self.world.height as f32),
-            )));
+            ).with_world_chart(chart)));
         }
 
         // Open Backpack hotkey (B)
         if !self.is_paused && input.action_pressed(Action::Backpack) {
-            return SceneTransition::Push(Box::new(BackpackScene::new(self.inventory.clone())));
+            return SceneTransition::Push(Box::new(BackpackScene::with_class(
+                self.inventory.clone(),
+                self.player.equipped_class,
+            )));
         }
 
         // Toggle Controls hint (F1 / H)
@@ -409,7 +423,19 @@ impl Scene for LobbyScene {
                     self.pause_selected = 0;
                 }
             }
-            if input.just_pressed(VirtualKey::Enter) || input.just_pressed(VirtualKey::Space) {
+            let hovered = crate::ui::widgets::pause_hover(
+                input,
+                self.camera.screen_w as usize,
+                self.camera.screen_h as usize / 2,
+                PAUSE_ITEMS.len(),
+            );
+            if let Some(index) = hovered {
+                self.pause_selected = index;
+            }
+            if input.just_pressed(VirtualKey::Enter)
+                || input.just_pressed(VirtualKey::Space)
+                || (input.mouse_left_just_pressed && hovered.is_some())
+            {
                 match self.pause_selected {
                     0 => self.is_paused = false,
                     1 => return SceneTransition::Push(Box::new(ProgressionScene::new(&self.player))),
@@ -611,7 +637,7 @@ impl Scene for LobbyScene {
         if self.witch.is_player_in_range(self.player.x, self.player.y)
             && (pressed_talk || (clicked && self.witch.is_mouse_hovered(mx, my)))
         {
-            return SceneTransition::Push(Box::new(WitchShopScene::new()));
+            return SceneTransition::Push(Box::new(WitchShopScene::with_souls(self.player.souls)));
         }
 
         // Gate of Trials interaction (Transitions to Dilapidated Forest Area)
@@ -1028,6 +1054,8 @@ impl LobbyScene {
         let hud_bg = super::combat_hud::PLATE;
         super::combat_hud::draw_player(ui, &self.player, &key(Action::TogglePace));
         super::combat_hud::draw_durability(ui, self.inventory.forge);
+        super::combat_hud::draw_loadout(ui, &self.player, &self.inventory);
+        super::combat_hud::draw_region(ui, "Ashen Colosseum");
 
         // Retrieved Souls Banner
         if self.retrieved_souls_banner_timer > 0.0 {
@@ -1040,7 +1068,7 @@ impl LobbyScene {
         }
 
         // Controls Hint Box (Bottom-Left 2-cell margin)
-        if self.show_controls || self.controls_hint_timer > 0.0 {
+        if self.show_controls || (self.hints_preference && self.controls_hint_timer > 0.0) {
             let base_r = ui.rows.saturating_sub(4);
             let move_hint = match self.player.equipped_class {
                 Some(ClassKind::Knight) => "[LMB] 3-Hit Combo [Low/Mid/↑High]   [RMB] Frontal Shield Block",
@@ -1069,31 +1097,17 @@ impl LobbyScene {
 
         // Pause Menu Overlay
         if self.is_paused {
-            let pw = 36;
-            let ph = 13;
-            let px = (ui.cols.saturating_sub(pw)) / 2;
-            let py = (ui.rows.saturating_sub(ph)) / 2;
-
-            let pause_rect = Rect::new(px as i32, py as i32, pw as i32, ph as i32);
-            ui.draw_panel(pause_rect, "PAUSED", PanelStyle::double());
-
-            let panel_bg = Some(Color::rgb(14, 16, 22));
-
+            use crate::ui::widgets::{button, pause_button, pause_panel};
+            let rect = pause_panel(ui.cols, ui.rows, PAUSE_ITEMS.len());
+            ui.draw_panel(rect, "Paused", PanelStyle::double());
             for (i, &item) in PAUSE_ITEMS.iter().enumerate() {
-                let row = py + 2 + i * 2;
-                let is_sel = i == self.pause_selected;
-                let (prefix, suffix, color, bold) = if is_sel {
-                    ("▶ ", " ◀", Palette::TEXT_GOLD, true)
-                } else {
-                    ("  ", "  ", Palette::TEXT_NORMAL, false)
-                };
-                let full = format!("{}{}{}", prefix, item, suffix);
-                let col_x = px + (pw.saturating_sub(crate::ui::text_width(&full))) / 2;
-                if bold {
-                    ui.print_bold(col_x, row, &full, color, panel_bg);
-                } else {
-                    ui.print(col_x, row, &full, color, panel_bg);
-                }
+                button(
+                    ui,
+                    pause_button(rect, i),
+                    item,
+                    i == self.pause_selected,
+                    true,
+                );
             }
         }
         if let Some(error) = &self.save_failure {

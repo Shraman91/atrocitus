@@ -10,7 +10,33 @@ use crate::game::classes::SaveData;
 use crate::game::save::{LoadOutcome, SAVE_SLOT_COUNT, active_slot, select_slot};
 use crate::game::settings::{AccessibilitySettings, UserSettings};
 use crate::ui::UiCanvas;
+use crate::ui::{Rect, widgets::button};
 use rand::RngExt;
+
+fn menu_rect(cols: usize, rows: usize, index: usize) -> Rect {
+    Rect::new(
+        (cols as i32 - 34) / 2,
+        (rows / 2 + 2 + index * 2) as i32,
+        34,
+        1,
+    )
+}
+
+fn ruined_skyline(x: f32, height: f32, phase: f32) -> (i32, bool) {
+    let band = ((x + phase) * 0.083).floor();
+    let position = ((x + phase) * 0.083).rem_euclid(1.0);
+    let width = 0.17 + (band * 7.71).sin().abs() * 0.08;
+    let offset = (position - 0.5).abs();
+    let tower = offset < width;
+    let spire = (1.0 - offset / width).max(0.0);
+    let crest = height - (band * 2.44).sin().abs() * 8.0;
+    let top = if tower {
+        crest - 8.0 - spire * spire * 10.0
+    } else {
+        height + 2.0 + (band * 1.39).cos() * 6.0
+    };
+    (top.round() as i32, tower && offset < width * 0.28)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TitleState {
@@ -165,10 +191,11 @@ impl Scene for TitleScene {
                 }
 
                 // Mouse Navigation
-                let start_row = self.term_rows / 2 + 2;
                 for i in 0..4 {
-                    let item_row = start_row + i * 2;
-                    if input.mouse_cell.1 == item_row && (input.mouse_moved || input.mouse_left_just_pressed) {
+                    let target = menu_rect(self.term_cols, self.term_rows, i);
+                    if target.contains(input.mouse_cell.0 as i32, input.mouse_cell.1 as i32)
+                        && (input.mouse_moved || input.mouse_left_just_pressed)
+                    {
                         self.selected_item = i;
                         if input.mouse_left_just_pressed {
                             return self.activate();
@@ -201,24 +228,58 @@ impl Scene for TitleScene {
         // Deep background gradient
         fb.draw_gradient_v(0, 0, fb.width as i32, fb.height as i32, Palette::VOID_BLACK, Palette::DEEP_NIGHT);
 
-        // Distant Spire silhouettes drifting slowly
-        let spire_col1 = Palette::ABYSS;
-        let spire_col2 = Color::rgb(15, 18, 26);
-        let horizon_y = fb.height as i32 - 14;
-
+        // Successive silhouettes of a ruined cloister fade into the ash.
         for x in 0..fb.width {
-            let u1 = x as f32 + self.time * 1.5;
-            let peak1 = (u1 * 0.05).sin() * 12.0 + (u1 * 0.12).cos() * 6.0;
-            let sy1 = (horizon_y as f32 - 25.0 + peak1).round() as i32;
-            for y in sy1..horizon_y {
-                fb.set_pixel_blend(x as i32, y, spire_col1);
+            for (scale, level, drift, wall, mullion) in [
+                (
+                    0.78,
+                    0.63,
+                    self.time * 0.6,
+                    Color::rgb(23, 29, 40),
+                    Color::rgb(35, 40, 50),
+                ),
+                (
+                    0.50,
+                    0.79,
+                    25.0 - self.time * 1.3,
+                    Color::rgb(10, 13, 20),
+                    Color::rgb(51, 40, 34),
+                ),
+            ] {
+                let (top, window) =
+                    ruined_skyline(x as f32 * scale, fb.height as f32 * level, drift);
+                for y in top..fb.height as i32 {
+                    let slit = window && y > top + 10 && y < top + 15;
+                    fb.set_pixel(x as i32, y, if slit { mullion } else { wall });
+                }
             }
+        }
 
-            let u2 = x as f32 - self.time * 2.2;
-            let peak2 = (u2 * 0.07).sin() * 8.0 + (u2 * 0.16).cos() * 4.0;
-            let sy2 = (horizon_y as f32 - 14.0 + peak2).round() as i32;
-            for y in sy2..horizon_y {
-                fb.set_pixel_blend(x as i32, y, spire_col2);
+        // Rose-window ribs and parallax fog above the ruins.
+        let center = fb.width as f32 * 0.5;
+        let rose_y = fb.height as f32 * 0.26;
+        let radius = fb.height as f32 * 0.19;
+        for y in 0..fb.height {
+            for x in 0..fb.width {
+                let dx = (x as f32 - center) * 1.23;
+                let dy = y as f32 - rose_y;
+                let r = dx.hypot(dy) / radius;
+                if r < 1.4 {
+                    let angle = dy.atan2(dx);
+                    let petal = 0.51 + 0.29 * (angle * 8.0).cos();
+                    let tracery = (r - 0.91).abs() < 0.038 || (r - petal).abs() < 0.043;
+                    let ink = if tracery {
+                        Color::rgb(57, 61, 68)
+                    } else {
+                        Color::rgb(35, 43, 52)
+                    };
+                    fb.set_pixel_add(x as i32, y as i32, ink.scale((1.0 - r / 1.4).powi(2)));
+                }
+                let mist_y = 0.72 + (x as f32 * 0.053 - self.time * 0.5).sin() * 0.055;
+                let mist = (1.0 - (y as f32 / fb.height as f32 - mist_y).abs() * 8.8).max(0.0);
+                if mist > 0.0 {
+                    fb.set_pixel_add(x as i32, y as i32, Color::rgb(10, 13, 17).scale(mist));
+                }
             }
         }
 
@@ -247,9 +308,7 @@ impl Scene for TitleScene {
         let gold_glow = Palette::GOLD_TRIM.scale(glow);
         let logo_start_row = (ui.rows / 2).saturating_sub(8);
 
-        for (idx, line) in logo_lines.iter().enumerate() {
-            ui.print_centered(logo_start_row + idx, line, gold_glow, None);
-        }
+        ui.wordmark(logo_start_row, "ATROCITUS", &logo_lines, gold_glow);
 
         ui.print_centered(
             logo_start_row + 4,
@@ -275,35 +334,23 @@ impl Scene for TitleScene {
             }
             TitleState::Menu => {
                 let menu_items = [
-                    ("NEW GAME", true),
-                    ("CONTINUE", has_save),
-                    ("SETTINGS", true),
-                    ("QUIT", true),
+                    ("New game", true),
+                    ("Continue", has_save),
+                    ("Settings", true),
+                    ("Quit", true),
                 ];
 
                 let start_row = ui.rows / 2 + 2;
                 let status = if has_save { "Journey saved" } else if self.unreadable_save { "Unreadable save" } else { "Empty" };
                 ui.print_centered(start_row - 2, &format!("[← / →]  Slot {} of {SAVE_SLOT_COUNT}  ·  {status}", active_slot() + 1), Palette::TEXT_GOLD, None);
                 for (i, &(label, enabled)) in menu_items.iter().enumerate() {
-                    let row = start_row + i * 2;
-                    let is_selected = i == self.selected_item;
-
-                    let (prefix, suffix, color, bold) = if is_selected {
-                        let select_glow = ((self.time * 6.0).sin() * 0.2 + 0.8).clamp(0.0, 1.0);
-                        ("▶ ", " ◀", Palette::TEXT_GOLD.scale(select_glow), true)
-                    } else if !enabled {
-                        ("  ", "  ", Palette::TEXT_DARK, false)
-                    } else {
-                        ("  ", "  ", Palette::TEXT_NORMAL, false)
-                    };
-
-                    let full_label = format!("{}{}{}", prefix, label, suffix);
-                    let col = (ui.cols.saturating_sub(crate::ui::text_width(&full_label))) / 2;
-                    if bold {
-                        ui.print_bold(col, row, &full_label, color, None);
-                    } else {
-                        ui.print(col, row, &full_label, color, None);
-                    }
+                    button(
+                        ui,
+                        menu_rect(ui.cols, ui.rows, i),
+                        label,
+                        i == self.selected_item,
+                        enabled,
+                    );
                 }
             }
             TitleState::ConfirmNew => {

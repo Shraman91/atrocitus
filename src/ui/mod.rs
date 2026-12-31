@@ -1,5 +1,6 @@
 pub mod canvas;
 pub mod layout;
+pub(crate) mod widgets;
 
 pub use canvas::{UiCanvas, UiCell};
 pub use layout::{

@@ -103,3 +103,31 @@ To regenerate the regional GPU frames and ANSI streams from the gameplay fixture
 $env:ATROCITUS_ASCENSION_REGION_CAPTURE_DIR = 'target/ascension-region-captures'
 cargo test --features gpu every_existing_region_submits_native_scenery_and_renders_in_terminal -- --nocapture
 ```
+## Phase 7 interface
+
+The current views use the game’s scene render methods on a 1280×720 sRGB GPU target. The fixture supplies the inventory and discovery state. The title shows the active slot in the capture environment. The terminal frames replay the game’s 160×50 ANSI output.
+
+| View | Phase 0 reference | Phase 7 GPU | Phase 7 terminal |
+|---|---|---|---|
+| Title | [Before](ascension-baseline/captures/title-menu.png) | [Title](ascension-phase-7/title.png) | [Terminal](ascension-phase-7/title-terminal.png) |
+| Mantle selection | [Before](ascension-baseline/captures/class-select.png) | [Mantles](ascension-phase-7/classes.png) | [Terminal](ascension-phase-7/classes-terminal.png) |
+| Adventurer’s pack | [Before](ascension-baseline/captures/backpack.png) | [Pack](ascension-phase-7/backpack.png) | [Terminal](ascension-phase-7/backpack-terminal.png) |
+| Area map | [Before](ascension-baseline/captures/map.png) | [Map](ascension-phase-7/map.png) | |
+| World routes | | [Routes](ascension-phase-7/world-routes.png) | |
+| Firekeeper dialogue | [Before](ascension-baseline/captures/firekeeper-dialogue.png) | [Dialogue](ascension-phase-7/dialogue.png) | |
+| Forgemaster | [Before](ascension-baseline/captures/blacksmith.png) | [Forge](ascension-phase-7/forge.png) | |
+| Morgana | [Before](ascension-baseline/captures/witch-shop.png) | [Shop](ascension-phase-7/witch.png) | |
+| Settings | [Before](ascension-baseline/captures/settings.png) | [Settings](ascension-phase-7/settings.png) | |
+
+The capture review checked contrast, body type, headings, shop and inventory labels, and portrait and mantle apertures. The final captures use thicker panel headings and high-contrast control legends over the Colosseum. The title was also rendered at 1920×1080, 2560×1440, and 1920×800. [Ultrawide title](ascension-phase-7/title-1920x800.png)
+
+The optimized terminal release passed Windows ConPTY playback at 120×40, 160×50, and 200×60. Each run opened Settings, visited Graphics and Assistance, continued into Dread Keep, opened the pack and map, paused, and returned to the title. TrueColor output and alternate-screen restoration were observed in all three runs.
+
+The optimized GPU release opened Dread Keep through the title menu’s Continue button using mouse input. The Dread Keep and Gloomwood Deep probes opened and closed the map after resizing, minimizing and restoring, entering fullscreen, and returning to windowed mode. Both returned to their native world pass after each display change. Interactive verification used Windows ConPTY and Windows GPU windows. Per-monitor DPI changes and additional terminal emulators remain open.
+
+To regenerate the GPU frames and terminal streams in PowerShell, run the fixture from the repository root.
+
+```powershell
+$env:ATROCITUS_ASCENSION_UI_CAPTURE_DIR = 'target/ascension-ui-captures'
+cargo test --features gpu interface_draws_real_game_menus_at_native_output_sizes -- --nocapture
+```

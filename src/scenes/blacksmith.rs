@@ -9,7 +9,12 @@ use crate::game::inventory::ForgeState;
 use crate::game::trade::{PackFeedback, RECIPES};
 use crate::ui::canvas::PanelStyle;
 use crate::ui::layout::Rect;
-use crate::ui::UiCanvas;
+use crate::ui::{
+    UiCanvas,
+    widgets::{button, offer, portrait},
+    truncate_ellipsis,
+};
+use crate::engine::postprocess::PostProcessor;
 
 pub struct BlacksmithScene {
     selected_tab: usize,
@@ -45,8 +50,27 @@ impl BlacksmithScene {
     }
 
     pub fn with_loadout(class: Option<ClassKind>, forge: ForgeState, souls: u32) -> Self {
-        Self { class, forge, souls, ..Self::new() }
+        Self {
+            class,
+            forge,
+            souls,
+            ..Self::new()
+        }
     }
+}
+
+fn forge_panel(cols: usize, rows: usize) -> Rect {
+    let w = cols.saturating_sub(12).min(96);
+    let h = rows.saturating_sub(8).min(24);
+    Rect::from_dims(((cols - w) / 2) as i32, ((rows - h) / 2) as i32, w, h)
+}
+
+fn recipe_rect(panel: Rect, index: usize) -> Rect {
+    Rect::new(panel.x + 4, panel.y + 8 + index as i32 * 4, panel.w - 26, 2)
+}
+
+fn forge_tab(panel: Rect, index: usize) -> Rect {
+    Rect::new(panel.x + 4 + index as i32 * 15, panel.y + 4, 14, 1)
 }
 
 impl Scene for BlacksmithScene {
@@ -60,12 +84,7 @@ impl Scene for BlacksmithScene {
         self.term_rows = h / 2;
     }
 
-    fn update(
-        &mut self,
-        dt: f32,
-        input: &InputState,
-        _bank: &SpriteBank,
-    ) -> SceneTransition {
+    fn update(&mut self, dt: f32, input: &InputState, _bank: &SpriteBank) -> SceneTransition {
         self.time += dt;
 
         if let Some((_, ref mut timer)) = self.feedback_message {
@@ -114,15 +133,23 @@ impl Scene for BlacksmithScene {
         }
 
         // Action confirmation
-        let width=self.term_cols.saturating_sub(12).min(84);
-        let height=self.term_rows.saturating_sub(8).min(22);
-        let left=(self.term_cols-width)/2;
-        let first=(self.term_rows-height)/2+7;
-        let (x,y)=input.mouse_cell;
-        let hovered=(left+4..left+width.saturating_sub(2)).contains(&x)
-            .then(||y.checked_sub(first)).flatten()
-            .filter(|row|row/3<3 && row%3<2);
-        if let Some(row)=hovered && (input.mouse_moved || input.mouse_left_just_pressed){self.selected_option=row/3;}
+        let panel = forge_panel(self.term_cols, self.term_rows);
+        let (x, y) = (input.mouse_cell.0 as i32, input.mouse_cell.1 as i32);
+        if input.mouse_left_just_pressed
+            && let Some(tab) =
+                (0..RECIPES.len()).find(|&index| forge_tab(panel, index).contains(x, y))
+        {
+            self.selected_tab = tab;
+            self.selected_option = 0;
+            return SceneTransition::None;
+        }
+        let hovered = (0..RECIPES[self.selected_tab].len())
+            .find(|&index| recipe_rect(panel, index).contains(x, y));
+        if let Some(index) = hovered
+            && (input.mouse_moved || input.mouse_left_just_pressed)
+        {
+            self.selected_option = index;
+        }
         if input.just_pressed(VirtualKey::Enter)
             || input.just_pressed(VirtualKey::Space)
             || (input.mouse_left_just_pressed && hovered.is_some())
@@ -136,105 +163,126 @@ impl Scene for BlacksmithScene {
         SceneTransition::None
     }
 
-    fn render(&self, _fb: &mut Framebuffer, ui: &mut UiCanvas, _bank: &SpriteBank) {
-        let pw = (ui.cols.saturating_sub(12)).min(84);
-        let ph = (ui.rows.saturating_sub(8)).min(22);
-        let px = (ui.cols.saturating_sub(pw)) / 2;
-        let py = (ui.rows.saturating_sub(ph)) / 2;
-
-        let panel_rect = Rect::new(px as i32, py as i32, pw as i32, ph as i32);
-        ui.draw_panel(panel_rect, " ⚒ FORGEMASTER VALEN — THE ANVIL ", PanelStyle::double());
-
-        let class_name = if let Some(c) = self.class {
-            c.display_name()
-        } else {
-            "UNARMORED ADVENTURER"
-        };
-
-        let bg = Some(Color::rgb(14, 16, 22));
-        let quip = match self.selected_tab {
-            0 => "“Bring iron and ember. A dull edge only feeds the dirt.”",
-            1 => "“Good steel takes the blow so your ribs needn’t argue.”",
-            3 => "“Set your pouch down. We’ll make the scraps earn their keep.”",
-            _ => "“Chipped, cracked, and blood-soured… hand it over.”",
-        };
-        ui.print_styled(
-            (px + 4) as i32,
-            (py + 1) as i32,
-            quip,
-            Palette::TEXT_MUTED,
-            bg,
-            false,
-            true,
+    fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, _bank: &SpriteBank) {
+        ui.clear();
+        PostProcessor::apply_fade(fb, Color::BLACK, 0.48);
+        let panel = forge_panel(ui.cols, ui.rows);
+        let style = PanelStyle::double();
+        let bg = style.bg_color;
+        ui.draw_panel(panel, "Forgemaster Valen", style);
+        portrait(
+            fb,
+            ui,
+            Rect::new(panel.right() - 19, panel.y + 3, 16, 11),
+            crate::assets::portraits::Portrait::Valen.sprite(),
+            Palette::BONFIRE_ORANGE,
         );
 
-        // Tabs
-        let tabs = [" [WEAPON] ", " [ARMOR] ", " [REPAIR] ", " [CRAFT] "];
-        let mut tab_col = px + 4;
-        let tab_row = py + 3;
-
-        for (idx, &tab) in tabs.iter().enumerate() {
-            let is_sel = idx == self.selected_tab;
-            let col = if is_sel { Palette::BONFIRE_RED } else { Palette::TEXT_MUTED };
-            let tab_bg = if is_sel { Some(Color::rgb(28, 18, 20)) } else { bg };
-            if is_sel {
-                ui.print_bold(tab_col, tab_row, tab, col, tab_bg);
-            } else {
-                ui.print(tab_col, tab_row, tab, col, tab_bg);
-            }
-            tab_col += tab.len() + 2;
-        }
-
-        // Active Loadout Info
-        let loadout = format!(
-            "{class_name}  ·  Power +{}  Guard +{}  ·  {}% durability  ·  {} souls",
-            self.forge.power, self.forge.guard, self.forge.durability(), self.souls,
-        );
-        ui.print(px + 4, py + 5, &crate::ui::layout::truncate_ellipsis(&loadout, pw.saturating_sub(8)), Palette::TEXT_GOLD, bg);
-
-        // Options according to tab
-        for (i, recipe) in RECIPES[self.selected_tab]
-            .iter()
+        let x = (panel.x + 4) as usize;
+        let y = panel.y as usize;
+        let quip = [
+            "“Bring iron and ember. A dull edge only feeds the dirt.”",
+            "“Good steel takes the blow so your ribs needn’t argue.”",
+            "“Chipped, cracked, and blood-soured… hand it over.”",
+            "“Set your pouch down. We’ll make the scraps earn their keep.”",
+        ][self.selected_tab];
+        ui.print(x, y + 2, quip, Palette::TEXT_MUTED, bg);
+        for (index, name) in ["Weapon", "Armor", "Repair", "Craft"]
+            .into_iter()
             .enumerate()
         {
-            let opt = recipe.label;
-            let req = if recipe.count > 0 {
+            button(
+                ui,
+                forge_tab(panel, index),
+                name,
+                index == self.selected_tab,
+                true,
+            );
+        }
+        let class = self
+            .class
+            .as_ref()
+            .map_or("Wanderer", ClassKind::display_name);
+        let loadout = format!(
+            "{class}   ·   Power +{}   Guard +{}   Gear {}%   ·   {} souls",
+            self.forge.power,
+            self.forge.guard,
+            self.forge.durability(),
+            self.souls
+        );
+        ui.print(
+            x,
+            y + 6,
+            &truncate_ellipsis(&loadout, 69),
+            Palette::TEXT_GOLD,
+            bg,
+        );
+
+        for (index, recipe) in RECIPES[self.selected_tab].iter().enumerate() {
+            let detail = if recipe.count > 0 {
                 format!(
-                    "{}× {}  ·  {} souls",
+                    "{}× {}   ·   {} souls",
                     recipe.count, recipe.material, recipe.price
                 )
             } else {
                 format!("{} souls", recipe.price)
             };
-            let opt_row = py + 7 + i * 3;
-            let is_sel = i == self.selected_option;
-            let (prefix, text_col, bold) = if is_sel {
-                ("▸ ", Palette::BONFIRE_ORANGE, true)
-            } else {
-                ("  ", Palette::TEXT_BRIGHT, false)
+            offer(
+                ui,
+                recipe_rect(panel, index),
+                recipe.label,
+                &detail,
+                index == self.selected_option,
+            );
+        }
+
+        if let Some((message, _)) = self.feedback_message {
+            ui.print_bold(
+                x,
+                panel.bottom() as usize - 3,
+                message,
+                Palette::BONFIRE_YELLOW,
+                bg,
+            );
+        } else {
+            let selected = &RECIPES[self.selected_tab][self.selected_option];
+            let cap = crate::game::trade::REINFORCEMENT_CAP;
+            let projection = match self.selected_tab {
+                0 => format!(
+                    "Power  +{} → +{}",
+                    self.forge.power,
+                    self.forge.power.saturating_add(selected.strength).min(cap)
+                ),
+                1 => format!(
+                    "Guard  +{} → +{}",
+                    self.forge.guard,
+                    self.forge.guard.saturating_add(selected.strength).min(cap)
+                ),
+                2 => format!(
+                    "Gear  {}% → {}%",
+                    self.forge.durability(),
+                    self.forge
+                        .durability()
+                        .saturating_add(selected.strength)
+                        .min(100)
+                ),
+                _ => format!(
+                    "Remaining souls  {}",
+                    self.souls.saturating_sub(selected.price)
+                ),
             };
-
-            let line = format!("{}{}", prefix, opt);
-            if bold {
-                ui.print_bold(px + 4, opt_row, &line, text_col, bg);
-            } else {
-                ui.print(px + 4, opt_row, &line, text_col, bg);
-            }
-            ui.print(px + 8, opt_row + 1, &req, Palette::TEXT_MUTED, bg);
+            ui.print(
+                x,
+                panel.bottom() as usize - 3,
+                &projection,
+                Palette::TEXT_GOLD,
+                bg,
+            );
         }
-
-        // Feedback toast
-        if let Some((msg, _)) = self.feedback_message {
-            let reply = format!("◆ “{}”", msg);
-            ui.print_bold(px + 4, py + ph - 3, &reply, Palette::BONFIRE_YELLOW, bg);
-        }
-
-        // Footer
-        ui.print_centered(
-            py + ph + 1,
-            "[←/→] Tabs  ·  [↑/↓] Select  ·  [Enter / Click] Confirm  ·  [Esc] Leave",
-            Palette::TEXT_MUTED,
-            None,
+        crate::ui::widgets::footer(
+            ui,
+            panel.bottom() as usize + 1,
+            "[←/→] Tabs   [↑/↓] Select   [Enter / Click] Confirm   [Esc] Leave",
         );
     }
 }

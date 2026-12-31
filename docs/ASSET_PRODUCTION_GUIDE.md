@@ -32,3 +32,6 @@ The bundled set covers the five player mantles and their starting kits. To exten
 The Phase 6 scenery plates are authored in Rust at their existing logical frame dimensions. Tree variants key on prop coordinates. The Autumn canopy sways within its original bounds and the Gloomwood branches preserve the same foot anchor at every site. Lantern and fungus plates have distinct bright color clusters for native emission.
 
 Add ground stains and debris through the baked room scenery. Keep route shoulders and boss warnings legible. Place native replacement meshes at the corresponding prop anchor, with the geometry footprint inside the existing occupied area. Review their software sprite counterparts at 120×40 before expanding their dimensions. [Scenery plates](../src/assets/environment.rs) · [Surface art](../src/game/world/scenery.rs)
+## Interface art
+
+NPC portrait art and inventory pictograms are authored in [portraits.rs](../src/assets/portraits.rs). Portraits use an approximately square source with a directional ramp. Inventory pictograms distinguish vials, blades, keys and materials by silhouette and carry rarity in their fill. Preview each aperture at the three supported terminal grids and at 720p GPU output. Font source files and licenses are listed in the [bundled asset manifest](../assets/ASSET_MANIFEST.md).
