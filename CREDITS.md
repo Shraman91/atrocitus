@@ -4,6 +4,8 @@
 
 All characters, bosses, environments, procedural sprites, dark-fantasy lore, dialogue, WGSL shaders, and synthesized Rodio sound cues in **Atrocitus** are original works created for this repository.
 
+The five Ascension mantle sprite sets use original silhouettes, palettes, equipment and poses authored in `tools/author_mantles.py`. The [asset manifest](assets/ASSET_MANIFEST.md) lists the bundled files and their provenance.
+
 No copyrighted third-party sprites, fonts, audio recordings, or game lore assets are bundled. The optional `gpu` bitmap glyph atlas is procedurally synthesized inside `src/engine/gpu/glyph_atlas.rs`.
 
 ## Rust Dependencies

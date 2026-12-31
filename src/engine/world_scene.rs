@@ -3,7 +3,7 @@
 
 use super::world_mesh::WorldMesh;
 use super::{Color, lighting::PointLight, world_ink::WorldInk};
-use crate::assets::{enemy_sprites::CharSprite, sprites::Sprite};
+use crate::assets::{enemy_sprites::CharSprite, mantles::MantleFrame, sprites::Sprite};
 use crate::game::camera::encounter::View;
 
 pub struct Ground<'a> {
@@ -30,6 +30,7 @@ pub struct ImageId(pub u32);
 
 pub enum ImageSource<'a> {
     Sprite(&'a Sprite),
+    Mantle(&'a MantleFrame),
     Grid(&'static CharSprite, usize),
     Encounter(&'static crate::assets::boss_sprites::CharSprite, usize),
 }
@@ -282,6 +283,27 @@ impl<'a> WorldList<'a> {
 }
 
 impl WorldInk for WorldList<'_> {
+    fn mantle(
+        &mut self,
+        frame: &MantleFrame,
+        feet: (i32, i32),
+        ground_z: f32,
+        flip: bool,
+        alpha: u8,
+    ) {
+        let placement = self.placement;
+        if self.arena.is_none() {
+            self.placement = Placement::Billboard { z: ground_z };
+        }
+        self.image(
+            ImageSource::Mantle(frame),
+            frame.world_rect(feet, flip).map(|v| v as f32),
+            flip,
+            alpha,
+        );
+        self.placement = placement;
+    }
+
     fn sprite(&mut self, sprite: &Sprite, x: i32, y: i32, flip: bool, alpha: u8) {
         self.image(
             ImageSource::Sprite(sprite),

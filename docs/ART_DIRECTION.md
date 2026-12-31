@@ -13,3 +13,15 @@ Use Void Black `#08090D`, Obsidian `#13151C`, and Ash Grey `#363A43` for dark st
 | Dread Keep | Obsidian ramparts, crimson cloth, and amber roots against moonlit stone |
 
 Trial a 48×64 player canvas at two source texels per visual world unit, with a consistent foot anchor and terminal art variants where detail does not survive reduction. Preserve distinct equipment silhouettes for all five mantles. Author animation around anticipation, contact, and follow-through. Combat state owns the timing.
+
+## Mantle silhouette and material palette
+
+| Mantle | Primary silhouette | Materials and accents |
+|---|---|---|
+| Knight | Broad shoulders, upright sword, rimmed shield | Silver steel, antique bronze, faded crimson cloth |
+| Assassin | High cowl, narrow shoulders, paired blades | Cool charcoal, violet lining, small brass closures |
+| Mage | Long robe, tall moon-glass staff | Dusk violet, spectral teal embroidery, concentrated catalyst light |
+| Hunter | Feathered tricorn, split duster, paired pistol swords | Weathered leather, moss-colored wool, worn brass |
+| Alchemist | Goggles, respirator, belt vials | Salt-treated canvas, oxidized teal, luminous green compounds |
+
+Keep facial features and fast-moving weapons legible with a small number of bright clusters. Concentrate emission in glass, catalysts, and etched details. Use the cloak planes and equipment profiles to distinguish the front, back, side and three-quarter views at gameplay scale.

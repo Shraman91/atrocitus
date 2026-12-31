@@ -44,3 +44,18 @@ The Iris Xe Vulkan gameplay fixture submitted the following world workloads at 4
 | Root warning | 27 | 164 | 15 | 4,992 |
 
 The initial frame uploaded 51,272 bytes of mesh data and 1,130,500 bytes of ground texture data. Both resources stayed resident through the sampled tilt, perspective, and attack frames. Each sampled native Keep frame used zero complete world framebuffer upload bytes and zero software world raster calls. Interactive frame pacing remains unmeasured.
+
+## Phase 4 mantles
+
+The shared native sprite atlas reserves 36 MiB of texture texels across 2048×2048 RGBA8 albedo, R8 emission and RGBA8 normals. An individual 48×64 mantle frame submits 27,648 bytes when first resolved. The validated 860-frame art catalog fits the atlas budget. The two software sprite sizes are compiled once per process and reused.
+
+The 301-frame offscreen Chapel fixture ran on Windows with Intel Iris Xe and Vulkan. Initial atlas uploads totaled 46,224 bytes. The repeated stationary frame reported zero atlas, terrain or mesh uploads and zero full-world software framebuffer uploads. It drew five sprites and 366 mesh triangles across 12 world draws. The separate mantle fixture confirmed zero atlas bytes on the repeat draw for each class.
+
+| Time in ms | Median | p95 | p99 |
+|---|---:|---:|---:|
+| CPU scene extraction | 0.331 | 0.455 | 0.697 |
+| GPU world pass | 0.361 | 0.461 | 0.553 |
+| GPU bloom | 0.249 | 0.319 | 0.345 |
+| GPU composite | 0.470 | 0.601 | 0.616 |
+
+These are offscreen phase timings. Interactive FPS and broader hardware targets remain to be measured.

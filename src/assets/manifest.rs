@@ -2,6 +2,7 @@
 //! procedural fallback registry, and lightweight timestamp hot reloader.
 
 use super::sprites::Sprite;
+#[cfg(test)]
 use crate::engine::color::Color;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -40,6 +41,16 @@ pub struct AnimationClipMeta {
     pub hurtbox: Option<BoxMeta>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EquipmentLayerMeta {
+    pub id: String,
+    pub image: String,
+    #[serde(default)]
+    pub emissive_mask: Option<String>,
+    #[serde(default)]
+    pub normal_map: Option<String>,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -60,6 +71,8 @@ pub struct SpriteSheetMeta {
     pub emissive_mask: Option<String>,
     #[serde(default)]
     pub normal_map: Option<String>,
+    #[serde(default)]
+    pub equipment_layers: Vec<EquipmentLayerMeta>,
     #[serde(default)]
     pub clips: Vec<AnimationClipMeta>,
 }
@@ -185,6 +198,14 @@ pub struct LoadedSpriteSheet {
     pub frames: Vec<Sprite>,
     pub emissive: Option<Sprite>,
     pub normal: Option<Sprite>,
+    pub equipment_layers: Vec<LoadedEquipmentLayer>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadedEquipmentLayer {
+    pub image: Sprite,
+    pub emissive: Option<Sprite>,
+    pub normal: Option<Sprite>,
 }
 
 /// Loads a validated PNG + RON sprite sheet relative to `asset_root`.
@@ -205,7 +226,10 @@ pub fn load_sprite_sheet(
             "frame_width, frame_height, and columns must be >= 1".into(),
         ));
     }
-    if sheet.width < meta.frame_width * meta.columns
+    if meta
+        .frame_width
+        .checked_mul(meta.columns)
+        .is_none_or(|width| sheet.width < width)
         || !sheet.height.is_multiple_of(meta.frame_height)
     {
         return Err(AssetError::Validation(format!(
@@ -218,44 +242,42 @@ pub fn load_sprite_sheet(
     meta.validate(frame_count)?;
 
     let frames = slice_grid(&sheet, meta.frame_width, meta.frame_height, meta.columns, rows);
-
-    let emissive = match &meta.emissive_mask {
-        Some(rel) => {
-            let p = resolve_safe_asset_path(asset_root, rel)?;
-            let em = Sprite::load_png(&p)
-                .map_err(|e| AssetError::Image(format!("{}: {e}", p.display())))?;
-            if (em.width, em.height) != (sheet.width, sheet.height) {
-                return Err(AssetError::Validation(format!(
-                    "emissive mask {}x{} does not match sheet {}x{}",
-                    em.width, em.height, sheet.width, sheet.height
-                )));
-            }
-            Some(em)
+    let load_plate = |relative: &str| {
+        let path = resolve_safe_asset_path(asset_root, relative)?;
+        let plate = Sprite::load_png(&path)
+            .map_err(|e| AssetError::Image(format!("{}: {e}", path.display())))?;
+        if (plate.width, plate.height) != (sheet.width, sheet.height) {
+            return Err(AssetError::Validation(format!(
+                "{relative} {}x{} does not match sheet {}x{}",
+                plate.width, plate.height, sheet.width, sheet.height
+            )));
         }
-        None => None,
+        Ok(plate)
     };
-
-    let normal = match &meta.normal_map {
-        Some(rel) => {
-            let p = resolve_safe_asset_path(asset_root, rel)?;
-            let nm = Sprite::load_png(&p)
-                .map_err(|e| AssetError::Image(format!("{}: {e}", p.display())))?;
-            if (nm.width, nm.height) != (sheet.width, sheet.height) {
-                return Err(AssetError::Validation(format!(
-                    "normal map {}x{} does not match sheet {}x{}",
-                    nm.width, nm.height, sheet.width, sheet.height
-                )));
-            }
-            Some(nm)
+    let emissive = meta.emissive_mask.as_deref().map(load_plate).transpose()?;
+    let normal = meta.normal_map.as_deref().map(load_plate).transpose()?;
+    let mut ids = std::collections::HashSet::new();
+    let mut equipment_layers = Vec::with_capacity(meta.equipment_layers.len());
+    for layer in &meta.equipment_layers {
+        if layer.id.trim().is_empty() || !ids.insert(layer.id.as_str()) {
+            return Err(AssetError::Validation(format!(
+                "invalid or duplicated equipment layer '{}'",
+                layer.id
+            )));
         }
-        None => None,
-    };
+        equipment_layers.push(LoadedEquipmentLayer {
+            image: load_plate(&layer.image)?,
+            emissive: layer.emissive_mask.as_deref().map(load_plate).transpose()?,
+            normal: layer.normal_map.as_deref().map(load_plate).transpose()?,
+        });
+    }
 
     Ok(LoadedSpriteSheet {
         meta,
         frames,
         emissive,
         normal,
+        equipment_layers,
     })
 }
 
@@ -294,22 +316,19 @@ pub fn write_sprite_sheet(
 }
 
 fn slice_grid(sheet: &Sprite, fw: usize, fh: usize, cols: usize, rows: usize) -> Vec<Sprite> {
-    let mut frames = Vec::with_capacity(cols * rows);
-    for r in 0..rows {
-        for c in 0..cols {
-            let mut frame = Sprite::new(fw, fh);
-            for y in 0..fh {
-                let sy = r * fh + y;
-                for x in 0..fw {
-                    let sx = c * fw + x;
-                    let px = sheet.get_pixel(sx, sy);
-                    frame.set_pixel(x, y, Color::rgba(px.r, px.g, px.b, px.a));
-                }
-            }
-            frames.push(frame);
-        }
+    (0..cols * rows)
+        .map(|index| slice_frame(sheet, fw, fh, cols, index))
+        .collect()
+}
+
+pub(super) fn slice_frame(sheet: &Sprite, w: usize, h: usize, cols: usize, index: usize) -> Sprite {
+    let (x, y) = (index % cols * w, index / cols * h);
+    let mut frame = Sprite::new(w, h);
+    for row in 0..h {
+        let start = (y + row) * sheet.width + x;
+        frame.pixels[row * w..(row + 1) * w].copy_from_slice(&sheet.pixels[start..start + w]);
     }
-    frames
+    frame
 }
 
 /// Optional external asset override registry with procedural fallbacks.
@@ -403,6 +422,7 @@ mod tests {
             pivot: (9.0, 29.0),
             emissive_mask: None,
             normal_map: None,
+            equipment_layers: vec![],
             clips: vec![AnimationClipMeta {
                 name: "idle".into(),
                 frames: vec![4], // out of range for 2-frame sheet
@@ -435,6 +455,7 @@ mod tests {
             pivot: (2.0, 3.0),
             emissive_mask: None,
             normal_map: None,
+            equipment_layers: vec![],
             clips: vec![AnimationClipMeta {
                 name: "swing".into(),
                 frames: vec![0, 1],

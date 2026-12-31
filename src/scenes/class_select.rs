@@ -1,4 +1,5 @@
 use super::{Scene, SceneTransition};
+use crate::assets::mantles::MantlePose;
 use crate::assets::palette::Palette;
 use crate::assets::sprites::{Direction4, SpriteBank};
 use crate::engine::color::Color;
@@ -216,7 +217,12 @@ impl Scene for ClassSelectScene {
 
             let idle_frame = ((self.time * 2.5) as usize) % 4;
             let body_sprite = &bank.body_idle[preview_dir_idx][idle_frame];
-            if let Some(gear_set) = bank.get_class_gear(class_def.kind()) {
+            if let Some(art) = bank.mantles.get(class_def.kind()) {
+                let frame = art.timed(preview_dir, MantlePose::Idle, self.time);
+                frame
+                    .preview
+                    .draw(fb, char_pixel_x, char_pixel_y + 1, false);
+            } else if let Some(gear_set) = bank.get_class_gear(class_def.kind()) {
                 let gear_sprites: [Option<&crate::assets::sprites::Sprite>; 6] = [
                     Some(&gear_set.head[preview_dir_idx]),
                     Some(&gear_set.torso[preview_dir_idx]),

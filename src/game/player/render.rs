@@ -1,6 +1,7 @@
 //! Player sprite rendering, dodge ghosts, shield barrier arcs, and melee slash trails.
 
-use super::{direction_from_angle, wrap_angle, Player, ROLL_DURATION};
+use super::{PARRY_WINDOW, Player, ROLL_DURATION, direction_from_angle, wrap_angle};
+use crate::assets::mantles::{Mantle, MantleFrame, MantlePose};
 use crate::assets::palette::Palette;
 use crate::assets::sprites::{Direction4, SpriteBank};
 use crate::engine::color::Color;
@@ -45,10 +46,20 @@ impl Player {
         } else {
             (self.dir4, self.flip_x)
         };
+        let art = self
+            .equipped_class
+            .and_then(|class| bank.mantles.get(class));
+        let feet = (shadow_cx, shadow_cy);
+        let ground_z = self.y.round();
+        let draw_mantle =
+            |fb: &mut _, frame| WorldInk::mantle(fb, frame, feet, ground_z, draw_flip, 255);
 
         // Draw death collapse
         if self.is_dead {
-            if let Some(gear_set) = self.equipped_class.and_then(|c| bank.get_class_gear(c)) {
+            if let Some(art) = art {
+                draw_mantle(fb, art.timed(draw_dir, MantlePose::Death, self.death_timer));
+            } else if let Some(gear_set) = self.equipped_class.and_then(|c| bank.get_class_gear(c))
+            {
                 fb.sprite(&gear_set.death_frame, draw_x, draw_y, draw_flip, 255);
             } else {
                 fb.sprite(&bank.body_idle[0][0], draw_x, draw_y, draw_flip, 255);
@@ -76,7 +87,23 @@ impl Player {
             };
             let body = &bank.body_roll[g_dir_idx][2];
             let alpha = (glife * 110.0).clamp(0.0, 255.0) as u8;
-            fb.sprite_at_ground(body, (g_sx, g_sy), gy.round(), gflip, alpha);
+            if let Some(art) = art {
+                let (dir, flip) = if view_yaw.abs() > 0.001 {
+                    let a = self.roll_dir.1.atan2(self.roll_dir.0);
+                    direction_from_angle(wrap_angle(a - view_yaw))
+                } else {
+                    (gdir, gflip)
+                };
+                fb.mantle(
+                    art.frame(dir, MantlePose::Dodge, 2),
+                    (g_sx + 9, g_sy + 28),
+                    gy.round(),
+                    flip,
+                    alpha,
+                );
+            } else {
+                fb.sprite_at_ground(body, (g_sx, g_sy), gy.round(), gflip, alpha);
+            }
         }
 
         let dir_idx = match draw_dir {
@@ -123,13 +150,36 @@ impl Player {
                 let py = ((shadow_cy - 12) as f32 + a.sin() * 9.0).round() as i32;
                 fb.set_pixel_blend(px, py, core_col);
             }
-            fb.sprite(body_sprite, draw_x, draw_y, draw_flip, 255);
+            if let Some(art) = art {
+                draw_mantle(fb, art.progress(draw_dir, MantlePose::Dodge, 1.0 - life));
+            } else {
+                fb.sprite(body_sprite, draw_x, draw_y, draw_flip, 255);
+            }
             return;
         }
 
         // Dedicated Blocking Stance & Frontal Defensive Barrier Arc
         if self.is_blocking {
-            if let Some(gear_set) = self.equipped_class.and_then(|class| bank.get_class_gear(class))
+            if let Some(art) = art {
+                let frame = if self.deflect_feedback_timer > 0.63 {
+                    art.timed(
+                        draw_dir,
+                        MantlePose::Deflect,
+                        0.85 - self.deflect_feedback_timer,
+                    )
+                } else if self.parry_window_timer > 0.0 {
+                    art.timed(
+                        draw_dir,
+                        MantlePose::Parry,
+                        PARRY_WINDOW - self.parry_window_timer,
+                    )
+                } else {
+                    art.frame(draw_dir, MantlePose::Guard, 0)
+                };
+                draw_mantle(fb, frame);
+            } else if let Some(gear_set) = self
+                .equipped_class
+                .and_then(|class| bank.get_class_gear(class))
             {
                 fb.sprite(
                     &gear_set.block_frame[dir_idx],
@@ -178,6 +228,14 @@ impl Player {
         // Secondary cloth/scarf ribbon trailing behind the player when running.
         if self.is_moving && self.is_running && !self.is_attacking {
             self.draw_cloth_trail(fb, cam_x, cam_y, view_yaw);
+        }
+
+        if let Some(art) = art {
+            draw_mantle(fb, self.mantle_pose(art, draw_dir));
+            if self.is_attacking && self.flinch_timer <= 0.0 {
+                self.draw_attack_trail(fb, cam_x, cam_y, view_yaw);
+            }
+            return;
         }
 
         // Layered gear composite rendering
@@ -236,6 +294,40 @@ impl Player {
         if self.is_attacking {
             self.draw_attack_trail(fb, cam_x, cam_y, view_yaw);
         }
+    }
+
+    fn mantle_pose<'a>(&self, art: &'a Mantle, direction: Direction4) -> &'a MantleFrame {
+        if self.flinch_timer > 0.0 {
+            return art.frame(
+                direction,
+                MantlePose::Hit,
+                usize::from(self.flinch_timer <= 0.09),
+            );
+        }
+        if self.is_attacking {
+            let pose = if self.equipped_class == Some(ClassKind::Mage) {
+                MantlePose::Cast
+            } else {
+                MantlePose::Strike
+            };
+            let progress = 1.0 - (self.attack_timer / self.attack_duration).clamp(0.0, 1.0);
+            return art.progress(direction, pose, progress);
+        }
+        if self.is_charging_nova {
+            return art.frame(
+                direction,
+                MantlePose::Cast,
+                1 + usize::from(self.nova_charge_timer < 0.15),
+            );
+        }
+        let pose = if self.is_moving && self.is_running {
+            MantlePose::Run
+        } else if self.is_moving {
+            MantlePose::Walk
+        } else {
+            MantlePose::Idle
+        };
+        art.frame(direction, pose, self.anim_frame)
     }
 
     fn draw_attack_trail(&self, fb: &mut impl WorldInk, cam_x: i32, cam_y: i32, view_yaw: f32) {

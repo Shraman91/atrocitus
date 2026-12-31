@@ -68,6 +68,94 @@ fn gpu_device() -> Option<(wgpu::Device, wgpu::Queue)> {
 }
 
 #[test]
+fn authored_mantles_render_and_stay_resident() {
+    use crate::assets::mantles::CLASSES;
+    use crate::scenes::class_select::ClassSelectScene;
+
+    let Some((device, queue)) = gpu_device() else {
+        return;
+    };
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let bank = SpriteBank::build();
+    let mut native = NativeGpu::new(&device, &queue);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut pipeline = GpuPipeline::new(&device, &queue, format);
+    let target = new_target(&device, 1280, 800, format);
+    let color = target.create_view(&Default::default());
+    let viewport = ViewportRect::fit(1280, 800, 160., 100., false);
+    let fx = QualityPreset::High.post_process_config();
+    let mut ui = UiCanvas::new(160, 50);
+    let mut input = InputState::new();
+    input.inject_mouse_move(102., 54.);
+    let capture_dir =
+        std::env::var_os("ATROCITUS_ASCENSION_MANTLE_CAPTURE_DIR").map(std::path::PathBuf::from);
+    let save = |name: &str| {
+        if let Some(dir) = &capture_dir {
+            std::fs::create_dir_all(dir).unwrap();
+            let pixels = capture(&device, &queue, &target, 1280, 800);
+            image::save_buffer(dir.join(name), &pixels, 1280, 800, image::ColorType::Rgba8)
+                .unwrap();
+        }
+    };
+    for class in CLASSES {
+        let mut scene = SceneManager::new(Box::new(ForestScene::new(
+            Some(class),
+            ForestPartId::Chapel,
+            0,
+        )));
+        scene.on_resize(160, 100);
+        for _ in 0..45 {
+            scene.update(crate::engine::timing::FIXED_DT_SECS, &input, &bank);
+        }
+        for pass in 0..2 {
+            ui.clear();
+            let world = native
+                .extract(&queue, &scene, &bank, &mut ui, &input, 1.0)
+                .unwrap()
+                .expect("native Chapel world");
+            if pass == 0 {
+                assert!(native.stats.atlas_bytes >= 48 * 64 * 9, "new source plate");
+            } else {
+                assert_eq!(
+                    native.stats.atlas_bytes, 0,
+                    "stable authored sprite residency"
+                );
+            }
+            pipeline
+                .render_native(
+                    &device,
+                    &queue,
+                    &color,
+                    (1280, 800),
+                    viewport,
+                    &world,
+                    &mut native,
+                    &ui,
+                    fx,
+                    0.,
+                    0.,
+                    3,
+                )
+                .unwrap();
+            assert!(native.stats.sprites > 0);
+            assert_eq!(pipeline.scene_upload_bytes, 0);
+        }
+        save(&format!("chapel-{}-native.png", class.id()));
+    }
+    if capture_dir.is_some() {
+        let mut fb = Framebuffer::new(160, 100);
+        ui.clear();
+        ClassSelectScene::new().render(&mut fb, &mut ui, &bank);
+        pipeline.render(
+            &device, &queue, &color, 1280, 800, viewport, &fb, &ui, fx, 0., 0., 0.,
+        );
+        save("class-selection.png");
+    }
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert!(pollster::block_on(validation.pop()).is_none());
+}
+
+#[test]
 fn native_chapel_draws_without_software_raster_and_keeps_resident_assets() {
     let Some((device, queue)) = gpu_device() else {
         return;

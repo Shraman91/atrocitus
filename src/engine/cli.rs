@@ -18,6 +18,7 @@ pub struct LaunchConfig {
     pub crt: bool,
     pub mute: bool,
     pub debug_render: bool,
+    pub validate_assets: bool,
     pub mods_dir: Option<PathBuf>,
     pub show_help: bool,
 }
@@ -37,6 +38,7 @@ impl Default for LaunchConfig {
             crt: false,
             mute: false,
             debug_render: false,
+            validate_assets: false,
             mods_dir: None,
             show_help: false,
         }
@@ -63,6 +65,7 @@ OPTIONS:
     --crt                             Enable subtle CRT scanlines in GPU mode (--features gpu)
     --mute                            Launch without audio output
     --debug-render                    Show backend, quality, and profiler overlay
+    --validate-assets                 Validate bundled mantle art and atlas budget
     --mods-dir <path>                 Load validated data-only mods from directory
     -h, --help                        Show this help message and exit";
 
@@ -166,6 +169,7 @@ OPTIONS:
                 "--crt" => cfg.crt = true,
                 "--mute" => cfg.mute = true,
                 "--debug-render" => cfg.debug_render = true,
+                "--validate-assets" => cfg.validate_assets = true,
                 "--mods-dir" => {
                     let val = iter
                         .next()

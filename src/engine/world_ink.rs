@@ -1,10 +1,22 @@
 //! Drawing operations shared by world sprites and combat effects.
 
 use super::{Color, Framebuffer};
+use crate::assets::mantles::MantleFrame;
 use crate::assets::sprites::Sprite;
 
 pub(crate) trait WorldInk {
     fn sprite(&mut self, sprite: &Sprite, x: i32, y: i32, flip: bool, alpha: u8);
+    fn mantle(
+        &mut self,
+        frame: &MantleFrame,
+        feet: (i32, i32),
+        ground_z: f32,
+        flip: bool,
+        alpha: u8,
+    ) {
+        let [x, y, _, _] = frame.world_rect(feet, flip);
+        self.sprite_at_ground(&frame.terminal, (x, y), ground_z, flip, alpha);
+    }
     fn sprite_at_ground(
         &mut self,
         sprite: &Sprite,

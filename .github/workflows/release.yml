@@ -51,8 +51,7 @@ jobs:
             cp target/release/atrocitus-editor "$STAGE/"
           fi
           cp -r data "$STAGE/"
-          mkdir -p "$STAGE/assets"
-          cp assets/README.md "$STAGE/assets/"
+          cp -r assets "$STAGE/"
           if [ "${{ matrix.variant }}" = "gpu" ]; then
             cp -r shaders "$STAGE/"
           fi
@@ -70,8 +69,7 @@ jobs:
             Copy-Item target/release/atrocitus-editor.exe "$stage/"
           }
           Copy-Item -Recurse data "$stage/"
-          New-Item -ItemType Directory -Force -Path "$stage/assets" | Out-Null
-          Copy-Item assets/README.md "$stage/assets/"
+          Copy-Item -Recurse assets "$stage/"
           if ("${{ matrix.variant }}" -eq "gpu") {
             Copy-Item -Recurse shaders "$stage/"
           }

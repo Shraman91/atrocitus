@@ -105,6 +105,12 @@ Move the entrance, orbit, victory hold, and return timeline out of Greatwood's c
 
 The principal risks are reversed depth during intermediate blends, discontinuities at the yaw seam, drift from a static mouse, occluding near walls, and persistence changes at victory. Check exact floor picking across sizes and yaws, pixel visibility partway through the tilt, keyboard lock-on, reduced motion, fixed-step attack and victory timing, and uninterrupted native submission. Capture both GPU routes using the same input fixture and verify the terminal release at its required grid sizes.
 
+## Phase 4 approved mantle production
+
+Reuse the PNG/RON loader and the shared world sprite submission. Validate paired albedo, emissive and normal plates and compose an aligned starting-kit layer at load time. Store 48×64 native frames, a shared logical footprint, and compact software previews. Read directional clips from both renderers. Continue to use the player's fixed-step combat progress to select combat poses. Show the same authored clips and masks in the gallery and bundle the plates in both release archives.
+
+The principal risks are pivot drift under camera rotation, loss of small details in the terminal, stale atlas entries, invalid companion plates, and a missing asset directory in a packaged build. Require an asset validator, preserved procedural fallbacks, native atlas residency after warm-up, gameplay and class-selection captures, terminal playback at the required grid sizes, and full terminal and GPU verification.
+
 ## Later dependencies and gates
 
 | Phase | Depends on | Gate |

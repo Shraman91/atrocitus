@@ -124,9 +124,16 @@ fn shade(in: Varyings) -> vec4<f32> {
     let kind = u32(in.mode.x);
     var ink = in.tint;
     var glow = 0.0;
+    var tangent = vec3(1.0 / 255.0, 1.0 / 255.0, 1.0);
+    var mantle_fill = vec3(0.0);
     if kind == 0u {
         ink *= textureSampleLevel(atlas, nearest, in.uv, 0.0);
         glow = textureSampleLevel(emission, nearest, in.uv, 0.0).r;
+        let plate = textureSampleLevel(normals, nearest, in.uv, 0.0);
+        tangent = plate.xyz * 2.0 - 1.0;
+        tangent.x *= select(1.0, -1.0, in.shape.x > 0.0);
+        // The authored plate's coverage supplies a cool fill for readable silhouettes.
+        mantle_fill = vec3(0.44, 0.46, 0.54) * plate.a;
     } else if kind == 3u || kind == 4u {
         let radius = length(in.local * 2.0 - 1.0);
         if radius > 1.0 || (kind == 4u && radius < 1.0 - in.shape.x) {
@@ -162,10 +169,11 @@ fn shade(in: Varyings) -> vec4<f32> {
     if in.mode.z > 0.0 {
         return ink;
     }
-    // Sprite materials use the existing neutral tangent-space normal.
-    let tangent = textureSampleLevel(normals, nearest, in.uv, 0.0).xyz * 2.0 - 1.0;
-    let normal = select(normalize(tangent.xzy), normalize(vec3(tangent.x, tangent.z * 0.7, tangent.z * 0.72)), in.standing != 0u);
-    let color = ink.rgb * mix(point_lighting(in.position, normal), vec3(1.45), glow);
+    let standing_normal = vec3(tangent.x, tangent.z * 0.7 - tangent.y * 0.72,
+        tangent.z * 0.72 + tangent.y * 0.7);
+    let normal = select(normalize(tangent.xzy), normalize(standing_normal), in.standing != 0u);
+    let lighting = max(point_lighting(in.position, normal), mantle_fill);
+    let color = ink.rgb * mix(lighting, vec3(1.45), glow);
     return vec4(color, ink.a);
 }
 

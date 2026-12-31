@@ -3,3 +3,26 @@
 Reuse the PNG/RON sprite sheet registry, atlas packer, gallery, and procedural fallback. Record every production asset's source and permissions in the credits and asset manifest. Validate dimensions, frame bounds, duration, pivots, clips, event markers, and alignment of emissive and normal maps.
 
 Start from the [art direction](ART_DIRECTION.md). Export lossless PNG with a clean transparent edge and a stable pose anchor. Separate body, equipment, emissive, and normal layers when the renderer can use them. Verify scale at runtime with the actual camera, including a terminal preview. Use approved lower-resolution art where simple downsampling loses the silhouette or readable weak points.
+
+## Bundled mantles
+
+Each class has 48×64 pixel frames, a foot pivot at (24, 60), and four authored directions. Left-facing gameplay uses horizontal mirroring. The shared world footprint is 24×32 logical pixels. The class selection uses 18×24 previews that fit inside the cleared card interiors at 120×40.
+
+Export the body and starting kit as separate PNG plates. Each has an albedo, grayscale emissive intensity, and linear RGB tangent-space normal plate. Use aligned binary alpha across the three plates. A missing equipment mask defaults to zero emission or a neutral normal. Place all frames in the same grid and declare the starting kit in `equipment_layers`. Layers composite in manifest order before atlas upload. They represent the class's starting equipment. Runtime item-driven visual swaps still need authored equipment variants and item-to-layer mapping.
+
+Use the direction prefixes `south`, `north`, `east`, and `southeast`. Each includes idle, walk, run, dodge, strike, guard, parry, deflect, cast, hit, death, and interact clips. Frame durations control timed preview and presentation playback. Fixed-step combat supplies attack and dodge progress. Authored event markers describe individual poses. The event markers are available for inspection and future effects, while existing simulation timers continue to control hitboxes, deflections and recovery.
+
+For asset production, install Pillow, then run from the repository root.
+
+```sh
+python tools/author_mantles.py
+cargo run --release -- --validate-assets
+```
+
+The validator checks all five class IDs, dimensions, clip coverage, frame indices, durations, bounded pivots, mask alignment, and the combined atlas budget. The game loads art once per process. Restart after replacing asset files. Missing or rejected mantle directories select the existing procedural class visuals.
+
+Open the gallery with **F4** from the Ashen Colosseum. Use **A/D** to select a class, **W/S** to change direction, **Tab** to cycle all clips, **Space** to pause, and **[ / ]** to step. **V** switches between albedo, emissive and normal displays. **P** shows the foot pivot. The stage uses the source plate when the terminal has room.
+
+## Remaining artwork
+
+The bundled set covers the five player mantles and their starting kits. To extend it, author item-specific layers in the same 48×64 frame grid and (24, 60) pivot. For interaction, the hand-off pose is gallery-ready and needs an explicit gameplay presentation trigger. Dedicated turn blends, separate guard-break and class-specific secondary attack poses need their own state mapping and silhouettes. Portraits, enemies, bosses and environments keep their existing art for their later phases.

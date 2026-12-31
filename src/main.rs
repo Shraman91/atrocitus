@@ -33,6 +33,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", LaunchConfig::USAGE);
         return Ok(());
     }
+    if launch_cfg.validate_assets {
+        let (frames, clips) = atrocitus::assets::mantles::validate(std::path::Path::new("assets"))?;
+        println!(
+            "Validated {frames} mantle frames and {clips} directional clips across five classes."
+        );
+        return Ok(());
+    }
     atrocitus::game::save::configure_save_directories();
     if let Some(mods_dir) = &launch_cfg.mods_dir {
         for warning in atrocitus::game::mods::initialize_from_dir(mods_dir) {

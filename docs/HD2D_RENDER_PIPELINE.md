@@ -25,3 +25,9 @@ The Chapel uses one fixed exploration yaw. The terminal and legacy GPU mode cont
 For world coordinates rotated into camera space `(rx, ry)`, the Keep projects floors with the homogeneous divisor `w = 1 - tilt * ry / 100`. Logical scale is `zoom / w` for visible floor points. The software view caps the near scale and inverts that capped branch explicitly. The GPU uses the shared pivot, yaw, zoom, and tilt to project physical vertices, then clips the near region. The clip-space depth numerator is `0.66 * (w - 0.15 * tilt) - (1 - tilt) * ry / 4096`. The resulting depth decreases toward the camera across the tilt. The framing lens adjusts zoom and vertical position when the boss is in front of the player. The terminal retains its own software wall raycaster, billboards, and lighting.
 
 [The native Keep extraction](../src/scenes/forest/arena_native.rs) keeps floor and wall geometry resident across the entrance, fight, and return. Billboard pivots project through the same view as ground picking. GPU materials show the inward rampart faces, keeping the view clear near an arena boundary. Stage combat events, item state, and encounter persistence use the existing simulation.
+
+## Phase 4 sprite sampling
+
+The player selects a directional pose from shared simulation state and anchors it at the existing ground position. In the Keep, both renderers apply the encounter yaw before picking the direction. Terminal and legacy GPU use the compiled 24×32 plate. The native world pass samples the full 48×64 source in the same logical footprint. Depth still follows the foot anchor, including during the perspective transition and dodges.
+
+The authored atlas maps use the same texel layout for albedo, emission and normals. The shader samples the three together at each cutout texel. Class selection and the gallery retain their transparent UiCanvas interiors and draw the appropriate preview size below them.

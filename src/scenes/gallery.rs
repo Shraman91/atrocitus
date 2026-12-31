@@ -1,4 +1,5 @@
 use super::{Scene, SceneTransition};
+use crate::assets::mantles::{Mantle, MantlePose};
 use crate::assets::manifest::{AssetRegistry, BoxMeta};
 use crate::assets::palette::Palette;
 use crate::assets::sprites::{Direction4, Sprite, SpriteBank};
@@ -54,6 +55,21 @@ const CHARACTER_SLUGS: [&str; 14] = [
     "corpse_worm",
 ];
 
+const MANTLE_POSES: [MantlePose; 12] = [
+    MantlePose::Idle,
+    MantlePose::Walk,
+    MantlePose::Run,
+    MantlePose::Dodge,
+    MantlePose::Strike,
+    MantlePose::Cast,
+    MantlePose::Hit,
+    MantlePose::Death,
+    MantlePose::Guard,
+    MantlePose::Parry,
+    MantlePose::Deflect,
+    MantlePose::Interact,
+];
+
 pub struct GalleryScene {
     character_idx: usize,
     dir_idx: usize,
@@ -100,7 +116,27 @@ impl GalleryScene {
         }
     }
 
-    fn current_frame_count(&self) -> usize {
+    fn mantle(&self, bank: &SpriteBank) -> Option<&'static Mantle> {
+        bank.mantles
+            .get(ClassKind::from_id(CHARACTER_SLUGS[self.character_idx]))
+    }
+
+    fn direction(&self) -> Direction4 {
+        [
+            Direction4::South,
+            Direction4::North,
+            Direction4::East,
+            Direction4::SouthEast,
+        ][self.dir_idx]
+    }
+
+    fn current_frame_count(&self, bank: &SpriteBank) -> usize {
+        if let Some(mantle) = self.mantle(bank) {
+            return mantle
+                .clip(self.direction(), MANTLE_POSES[self.state_idx])
+                .frames
+                .len();
+        }
         match (self.character_idx, self.state_idx) {
             (0..=5, 0) => 4,
             (0..=5, 1) | (0..=5, 2) => 6,
@@ -204,14 +240,9 @@ impl Scene for GalleryScene {
         self.term_rows = h / 2;
     }
 
-    fn update(
-        &mut self,
-        dt: f32,
-        input: &InputState,
-        _bank: &SpriteBank,
-    ) -> SceneTransition {
+    fn update(&mut self, dt: f32, input: &InputState, bank: &SpriteBank) -> SceneTransition {
         if !self.paused {
-            let speed = match self.state_idx {
+            let fallback_speed = match self.state_idx {
                 0 => 3.0,  // gentle idle
                 1 => 8.0,  // walk
                 2 => 13.0, // run
@@ -219,6 +250,11 @@ impl Scene for GalleryScene {
                 4 | 5 => 7.5, // attacks
                 _ => 4.0,
             };
+            let speed = self.mantle(bank).map_or(fallback_speed, |mantle| {
+                1.0 / mantle
+                    .clip(self.direction(), MANTLE_POSES[self.state_idx])
+                    .frame_duration
+            });
             self.anim_timer += dt * speed;
         }
 
@@ -235,7 +271,7 @@ impl Scene for GalleryScene {
         }
 
         // Manual frame stepping ([/, previous, ]/. next) auto-pauses
-        let frame_count = self.current_frame_count();
+        let frame_count = self.current_frame_count(bank);
         if input.just_pressed(VirtualKey::Char('[')) || input.just_pressed(VirtualKey::Char(',')) {
             self.paused = true;
             if !self.step_manual {
@@ -309,8 +345,16 @@ impl Scene for GalleryScene {
         }
 
         // Tab cycles state forward
+        let state_count = if self.mantle(bank).is_some() {
+            MANTLE_POSES.len()
+        } else {
+            8
+        };
+        if self.state_idx >= state_count {
+            self.state_idx = 0;
+        }
         if input.just_pressed(VirtualKey::Tab) {
-            self.state_idx = (self.state_idx + 1) % 8;
+            self.state_idx = (self.state_idx + 1) % state_count;
             self.step_manual = false;
             self.frame_step = 0;
         }
@@ -321,8 +365,9 @@ impl Scene for GalleryScene {
     fn render(&self, fb: &mut Framebuffer, ui: &mut UiCanvas, bank: &SpriteBank) {
         fb.clear(Palette::VOID_BLACK);
 
+        let mantle = self.mantle(bank);
         let pw = (ui.cols.saturating_sub(12)).min(88);
-        let ph = (ui.rows.saturating_sub(6)).min(28);
+        let ph = (ui.rows.saturating_sub(6)).min(if mantle.is_some() { 44 } else { 28 });
         let px = (ui.cols.saturating_sub(pw)) / 2;
         let py = (ui.rows.saturating_sub(ph)) / 2;
 
@@ -330,20 +375,76 @@ impl Scene for GalleryScene {
         ui.draw_panel(panel_rect, "F4 SPRITE GALLERY & SILHOUETTE VIEWER", PanelStyle::double());
 
         let characters: [(&str, &str, Color); 14] = [
-            ("Adventurer (Base Wanderer)", "Starting mantle: traveler scarf, linen jerkin, bedroll backpack & sturdy boots.", Palette::ASH_WHITE),
-            ("Mage (Pyromancer / Sorcerer)", "Pointed witch brim, twilight robe with celestial gold trim, and glowing staff orb.", Palette::MAGE_CYAN),
-            ("Knight (Ashen Sentinel)", "Winged steel greathelm, plate cuirass, heraldic tabard, heater shield & broadsword.", Palette::KNIGHT_GOLD),
-            ("Assassin (Shadow Weaver)", "Veiled shadow cowl with crimson eyes, red silk sash, smoke cape & dual daggers.", Palette::ASSASSIN_RED),
-            ("Hunter (Beast Stalker)", "Feathered tricorn, buff duster coat, cross-bandolier & dual flintlock pistol-swords.", Palette::HUNTER_BRASS),
-            ("Alchemist (Plague Scholar)", "Plague beak cowl with teal goggles, leather apron, and orbiting arcane eye.", Palette::ALCHEMIST_TEAL),
-            ("The Veiled Firekeeper", "Blindfolded maiden tending the sacred flame with an eternal ember iron lantern.", Palette::BONFIRE_ORANGE),
-            ("Blacksmith Valen", "Master of the forge; thick leather apron, striking red-hot steel on anvil with sparks.", Palette::BONFIRE_RED),
-            ("Unknown Adventurer", "Cynical wanderer sharpening a weathered gladius with a whetstone.", Palette::MAGE_CYAN),
-            ("Shady Witch Morgana", "Purveyor of forbidden elixirs; crooked hat with candle flame & bubbling boiling flask.", Color::rgb(215, 80, 255)),
-            ("Acid Sludge (Corrosive Ooze)", "Lurking subterranean slime; squash-and-stretch body, dripping acidic maw & vomit spit.", Palette::SLUDGE_ACID_YELLOW),
-            ("Bogged Skeleton (Archer)", "Moss-covered bones overgrown with red mushrooms; draws a poison-tipped recurve bow.", Palette::POISON_ARROW_GREEN),
-            ("Carrion Fly (Swarmer)", "Swarming arena vermin; buzzing translucent wings, toxic red eyes & ground shadow.", Palette::FLY_EYE_TOXIC),
-            ("Corpse Worm (Burrower)", "Pale segmented grub; flares concentric rows of needle-sharp teeth to devour flesh.", Palette::WORM_PALE_FLESH),
+            (
+                "Adventurer (Base Wanderer)",
+                "Starting mantle: traveler scarf, linen jerkin, bedroll backpack & sturdy boots.",
+                Palette::ASH_WHITE,
+            ),
+            (
+                "Mage (Pyromancer / Sorcerer)",
+                "Embroidered dusk robes and a moon-glass catalyst.",
+                Palette::MAGE_CYAN,
+            ),
+            (
+                "Knight (Ashen Sentinel)",
+                "Riveted steel, a crimson mantle, a bronze-rimmed shield and a broadsword.",
+                Palette::KNIGHT_GOLD,
+            ),
+            (
+                "Assassin (Shadow Weaver)",
+                "Layered soot cloth, a high cowl and a narrow grave blade.",
+                Palette::ASSASSIN_RED,
+            ),
+            (
+                "Hunter (Beast Stalker)",
+                "A feathered tricorn, weathered leather and twin pistol swords.",
+                Palette::HUNTER_BRASS,
+            ),
+            (
+                "Alchemist (Plague Scholar)",
+                "A brass respirator, reactive glass vials and an engraved pestle.",
+                Palette::ALCHEMIST_TEAL,
+            ),
+            (
+                "The Veiled Firekeeper",
+                "Blindfolded maiden tending the sacred flame with an eternal ember iron lantern.",
+                Palette::BONFIRE_ORANGE,
+            ),
+            (
+                "Blacksmith Valen",
+                "Master of the forge; thick leather apron, striking red-hot steel on anvil with sparks.",
+                Palette::BONFIRE_RED,
+            ),
+            (
+                "Unknown Adventurer",
+                "Cynical wanderer sharpening a weathered gladius with a whetstone.",
+                Palette::MAGE_CYAN,
+            ),
+            (
+                "Shady Witch Morgana",
+                "Purveyor of forbidden elixirs; crooked hat with candle flame & bubbling boiling flask.",
+                Color::rgb(215, 80, 255),
+            ),
+            (
+                "Acid Sludge (Corrosive Ooze)",
+                "Lurking subterranean slime; squash-and-stretch body, dripping acidic maw & vomit spit.",
+                Palette::SLUDGE_ACID_YELLOW,
+            ),
+            (
+                "Bogged Skeleton (Archer)",
+                "Moss-covered bones overgrown with red mushrooms; draws a poison-tipped recurve bow.",
+                Palette::POISON_ARROW_GREEN,
+            ),
+            (
+                "Carrion Fly (Swarmer)",
+                "Swarming arena vermin; buzzing translucent wings, toxic red eyes & ground shadow.",
+                Palette::FLY_EYE_TOXIC,
+            ),
+            (
+                "Corpse Worm (Burrower)",
+                "Pale segmented grub; flares concentric rows of needle-sharp teeth to devour flesh.",
+                Palette::WORM_PALE_FLESH,
+            ),
         ];
 
         let state_names = [
@@ -355,6 +456,10 @@ impl Scene for GalleryScene {
             "6: RMB (Secondary Skill)",
             "7: Hit (Damage Flinch)",
             "8: Death (Defeat / Collapse)",
+            "Guard",
+            "Parry",
+            "Deflect",
+            "Interact",
         ];
 
         let cur_char = characters[self.character_idx];
@@ -365,12 +470,7 @@ impl Scene for GalleryScene {
         let char_hx = px + (pw.saturating_sub(char_header.len())) / 2;
         ui.print_bold(char_hx, py + 1, &char_header, cur_char.2, bg);
 
-        let dir = match self.dir_idx {
-            0 => Direction4::South,
-            1 => Direction4::North,
-            2 => Direction4::East,
-            _ => Direction4::SouthEast,
-        };
+        let dir = self.direction();
         let dir_str = match self.dir_idx {
             0 => "South (Front)",
             1 => "North (Back)",
@@ -379,11 +479,18 @@ impl Scene for GalleryScene {
         };
 
         let pause_tag = if self.paused { " [PAUSED]" } else { "" };
-        let frame_count = self.current_frame_count();
+        let frame_count = self.current_frame_count(bank);
         let frame_idx = self.active_frame_idx(frame_count);
+        let pose = MANTLE_POSES[self.state_idx];
+        let authored_clip = mantle.map(|mantle| mantle.clip(dir, pose));
+        let state_name = if mantle.is_some() && self.state_idx == 5 {
+            "6: Catalyst / Cast"
+        } else {
+            state_names[self.state_idx]
+        };
         let state_header = format!(
             "[1-8/Tab] {}  F:{}/{}  [W/S] {}  [V] {}{}",
-            state_names[self.state_idx],
+            state_name,
             frame_idx + 1,
             frame_count,
             dir_str,
@@ -417,13 +524,53 @@ impl Scene for GalleryScene {
         let center_x = stage_rect.x + (stage_rect.w / 2);
 
         // Category label right above the stage
-        let ext_sheet = self.external_meta_for(self.character_idx);
-        let mode_badge = match self.view_mode {
-            GalleryViewMode::Albedo => if ext_sheet.is_some() { "─ PREVIEW [META] ─" } else { "─ PREVIEW [PROC] ─" },
-            GalleryViewMode::Emissive => if ext_sheet.and_then(|s| s.emissive.as_ref()).is_some() { "─ EMISSIVE [META] ─" } else { "─ EMISSIVE [THRESH] ─" },
-            GalleryViewMode::Normal => if ext_sheet.and_then(|s| s.normal.as_ref()).is_some() { "─ NORMAL [META] ─" } else { "─ NORMAL [NO META] ─" },
+        let ext_sheet = if mantle.is_some() {
+            None
+        } else {
+            self.external_meta_for(self.character_idx)
         };
-        ui.print((center_x - (crate::ui::text_width(mode_badge) as i32 / 2)).max(0) as usize, py + 4, mode_badge, Palette::TEXT_BRIGHT, bg);
+        let mut mode_badge = match self.view_mode {
+            GalleryViewMode::Albedo => {
+                if ext_sheet.is_some() {
+                    "─ PREVIEW [META] ─"
+                } else {
+                    "─ PREVIEW [PROC] ─"
+                }
+            }
+            GalleryViewMode::Emissive => {
+                if ext_sheet.and_then(|s| s.emissive.as_ref()).is_some() {
+                    "─ EMISSIVE [META] ─"
+                } else {
+                    "─ EMISSIVE [THRESH] ─"
+                }
+            }
+            GalleryViewMode::Normal => {
+                if ext_sheet.and_then(|s| s.normal.as_ref()).is_some() {
+                    "─ NORMAL [META] ─"
+                } else {
+                    "─ NORMAL [NO META] ─"
+                }
+            }
+        }
+        .to_owned();
+        if let Some(clip) = authored_clip {
+            mode_badge = format!(
+                "{}  {} ms/frame",
+                self.view_mode.label(),
+                (clip.frame_duration * 1000.0).round()
+            );
+            for event in clip.events.iter().filter(|event| event.frame == frame_idx) {
+                mode_badge.push_str("  ");
+                mode_badge.push_str(&event.name);
+            }
+        }
+        ui.print(
+            (center_x - (crate::ui::text_width(&mode_badge) as i32 / 2)).max(0) as usize,
+            py + 4,
+            &mode_badge,
+            Palette::TEXT_BRIGHT,
+            bg,
+        );
 
         // Pedestal ground line anchored near bottom of the stage
         let pedestal_pixel_y = (stage_bottom as i32 * 2) - 8;
@@ -467,15 +614,47 @@ impl Scene for GalleryScene {
             true
         };
 
-        let drew_external = ext_sheet.is_some_and(|s| {
-            let sx = center_x - (s.meta.frame_width as i32 / 2);
-            let sy = pedestal_pixel_y - s.meta.frame_height as i32;
-            box_x = sx;
-            box_y = sy;
-            box_w = s.meta.frame_width;
-            box_h = s.meta.frame_height;
-            draw_mode_ext(fb, s, sx, sy, frame_idx)
+        let drew_mantle = mantle.is_some_and(|art| {
+            let frame = art.frame(dir, pose, frame_idx);
+            let plate = match self.view_mode {
+                GalleryViewMode::Albedo => &frame.albedo,
+                GalleryViewMode::Emissive => &frame.emissive,
+                GalleryViewMode::Normal => &frame.normal,
+            };
+            let scale = if stage_rect.h * 2 - 8 >= plate.height as i32 {
+                1
+            } else {
+                2
+            };
+            let [pivot_x, pivot_y] = frame.source_pivot();
+            box_x = center_x - pivot_x / scale;
+            box_y = pedestal_pixel_y - pivot_y / scale;
+            box_w = plate.width / scale as usize;
+            box_h = plate.height / scale as usize;
+            if scale == 1 {
+                plate.draw(fb, box_x, box_y, false);
+            } else if self.view_mode == GalleryViewMode::Albedo {
+                frame.terminal.draw(fb, box_x, box_y, false);
+            } else {
+                for y in 0..box_h {
+                    for x in 0..box_w {
+                        let ink = plate.get_pixel(x * 2, y * 2);
+                        fb.set_pixel_blend(box_x + x as i32, box_y + y as i32, ink);
+                    }
+                }
+            }
+            true
         });
+        let drew_external = drew_mantle
+            || ext_sheet.is_some_and(|s| {
+                let sx = center_x - (s.meta.frame_width as i32 / 2);
+                let sy = pedestal_pixel_y - s.meta.frame_height as i32;
+                box_x = sx;
+                box_y = sy;
+                box_w = s.meta.frame_width;
+                box_h = s.meta.frame_height;
+                draw_mode_ext(fb, s, sx, sy, frame_idx)
+            });
 
         if !drew_external {
             match self.character_idx {
@@ -665,7 +844,9 @@ impl Scene for GalleryScene {
 
         // Optional pivot anchor crosshair (P)
         if self.show_pivot {
-            let (pv_x, pv_y) = if let Some(s) = ext_sheet {
+            let (pv_x, pv_y) = if drew_mantle {
+                (center_x, pedestal_pixel_y)
+            } else if let Some(s) = ext_sheet {
                 (box_x + s.meta.pivot.0.round() as i32, box_y + s.meta.pivot.1.round() as i32)
             } else {
                 (center_x, pedestal_pixel_y - 1)

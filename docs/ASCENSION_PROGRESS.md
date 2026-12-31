@@ -38,4 +38,16 @@ A shared encounter camera now drives the Greatwood introduction, active perspect
 - [Greatwood gameplay captures and QA](VISUAL_QA_REPORT.md#phase-3-greatwood-camera)
 - [Native Keep submission counts](PERFORMANCE_REPORT.md#phase-3-native-keep)
 
-Windows verification passed workspace checks, strict Clippy, independent release builds, and 121 terminal plus 127 GPU workspace tests. The repository-wide formatter still reports 63 paths with pre-existing drift. Phase 4 awaits approval.
+Windows verification passed workspace checks, strict Clippy, independent release builds, and 121 terminal plus 127 GPU workspace tests. The repository-wide formatter still reports 63 paths with pre-existing drift. Phases 0–3 were pushed to `origin/main` through `6236818`.
+
+## Phase 4 — Mantle art and asset production
+
+The five classes now use authored 48×64 directional sprite sheets and separate starting equipment plates. The native gameplay path samples color, emission and normals from resident atlas entries. The software paths use palette-preserving reductions around the same foot pivot. The player pose follows the existing combat and movement state. Class selection and the gallery show the new art through their existing UI cutouts. Both release workflows stage the asset directory.
+
+- [Rebuild, validate and inspect the mantle sets](ASSET_PRODUCTION_GUIDE.md#bundled-mantles)
+- [Capture comparison and verification](VISUAL_QA_REPORT.md#phase-4-mantles)
+- [Atlas payloads and benchmark measurements](PERFORMANCE_REPORT.md#phase-4-mantles)
+
+The asset validator passed 860 referenced frames and 240 directional clips. The authoring script reproduced all 35 PNG and RON files byte-for-byte. Windows workspace checks, strict Clippy and independent release builds passed with both feature configurations. The terminal suite passed 122 tests and the GPU suite passed 129, with one benchmark ignored in each. The repository-wide formatting check reports the same 63 paths as the Phase 3 baseline.
+
+Item-driven equipment artwork, dedicated turn blends, and live NPC interaction poses remain open. The asset guide records the available source plates and the specifications for extending them. Phase 5 awaits approval.

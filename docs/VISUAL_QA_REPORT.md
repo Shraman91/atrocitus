@@ -46,3 +46,19 @@ Review caught reversed GPU depth during the tilt and a cropped Greatwood crown. 
 The optimized Windows GPU build presented the native Keep after resize, minimize and restore, borderless fullscreen, and return to windowed mode. The isolated fixture opened and closed the map after each display change, confirming the switch to legacy overlay presentation and back to native. Mixed-DPI and cross-platform display behavior remain unverified.
 
 The terminal release loaded the Keep checkpoint, opened pause, and exited cleanly with TrueColor output and alternate-screen restoration at 120×40, 160×50, and 200×60. The terminal boss projection was verified in the software-renderer tests and the paired legacy gameplay captures.
+
+## Phase 4 mantles
+
+The 1280×800 captures come from the actual game render passes with fixed-step Chapel fixtures on Intel Iris Xe using Vulkan. The five fixtures share the same camera, spawn and aim. The class selection capture uses the existing GPU interface presenter. Its compact sprite previews fit inside the transparent card interiors.
+
+| Knight | Assassin | Mage | Hunter | Alchemist |
+|---|---|---|---|---|
+| [Chapel](ascension-phase-4/chapel-knight-native.png) | [Chapel](ascension-phase-4/chapel-assassin-native.png) | [Chapel](ascension-phase-4/chapel-mage-native.png) | [Chapel](ascension-phase-4/chapel-hunter-native.png) | [Chapel](ascension-phase-4/chapel-alchemist-native.png) |
+
+![Five class previews in the existing class selection](ascension-phase-4/class-selection.png)
+
+The first capture set showed dark cloth and armor losing their silhouettes against the Chapel floor. The native mantle material now applies a cool minimum fill while retaining directional light and emissive details. The courtyard remains dim. The [nave](ascension-phase-4/chapel-nave-native.png) and [Greatwood perspective](ascension-phase-4/greatwood-perspective-native.png) frames show the Knight's silhouette under different lighting and cameras. Each sprite uses the same foot anchor in the native and software views.
+
+The [terminal Chapel frame](ascension-phase-4/chapel-terminal.png) replays the game's 160×50 ANSI output from the same fixture. The software lighting at this spawn is dark enough to suppress most armor detail. The terminal release passed Windows ConPTY playback with bundled art at 120×40, 160×50, and 200×60. Each run loaded a Knight checkpoint, opened pause, restored the alternate screen and exited cleanly. Dedicated terminal emulator and multi-platform presentation checks remain open.
+
+The Windows GPU release loaded the bundled assets from an isolated installation-shaped folder and presented the native Keep. The window successfully resized from 1280×800 to 1009×682, minimized and restored, entered 1536×864 borderless fullscreen and returned to windowed mode. Opening and closing the map after each change confirmed that native presentation resumed.

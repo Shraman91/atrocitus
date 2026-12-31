@@ -436,6 +436,7 @@ pub fn snapshot_fb_region(fb: &Framebuffer, bx: i32, by: i32, bw: usize, bh: usi
 }
 
 pub struct SpriteBank {
+    pub mantles: &'static super::mantles::Mantles,
     // Player Base Body (Wanderer)
     pub body_idle: [[Sprite; 4]; 4],  // 4 directions x 4 breathing frames
     pub body_walk: [[Sprite; 6]; 4],  // 4 directions x 6 walk frames
@@ -530,6 +531,7 @@ pub struct SpriteBank {
 impl SpriteBank {
     pub fn build() -> Self {
         Self {
+            mantles: super::mantles::Mantles::bundled(),
             body_idle: [
                 [
                     generate_base_body_idle(Direction4::South, 0),

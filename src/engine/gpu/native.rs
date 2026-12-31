@@ -74,7 +74,6 @@ pub(super) struct NativeGpu {
     layout: wgpu::BindGroupLayout,
     bind_group: Option<wgpu::BindGroup>,
     terrain_generation: Option<u64>,
-    neutral_normal: wgpu::TextureView,
     sampler: wgpu::Sampler,
     cutout: wgpu::RenderPipeline,
     transparent: wgpu::RenderPipeline,
@@ -185,14 +184,6 @@ impl NativeGpu {
             },
             alpha: wgpu::BlendComponent::OVER,
         };
-        let neutral = texture(
-            device,
-            "native-neutral-normal",
-            [1, 1],
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        );
-        upload(queue, &neutral, [0, 0], [1, 1], 4, &[128, 128, 255, 255]);
         Self {
             atlas,
             mesh: MeshGpu::new(device, queue, &pipeline_layout, &shader),
@@ -205,7 +196,6 @@ impl NativeGpu {
             }),
             bind_group: None,
             terrain_generation: None,
-            neutral_normal: neutral.create_view(&Default::default()),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor::default()),
             cutout: pipeline("native-cutout", None),
             transparent: pipeline("native-transparent", Some(wgpu::BlendState::ALPHA_BLENDING)),
@@ -417,6 +407,7 @@ impl NativeGpu {
         self.stats.terrain_bytes = rgba.len();
         let color = self.atlas.color.create_view(&Default::default());
         let emissive = self.atlas.emission.create_view(&Default::default());
+        let normal = self.atlas.normal.create_view(&Default::default());
         let ground_view = ground_texture.create_view(&Default::default());
         let tex = |binding, view| wgpu::BindGroupEntry {
             binding,
@@ -432,7 +423,7 @@ impl NativeGpu {
                 },
                 tex(1, &color),
                 tex(2, &emissive),
-                tex(3, &self.neutral_normal),
+                tex(3, &normal),
                 tex(4, &ground_view),
                 tex(6, &self.mesh.atlas_view),
                 wgpu::BindGroupEntry {
@@ -519,6 +510,7 @@ fn instance(
             edge = entry.alpha_edges;
             if flip {
                 uv.swap(0, 2);
+                shape[0] = 1.0;
             }
             0.0
         }

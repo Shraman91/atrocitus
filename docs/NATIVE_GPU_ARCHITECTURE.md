@@ -26,3 +26,9 @@ The [projection and footprint rules](HD2D_RENDER_PIPELINE.md#phase-2-chapel-geom
 ## Phase 3 native Keep
 
 The Dread Keep uses the native path in exploration, through the Greatwood encounter, and on victory return. Its GPU mesh and sprite passes take the same [logical camera snapshot](HD2D_RENDER_PIPELINE.md#phase-3-shared-encounter-view) as terminal gameplay. Greatwood part frames use aligned albedo and emissive entries in the resident sprite atlas. Static mesh buffers include the Keep floor and ramparts. Ground warnings use the encounter's active geometry and extent. The legacy GPU option, stacked interfaces, and software debug overlays still use the compatibility presenter.
+
+## Phase 4 player art residency
+
+The native sprite atlas uses one 2048×2048 layout for color, emissive intensity and tangent-space normals. The authored mantle submits the existing world quad footprint with UVs into its 48×64 source frame. Texture upload occurs when a frame first enters the resident set. The stationary frame uses the same slot across draws and resizes. Other sprite types carry neutral normals and keep their existing emissive behavior. Mirroring the UVs also mirrors the authored tangent x component. The normal plate's alpha identifies the player texels that receive minimum fill for silhouette visibility.
+
+The game keeps one validated mantle library for the life of the process. Installing new plates requires a restart so both the compiled preview images and GPU residency are rebuilt. This path supplies material data for the Phase 5 lighting work.
