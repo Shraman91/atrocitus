@@ -38,3 +38,9 @@ NPC portrait art and inventory pictograms are authored in [portraits.rs](../src/
 ## Boss skins and combat particles
 
 The canonical Greatwood grids and rig pivots also feed the terminal gallery and parity fixtures. Keep the raw rig and its composite in agreement when editing those grids. The cinematic skin adds deterministic texture by paint token and source pixel. Use it for both the terminal boss paint and native atlas rasterization so mirrored limbs have the same finish. [Greatwood grid and skin](../src/assets/boss_sprites.rs)
+
+## Terminal mantle sampling
+
+The loader caches a 24×32 world sprite and an 18×24 menu preview from each composited 48×64 mantle frame. The palette average uses covered texels. A small emission accent can take priority over nearby dark pixels, and the normal plate provides a subtle fixed-direction shading cue before scene lighting. Keep the emissive and normal plates aligned with the albedo and equipment layers. Verify the weakest lit accent and narrowest silhouette at both terminal sizes, including the flipped, offscreen-clipped and perspective poses.
+
+In exploration and in the projected Keep, opaque actors contribute only their visible emissive pixels to software lighting. Large bloom remains controlled by the graphics preset. Both software footprints use the same authored clip timing as the native sprites.

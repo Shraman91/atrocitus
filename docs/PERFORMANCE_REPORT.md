@@ -108,3 +108,26 @@ High preset on Windows with Intel Iris Xe and Vulkan, using a 480×300 world pre
 | Exposed heart | 0 | 15 |
 | Perfect deflection | 18 | 21 |
 | Dissolution | 19 | 19 |
+
+## Phase 9 terminal parity
+
+Windows x86-64, optimized headless benchmark. Each scene ran for 10 warm-up frames and 60 measured frames at 120×40, 160×50, and 200×60. Total CPU time includes simulation, software rendering, and ANSI encoding into an in-memory buffer. The table shows the reverse-order repeat for High and the serial Low run at 160×50. Live ConPTY tests checked input, layout, and recovery separately.
+
+| Scene | Phase 8 High p50 / p95 / p99 ms | Phase 9 High p50 / p95 / p99 ms | Phase 9 Low p50 / p95 / p99 ms | Phase 8 High / Phase 9 High / Phase 9 Low mean ANSI diff bytes |
+|---|---:|---:|---:|---:|
+| Ashen Colosseum | 9.085 / 9.896 / 10.290 | 9.247 / 9.768 / 9.860 | 1.968 / 2.326 / 2.446 | 215,770 / 215,764 / 223,590 |
+| Desecrated Chapel | 6.326 / 6.808 / 6.931 | 6.598 / 7.074 / 7.288 | 1.260 / 1.342 / 1.352 | 210,913 / 210,119 / 202,411 |
+| Gloomwood Deep | 5.807 / 6.163 / 6.373 | 6.852 / 7.634 / 7.659 | 1.221 / 1.474 / 1.638 | 189,896 / 190,978 / 199,005 |
+| Greatwood perspective | 18.448 / 19.330 / 19.415 | 17.903 / 18.975 / 19.049 | 4.336 / 4.670 / 4.768 | 207,650 / 206,881 / 192,529 |
+
+High uses the detailed quadrant buffer. Low uses half-block output, a logical-resolution world buffer, and lighter effects. The Low Keep p95 was 3.786 ms at 120×40, 4.670 ms at 160×50, and 6.827 ms at 200×60. At 200×60, Low avoids the 384,000-byte RGBA detail buffer and retains the 96,000-byte logical framebuffer.
+
+High measurements varied between the two runs. For example, Gloomwood at 200×60 had Phase 8 p95 values of 12.890 and 15.448 ms and Phase 9 p95 values of 29.693 and 13.614 ms. The slower Phase 9 sample also had slower simulation update and ANSI encoding. Its isolated detailed fog pass measured 1.625 ms median.
+
+Run the benchmark from the repository root. High is the default. Set the quality override for the separate Low run.
+
+```powershell
+cargo test --release --bin atrocitus baseline_bench -- --ignored --nocapture
+$env:ATROCITUS_BENCH_QUALITY = 'low'
+cargo test --release --bin atrocitus baseline_bench -- --ignored --nocapture
+```

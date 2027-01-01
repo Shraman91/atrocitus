@@ -1159,7 +1159,7 @@ impl Scene for ForestScene {
                 }
                 arena.clear(Color::BLACK);
                 self.render_perspective(&mut arena, bank, center);
-                fb.blend_detail(&arena, t * t * (3.0 - 2.0 * t));
+                fb.blend_world(&arena, t * t * (3.0 - 2.0 * t));
             } else {
                 self.render_perspective(fb, bank, center);
                 self.draw_arena_text(fb);
@@ -1175,10 +1175,14 @@ impl Scene for ForestScene {
 impl ForestScene {
     fn render_perspective(&self, fb: &mut Framebuffer, bank: &SpriteBank, center: (f32, f32)) {
         let mut scratch = self.arena_scratch.borrow_mut();
-        let detail = fb.begin_detail();
-        self.render_arena(detail, bank, center, &mut scratch);
+        let target = if self.post_process.use_quadrants {
+            fb.begin_detail()
+        } else {
+            &mut *fb
+        };
+        self.render_arena(target, bank, center, &mut scratch);
         if self.post_process.enable_dither {
-            PostProcessor::apply_film_grain(detail, 0);
+            PostProcessor::apply_film_grain(target, 0);
         }
         let vig = if self.post_process.vignette_strength > 0.0 {
             0.26f32.min(self.post_process.vignette_strength)
@@ -1186,9 +1190,11 @@ impl ForestScene {
             0.0
         };
         if vig > 0.0 {
-            PostProcessor::apply_vignette_cached(detail, vig, &mut scratch.post);
+            PostProcessor::apply_vignette_cached(target, vig, &mut scratch.post);
         }
-        fb.resolve_detail();
+        if self.post_process.use_quadrants {
+            fb.resolve_detail();
+        }
     }
 
     fn exploration_lights(
@@ -1511,9 +1517,9 @@ impl ForestScene {
             }
         }
 
-        // 8. Promote crisp unlit scene into 2x2 quadrant detail buffer, then run shared FX.
-        glows.retain(|(index, col)| fb.pixels[*index] == *col);
-        super::render_fx::apply_exploration_2x_fx(
+        // 8. Light the world at the selected software sampling density.
+        glows.append(&mut fb.emissive_marks);
+        super::render_fx::apply_exploration_fx(
             fb,
             super::render_fx::ExplorationFxParams {
                 ambient: self.lighting.ambient,
@@ -1524,7 +1530,8 @@ impl ForestScene {
                 cam_x,
                 cam_y,
                 time: self.time,
-                drifting_fog: false,
+                fog_time: (self.current_part_id == ForestPartId::DeepForest && self.post_process.use_quadrants)
+                    .then_some(if self.player.accessibility().reduced_motion { 0.0 } else { self.time }),
                 traversal_whiteout_alpha: self.traversal_flash_alpha(),
                 vignette_strength: 0.38,
                 config: self.post_process,
@@ -1725,7 +1732,13 @@ impl ForestScene {
             };
             let cy = rows.saturating_sub(2);
             for (offset, line) in crate::ui::word_wrap(&hint, cols.saturating_sub(4)).iter().enumerate() {
-                ui.print(2, cy + offset, line, Palette::TEXT_MUTED, None);
+                ui.print(
+                    2,
+                    cy + offset,
+                    line,
+                    Palette::TEXT_BRIGHT,
+                    super::combat_hud::PLATE,
+                );
             }
         }
 

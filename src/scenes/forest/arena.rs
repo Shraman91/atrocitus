@@ -883,6 +883,7 @@ pub(super) struct ArenaRenderScratch {
     pose_fb: Framebuffer,
     emissive: Vec<bool>,
     player_tile: Framebuffer,
+    player_emissive: Vec<bool>,
     fx_sprite: Framebuffer,
     col_walls: Vec<Option<WallHit>>,
     skyline: Vec<crate::game::world::terrain::HorizonColumn>,
@@ -899,6 +900,7 @@ impl ArenaRenderScratch {
             pose_fb: Framebuffer::new(224, 184),
             emissive: vec![false; 224 * 184],
             player_tile: Framebuffer::new(96, 96),
+            player_emissive: vec![false; 96 * 96],
             fx_sprite: Framebuffer::new(1, 1),
             col_walls: Vec::with_capacity(400),
             skyline: Vec::with_capacity(400),
@@ -1280,6 +1282,10 @@ impl ForestScene {
                     self.player.y.round() as i32 - 64,
                     view.yaw,
                 );
+                scratch.player_emissive.fill(false);
+                for &(texel, marked) in &tile.emissive_marks {
+                    scratch.player_emissive[texel] = tile.pixels[texel] == marked;
+                }
                 let (x, y, k) = view.project(self.player.x, self.player.y);
                 billboard(
                     fb,
@@ -1288,7 +1294,11 @@ impl ForestScene {
                     x - 48. * k,
                     y - 64. * k,
                     k,
-                    |_, _, _| {},
+                    |source, index, color| {
+                        if scratch.player_emissive[source] {
+                            scratch.glows.push((index, color));
+                        }
+                    },
                 );
             } else {
                 let p = &self.world.props[i];
@@ -1689,6 +1699,80 @@ mod tests {
         }
         let move_dot = (scene.player.x - px0) * dir.0 + (scene.player.y - py0) * dir.1;
         assert!(move_dot > 1.0, "W must advance in the camera/player facing direction");
+    }
+
+    #[test]
+    fn keep_transition_preserves_the_same_encounter_hud_in_all_subcell_modes() {
+        use crate::engine::render_backend::{
+            HeadlessBackend, QualityPreset, RenderBackend, RenderFrame, Viewport,
+        };
+        use crate::engine::renderer::{RendererOptions, SubcellMode};
+        let bank = SpriteBank::build();
+        let vp = Viewport::from_terminal(160, 50);
+        let mut scene = ForestScene::new(Some(ClassKind::Mage), ForestPartId::CastleKeep, 0);
+        let center = (240.0, 150.0);
+        scene.player.x = center.0;
+        scene.player.y = center.1 + 60.0;
+        scene.on_resize(vp.pixel_width, vp.pixel_height);
+        scene.camera.follow(scene.player.x, scene.player.y);
+        scene.camera.x = scene.camera.target_x;
+        scene.camera.y = scene.camera.target_y;
+        let capture_dir = std::env::var_os("ATROCITUS_ASCENSION_TERMINAL_CAPTURE_DIR");
+        let mut frame = Framebuffer::new(vp.pixel_width, vp.pixel_height);
+        for (ticks, state) in [(10, "entrance"), (60, "perspective")] {
+            for _ in 0..ticks {
+                scene.update_arena(1.0 / 60.0, center);
+            }
+            assert!(scene.boss.active());
+            let blend = scene.encounter_camera.blend();
+            if state == "entrance" {
+                assert!((0.0..0.16).contains(&blend));
+            } else {
+                assert!(blend >= 0.16);
+            }
+            let mut reference_ui = None;
+            for (quality, mode) in [
+                (QualityPreset::Low, SubcellMode::HalfBlock),
+                (QualityPreset::High, SubcellMode::Quadrant),
+                (QualityPreset::High, SubcellMode::Braille),
+            ] {
+                let config = quality.terminal_post_process(mode);
+                scene.set_post_process_config(config);
+                frame.clear(Color::BLACK);
+                let mut ui = UiCanvas::new(vp.cols, vp.rows);
+                scene.render(&mut frame, &mut ui, &bank);
+                assert_eq!(frame.detail().is_some(), config.use_quadrants);
+                assert!(frame.pixels.iter().any(|pixel| *pixel != Color::BLACK));
+                let mut backend = HeadlessBackend::new(vp, quality).unwrap();
+                backend.set_renderer_options(RendererOptions {
+                    subcell_mode: mode,
+                    ..RendererOptions::default()
+                });
+                backend
+                    .render(&RenderFrame::from_dual_layer(vp, quality, &frame, &ui))
+                    .unwrap();
+                let label_row = ui.rows - 5;
+                let label: String = ui.cells[label_row * ui.cols..(label_row + 1) * ui.cols]
+                    .iter()
+                    .map(|cell| cell.map_or(' ', |cell| cell.ch))
+                    .collect();
+                assert!(label.contains("BLIGHTED GREATWOOD"), "{state}: {label}");
+                if let Some(ref cells) = reference_ui {
+                    assert_eq!(&ui.cells, cells);
+                } else {
+                    reference_ui = Some(ui.cells.clone());
+                }
+                if let Some(ref dir) = capture_dir {
+                    let dir = std::path::Path::new(dir).join("160x50");
+                    std::fs::create_dir_all(&dir).unwrap();
+                    std::fs::write(
+                        dir.join(format!("{state}-{}.ansi", mode.as_str())),
+                        backend.last_encoded_ansi(),
+                    )
+                    .unwrap();
+                }
+            }
+        }
     }
 
     #[test]

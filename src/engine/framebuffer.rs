@@ -14,6 +14,7 @@ pub struct Framebuffer {
     pub pixels: Vec<Color>,
     detail: Option<Box<Framebuffer>>,
     detail_ready: bool,
+    pub(crate) emissive_marks: Vec<(usize, Color)>,
 }
 
 impl Framebuffer {
@@ -24,11 +25,13 @@ impl Framebuffer {
             pixels: vec![Color::BLACK; width * height],
             detail: None,
             detail_ready: false,
+            emissive_marks: Vec::new(),
         }
     }
 
     pub fn resize(&mut self, width: usize, height: usize) {
         self.detail_ready = false;
+        self.emissive_marks.clear();
         self.width = width;
         self.height = height;
         self.pixels.resize(width * height, Color::BLACK);
@@ -37,6 +40,7 @@ impl Framebuffer {
     #[inline]
     pub fn clear(&mut self, color: Color) {
         self.detail_ready = false;
+        self.emissive_marks.clear();
         self.pixels.fill(color);
     }
 
@@ -173,15 +177,19 @@ impl Framebuffer {
         self.detail.as_deref().filter(|_| self.detail_ready)
     }
 
-    /// Crossfades two resolved detail buffers, keeping any logical overlays in the source.
-    pub fn blend_detail(&mut self, other: &Self, amount: f32) {
-        let (Some(detail), Some(other_detail)) = (self.detail.as_deref_mut(), other.detail()) else {
+    /// Crossfades world buffers, preserving logical overlays over any detail samples.
+    pub fn blend_world(&mut self, other: &Self, amount: f32) {
+        debug_assert_eq!((self.width, self.height), (other.width, other.height));
+        let (Some(detail), Some(other_detail)) = (
+            self.detail.as_deref_mut().filter(|_| self.detail_ready),
+            other.detail(),
+        ) else {
+            self.detail_ready = false;
+            for (from, &to) in self.pixels.iter_mut().zip(&other.pixels) {
+                *from = from.lerp(to, amount);
+            }
             return;
         };
-        debug_assert_eq!((detail.width, detail.height), (other_detail.width, other_detail.height));
-        if !self.detail_ready {
-            return;
-        }
         for (y, row) in self.pixels.chunks_exact(self.width).enumerate() {
             for (x, &logical) in row.iter().enumerate() {
                 let [left, right] = detail.sample_pair(x, y);

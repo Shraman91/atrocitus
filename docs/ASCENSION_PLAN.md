@@ -131,6 +131,12 @@ Build the interface on the Phase 6 viewport and scene stack. Use shared layout b
 
 Reuse the current combat frame data, boss rig, and shared encounter camera. Draw short effects from simulation events and budget cosmetic particles in the GPU pass. Compare the entrance, the four attacks, the exposed heart, a deflection, and dissolution in native and terminal captures. Verify projected warning visibility, unchanged hit and reward behavior, and resident GPU resources after warm-up. [Combat presentation design](HD2D_RENDER_PIPELINE.md#phase-8-combat-presentation)
 
+## Phase 9 terminal parity gates
+
+Build on the Phase 4 mantle plates, Phase 6 environment art, Phase 7 menus and Phase 8 boss presentation. Sample mantle albedo, relief and light accents for the existing software sprite footprints. Preserve the authored pivots and route visible emitting pixels through the exploration and perspective lighting passes. Select logical or detailed world sampling at startup from the terminal capability hints, quality preset and explicit subcell selection. Keep the existing ANSI encoder, viewport contract, floor projection and shared simulation.
+
+Check color separation in Braille, visible emissive details after lighting, the Greatwood transition and HUD across modes, and live resize and restoration at the five requested grids. Compare the same CPU rendering and ANSI workloads with the Phase 8 baseline. Verify independent terminal and GPU builds. [Terminal rendering pipeline](HD2D_RENDER_PIPELINE.md#phase-9-terminal-parity)
+
 ## Later dependencies and gates
 
 | Phase | Depends on | Gate |

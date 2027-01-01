@@ -119,10 +119,29 @@ impl Cell {
     fn from_braille(samples: [Color; 8]) -> Self {
         // Unicode Braille U+2800 bit map for row-major 2x4 samples.
         const BITS: [u32; 8] = [0x01, 0x08, 0x02, 0x10, 0x04, 0x20, 0x40, 0x80];
-        let lumas = samples.map(|c| {
+        let mut values = samples.map(|c| {
             u32::from(c.r) * 77 + u32::from(c.g) * 150 + u32::from(c.b) * 29
         });
-        let avg_luma = lumas.iter().sum::<u32>() / 8;
+        let low = values.iter().copied().min().unwrap_or_default();
+        let high = values.iter().copied().max().unwrap_or_default();
+        if high - low < 8 * 256 {
+            // Hue boundaries can have almost the same brightness. Split on the
+            // dominant RGB axis when the luminance split would lose that edge.
+            let channels = [
+                samples.map(|color| u32::from(color.r)),
+                samples.map(|color| u32::from(color.g)),
+                samples.map(|color| u32::from(color.b)),
+            ];
+            let span = |axis: &[u32; 8]| {
+                axis.iter().max().unwrap_or(&0) - axis.iter().min().unwrap_or(&0)
+            };
+            if let Some(axis) = channels.into_iter().max_by_key(span)
+                && span(&axis) >= 24
+            {
+                values = axis;
+            }
+        }
+        let threshold = values.iter().sum::<u32>() / 8;
 
         let mut mask = 0u32;
         let mut fg_sum = [0u32; 3];
@@ -132,7 +151,7 @@ impl Cell {
 
         for i in 0..8 {
             let c = samples[i];
-            if lumas[i] > avg_luma {
+            if values[i] > threshold {
                 mask |= BITS[i];
                 fg_sum[0] += u32::from(c.r);
                 fg_sum[1] += u32::from(c.g);
@@ -613,6 +632,18 @@ fn encode_diff_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn braille_separates_equal_brightness_colors_with_one_palette_pair() {
+        let red = Color::rgb(96, 0, 0);
+        let blue = Color::rgb(0, 0, 255);
+        let cell = Cell::from_braille([red, blue, red, blue, red, blue, red, blue]);
+        assert_eq!(cell.ch, '\u{28b8}');
+        assert_eq!((cell.fg, cell.bg), (blue, red));
+
+        let flat = Cell::from_braille([red; 8]);
+        assert_eq!((flat.ch, flat.bg), (' ', red));
+    }
 
     #[test]
     fn terminal_wide_glyph_reserves_columns_and_clears_its_tail_on_replacement() {

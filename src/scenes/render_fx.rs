@@ -1,4 +1,4 @@
-//! Shared 2x2 quadrant lighting and post-processing pipeline reused by
+//! Shared terminal lighting and post-processing pipeline reused by
 //! `LobbyScene` and `ForestScene` exploration views.
 
 use crate::engine::color::Color;
@@ -7,7 +7,7 @@ use crate::engine::lighting::{LightingEngine, LightingScratch, PointLight, Shado
 use crate::engine::postprocess::{PostProcessScratch, PostProcessor};
 use crate::engine::render_backend::PostProcessConfig;
 
-/// Reusable scratch storage for `apply_exploration_2x_fx`, avoiding per-frame allocations.
+/// Reusable scratch storage for `apply_exploration_fx`, avoiding per-frame allocations.
 #[derive(Debug, Default)]
 pub struct ExplorationFxScratch {
     pub upscale_src: Vec<Color>,
@@ -28,16 +28,16 @@ pub struct ExplorationFxParams<'a> {
     pub cam_x: i32,
     pub cam_y: i32,
     pub time: f32,
-    pub drifting_fog: bool,
+    pub fog_time: Option<f32>,
     pub traversal_whiteout_alpha: u8,
     pub vignette_strength: f32,
     pub config: PostProcessConfig,
 }
 
-/// Promotes the unlit logical framebuffer into the `2W×2H` detail buffer using
+/// For detailed modes, promotes the logical framebuffer into the `2W×2H` detail buffer using
 /// edge-directed Scale2x bevels, then runs soft directional shadows, ACES filmic
 /// lighting, emissive bloom, optional fog/fade, static 4×4 Bayer dither, and vignette.
-pub fn apply_exploration_2x_fx(
+pub fn apply_exploration_fx(
     fb: &mut Framebuffer,
     params: ExplorationFxParams<'_>,
     scratch: &mut ExplorationFxScratch,
@@ -46,6 +46,31 @@ pub fn apply_exploration_2x_fx(
         ambient: params.ambient,
     };
     let cfg = params.config;
+    if !cfg.use_quadrants {
+        if cfg.enable_soft_shadows
+            && let Some(light) = params.bonfire_light
+        {
+            lighting.render_shadows(
+                fb,
+                &light,
+                params.shadow_casters,
+                params.cam_x,
+                params.cam_y,
+            );
+        }
+        scratch.detail_glows.clear();
+        scratch.detail_glows.extend_from_slice(params.glows);
+        light_and_finish(
+            fb,
+            &params,
+            params.lights,
+            1,
+            &mut scratch.lighting,
+            &mut scratch.post,
+            &mut scratch.detail_glows,
+        );
+        return;
+    }
     {
         let detail = fb.upscale_edge_directed_to_detail_with_scratch(
             params.glows,
@@ -85,53 +110,66 @@ pub fn apply_exploration_2x_fx(
                 params.cam_y * 2,
             );
         }
-        scratch
-            .detail_glows
-            .retain(|(index, col)| detail.pixels[*index] == *col);
-        lighting.apply_lighting_cached(
+        light_and_finish(
             detail,
+            &params,
             &scratch.lights_2x,
-            params.cam_x * 2,
-            params.cam_y * 2,
-            params.time,
+            2,
             &mut scratch.lighting,
+            &mut scratch.post,
+            &mut scratch.detail_glows,
         );
-        for &(index, col) in &scratch.detail_glows {
-            detail.pixels[index] = col;
-        }
-        if cfg.enable_bloom && cfg.bloom_radius > 0 {
-            PostProcessor::apply_emissive_bloom_cached(
-                detail,
-                185,
-                0.44,
-                cfg.bloom_radius,
-                &mut scratch.post,
-            );
-        }
-        if params.drifting_fog {
-            PostProcessor::apply_drifting_fog_cached(detail, params.time, &mut scratch.post);
-        }
-        if params.traversal_whiteout_alpha > 0 {
-            detail.draw_rect(
-                0,
-                0,
-                detail.width as i32,
-                detail.height as i32,
-                Color::rgba(215, 230, 255, params.traversal_whiteout_alpha),
-                true,
-            );
-        }
-        if cfg.enable_dither {
-            PostProcessor::apply_film_grain(detail, 0);
-        }
-        let vig = if cfg.vignette_strength > 0.0 {
-            params.vignette_strength.min(cfg.vignette_strength)
-        } else {
-            0.0
-        };
-        if vig > 0.0 {
-            PostProcessor::apply_vignette_cached(detail, vig, &mut scratch.post);
-        }
     }
     fb.resolve_detail();
+}
+
+fn light_and_finish(
+    fb: &mut Framebuffer,
+    params: &ExplorationFxParams<'_>,
+    lights: &[PointLight],
+    scale: i32,
+    lighting_scratch: &mut LightingScratch,
+    post: &mut PostProcessScratch,
+    glows: &mut Vec<(usize, Color)>,
+) {
+    // Occluded emissive pixels must stay occluded when lighting is applied.
+    glows.retain(|&(index, color)| fb.pixels.get(index) == Some(&color));
+    LightingEngine {
+        ambient: params.ambient,
+    }
+    .apply_lighting_cached(
+        fb,
+        lights,
+        params.cam_x * scale,
+        params.cam_y * scale,
+        params.time,
+        lighting_scratch,
+    );
+    for &(index, color) in glows.iter() {
+        fb.pixels[index] = color;
+    }
+    let cfg = params.config;
+    if cfg.enable_bloom && cfg.bloom_radius > 0 {
+        PostProcessor::apply_emissive_bloom_cached(fb, 185, 0.44, cfg.bloom_radius, post);
+    }
+    if let Some(time) = params.fog_time {
+        PostProcessor::apply_drifting_fog_cached(fb, time, post);
+    }
+    if params.traversal_whiteout_alpha > 0 {
+        fb.draw_rect(
+            0,
+            0,
+            fb.width as i32,
+            fb.height as i32,
+            Color::rgba(215, 230, 255, params.traversal_whiteout_alpha),
+            true,
+        );
+    }
+    if cfg.enable_dither {
+        PostProcessor::apply_film_grain(fb, 0);
+    }
+    let vignette = params.vignette_strength.min(cfg.vignette_strength);
+    if vignette > 0.0 {
+        PostProcessor::apply_vignette_cached(fb, vignette, post);
+    }
 }

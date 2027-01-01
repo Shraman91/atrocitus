@@ -93,3 +93,18 @@ Phase 7 was pushed to `origin/main` as `94c92f2`.
 Combat hitboxes and resolved hits emit directional weapon trails, impact shards, deflection arcs, guard-break rings, spell effects and ash through the shared particle state. Greatwood uses rusted bark and mint-lit growths, countdown marks on the target circles, phase-specific lighting and an ash dissolution in both editions. The Hollow Executioner remains a headless controller fixture. [Combat presentation design](HD2D_RENDER_PIPELINE.md#phase-8-combat-presentation)
 
 Windows workspace checks, strict Clippy, and independent release builds passed for both build configurations. The terminal suite passed 126 tests and the GPU suite passed 138, with one benchmark ignored in each. The workspace formatter reports 59 paths with pre-existing drift, down from 60 in Phase 7. [Encounter captures and verification](VISUAL_QA_REPORT.md#phase-8-combat-presentation)
+
+Phase 8 was committed as `f82f7e1`.
+
+## Phase 9 — Terminal edition visual parity
+
+Half-block mode shades the logical world buffer, including during the Greatwood camera transition. Quadrant and Braille modes use the detailed buffer. Auto selects a sampling mode from the terminal capability hints and the quality preset. Explicit terminal modes take precedence.
+
+The five class mantles use cached software samples with directional relief and preserved emission. Gloomwood adds a software fog treatment in the detailed modes. The Greatwood control legend uses the same dark plate as its encounter indicators for legibility over the arena floor.
+
+- [Terminal rendering pipeline](HD2D_RENDER_PIPELINE.md#phase-9-terminal-parity)
+- [Asset authoring and sampling](ASSET_PRODUCTION_GUIDE.md#terminal-mantle-sampling)
+- [Visual QA](VISUAL_QA_REPORT.md#phase-9-terminal-parity)
+- [Terminal measurements](PERFORMANCE_REPORT.md#phase-9-terminal-parity)
+
+Windows workspace checks, strict Clippy, and independent optimized game builds passed in both feature configurations. The terminal suite passed 130 tests and the GPU suite passed 142, with one benchmark ignored in each. The workspace formatter reports 57 paths with pre-existing drift, down from 59 in Phase 8.

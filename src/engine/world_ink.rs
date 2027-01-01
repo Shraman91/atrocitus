@@ -13,10 +13,7 @@ pub(crate) trait WorldInk {
         ground_z: f32,
         flip: bool,
         alpha: u8,
-    ) {
-        let [x, y, _, _] = frame.world_rect(feet, flip);
-        self.sprite_at_ground(&frame.terminal, (x, y), ground_z, flip, alpha);
-    }
+    );
     fn sprite_at_ground(
         &mut self,
         sprite: &Sprite,
@@ -49,6 +46,31 @@ impl WorldInk for Framebuffer {
             sprite.draw(self, x, y, flip);
         } else {
             sprite.draw_alpha(self, x, y, flip, alpha);
+        }
+    }
+
+    fn mantle(
+        &mut self,
+        frame: &MantleFrame,
+        feet: (i32, i32),
+        _ground_z: f32,
+        flip: bool,
+        alpha: u8,
+    ) {
+        let [x, y, width, _] = frame.world_rect(feet, flip);
+        self.sprite(&frame.terminal, x, y, flip, alpha);
+        if alpha != 255 {
+            return;
+        }
+        let width = width as usize;
+        for &source in &frame.terminal_glows {
+            let col = source % width;
+            let sx = x + if flip { width - 1 - col } else { col } as i32;
+            let sy = y + (source / width) as i32;
+            if self.in_bounds(sx, sy) {
+                let index = sy as usize * self.width + sx as usize;
+                self.emissive_marks.push((index, self.pixels[index]));
+            }
         }
     }
 

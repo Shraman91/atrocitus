@@ -159,3 +159,28 @@ The optimized GPU release continued into Dread Keep through the title’s mouse 
 $env:ATROCITUS_ASCENSION_COMBAT_CAPTURE_DIR = 'target/ascension-combat-captures'
 cargo test --features gpu combat_effects_render_from_live_encounter_states_in_both_editions -- --nocapture
 ```
+
+
+## Phase 9 terminal parity
+
+These 160×50 captures replay the ANSI output of the terminal encoder from controlled Greatwood gameplay states. The same simulation state is rendered at Low in half-block mode and High in quadrant and Braille modes. The encounter fixture asserts the same HUD cells in all three modes during the camera blend and during perspective combat.
+
+| Moment | Half-block | Quadrant | Braille |
+|---|---|---|---|
+| Early camera blend | | [Entrance](ascension-phase-9/entrance-quadrant.png) | |
+| Perspective | [Low](ascension-phase-9/perspective-half.png) | [High](ascension-phase-9/perspective-quadrant.png) | [High](ascension-phase-9/perspective-braille.png) |
+
+The final captures show the Mage's glowing staff and Greatwood's three weak points in every glyph mode. The early camera frame shows the Mage facing the dais. The controls hint uses bright text and a dark backing over the arena floor. The Braille image uses one foreground and one background for each cell.
+
+```powershell
+$env:ATROCITUS_ASCENSION_TERMINAL_CAPTURE_DIR = 'target/ascension-phase9/captures'
+cargo test --lib keep_transition_preserves_the_same_encounter_hud_in_all_subcell_modes -- --nocapture
+```
+
+The optimized Windows terminal release passed live ConPTY checks at 120×40, 160×50, 200×60, 240×40, and 120×70. The probe opened Settings, resumed Dread Keep, opened the pack and map, paused, and exited through the title. TrueColor output, cursor restoration, and alternate-screen restoration were observed. At 160×50 the process displayed the minimum-size warning after a resize to 104×36 and returned to the title after restoring the original size. Separate 160×50 runs passed with explicit half-block, quadrant, and Braille selection at Low. The Braille run emitted Unicode Braille glyphs.
+
+Automated input checks exercised key release and held-key clearing on focus loss. Capability fixtures exercised Windows Terminal, WezTerm, Alacritty, Ghostty, VS Code, iTerm2, Apple Terminal, and a multiplexer environment. Live checks in individual emulator applications remain open.
+
+The asset validator accepted 860 mantle frames and 240 directional clips across the five classes.
+
+The independently built GPU release opened Dread Keep from the title with mouse input. The map overlay and native Keep frame presented after window resizing, minimize and restore, fullscreen, and return to windowed mode. The client area measured 1280×800 initially, 1009×682 after resize, and 1536×864 in fullscreen.

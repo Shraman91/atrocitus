@@ -856,8 +856,8 @@ impl Scene for LobbyScene {
             }
         }
 
-        glows.retain(|(index, col)| fb.pixels[*index] == *col);
-        super::render_fx::apply_exploration_2x_fx(
+        glows.append(&mut fb.emissive_marks);
+        super::render_fx::apply_exploration_fx(
             fb,
             super::render_fx::ExplorationFxParams {
                 ambient: self.lighting.ambient,
@@ -868,7 +868,7 @@ impl Scene for LobbyScene {
                 cam_x,
                 cam_y,
                 time: self.time,
-                drifting_fog: !self.player.accessibility().reduced_motion,
+                fog_time: (!self.player.accessibility().reduced_motion).then_some(self.time),
                 traversal_whiteout_alpha: 0,
                 vignette_strength: 0.40,
                 config: self.post_process,

@@ -54,6 +54,7 @@ pub struct MantleFrame {
     pub normal: Sprite,
     pub terminal: Sprite,
     pub preview: Sprite,
+    pub(crate) terminal_glows: Vec<usize>,
     pivot: [i32; 2],
 }
 
@@ -224,9 +225,19 @@ fn load_mantle(root: &Path, class: ClassKind) -> Result<Mantle, AssetError> {
                         .map_or(Color::rgb(128, 128, 255), |frame| frame.pixels[i]);
                 }
             }
+            let mut terminal_glows = Vec::new();
+            let terminal = reduce(
+                &albedo,
+                &emissive,
+                &normal,
+                (24, 32),
+                Some(&mut terminal_glows),
+            );
+            let preview = reduce(&albedo, &emissive, &normal, (18, 24), None);
             Ok(Some(MantleFrame {
-                terminal: reduce(&albedo, 24, 32),
-                preview: reduce(&albedo, 18, 24),
+                terminal,
+                terminal_glows,
+                preview,
                 albedo,
                 emissive,
                 normal,
@@ -247,35 +258,68 @@ fn aligned(plate: &Sprite, glow: Option<&Sprite>, relief: Option<&Sprite>) -> bo
     })
 }
 
-/// Select an existing source color closest to the covered-pixel mean. Keep
-/// high-contrast details on the plate without blurring the silhouette.
-fn reduce(source: &Sprite, w: usize, h: usize) -> Sprite {
+/// Sample covered texels at the presentation scale. An emissive accent can
+/// survive a whole footprint of dark metal, and empty texels never dilute edges.
+fn reduce(
+    source: &Sprite,
+    emissive: &Sprite,
+    normals: &Sprite,
+    (w, h): (usize, usize),
+    mut glows: Option<&mut Vec<usize>>,
+) -> Sprite {
     let mut result = Sprite::new(w, h);
     for y in 0..h {
         for x in 0..w {
             let xs = x * source.width / w..(x + 1) * source.width / w;
             let ys = y * source.height / h..(y + 1) * source.height / h;
-            let samples = ys.flat_map(|sy| xs.clone().map(move |sx| source.get_pixel(sx, sy)));
+            let samples = ys
+                .flat_map(|sy| xs.clone().map(move |sx| sy * source.width + sx))
+                .filter(|&i| source.pixels[i].a >= 128);
             let (mut sums, mut covered) = ([0; 3], 0);
-            for p in samples.clone().filter(|p| p.a >= 128) {
+            let mut brightest = (95, Color::BLACK);
+            for i in samples.clone() {
+                let p = source.pixels[i];
                 sums[0] += i32::from(p.r);
                 sums[1] += i32::from(p.g);
                 sums[2] += i32::from(p.b);
                 covered += 1;
+
+                let glow = emissive.pixels[i];
+                let peak = glow.r.max(glow.g).max(glow.b);
+                if peak > brightest.0 {
+                    // Give the emitting texel a readable floor without bleaching its hue.
+                    brightest = (
+                        peak,
+                        Color::rgb(p.r.max(glow.r), p.g.max(glow.g), p.b.max(glow.b)),
+                    );
+                }
             }
             if covered == 0 {
                 continue;
             }
+            if brightest.0 > 95 {
+                result.set_pixel(x, y, brightest.1);
+                if let Some(glows) = glows.as_deref_mut() {
+                    glows.push(y * w + x);
+                }
+                continue;
+            }
+
             let mean = sums.map(|channel| channel / covered);
-            let best = samples.filter(|p| p.a >= 128).min_by_key(|p| {
+            let best = samples.min_by_key(|&i| {
+                let p = source.pixels[i];
                 [p.r, p.g, p.b]
                     .into_iter()
                     .zip(mean)
                     .map(|(channel, average)| (i32::from(channel) - average).pow(2))
                     .sum::<i32>()
             });
-            if let Some(p) = best {
-                result.set_pixel(x, y, Color::rgb(p.r, p.g, p.b));
+            if let Some(i) = best {
+                let n = normals.pixels[i];
+                // The authored normal plate has a neutral (128, 128, 255).
+                let tilt = (128.0 - f32::from(n.r)) * 0.10 + (128.0 - f32::from(n.g)) * 0.15;
+                let shade = (1.0 + tilt / 128.0).clamp(0.82, 1.14);
+                result.set_pixel(x, y, source.pixels[i].scale(shade));
             }
         }
     }
@@ -322,6 +366,27 @@ pub fn validate(root: &Path) -> Result<(usize, usize), AssetError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_sampling_retains_covered_edges_and_single_texel_emission() {
+        let mut albedo = Sprite::new(6, 2);
+        let mut emission = Sprite::new(6, 2);
+        let mut normals = Sprite::new(6, 2);
+        albedo.set_pixel(1, 1, Color::rgb(100, 70, 50));
+        normals.set_pixel(1, 1, Color::rgb(32, 32, 255));
+        for x in 4..6 {
+            for y in 0..2 {
+                albedo.set_pixel(x, y, Color::rgb(28, 35, 32));
+            }
+        }
+        emission.set_pixel(5, 1, Color::rgb(42, 218, 170));
+        let mut glows = Vec::new();
+        let terminal = reduce(&albedo, &emission, &normals, (3, 1), Some(&mut glows));
+        assert!(terminal.get_pixel(0, 0).r > 100);
+        assert_eq!(terminal.get_pixel(1, 0), Color::TRANSPARENT);
+        assert_eq!(terminal.get_pixel(2, 0), Color::rgb(42, 218, 170));
+        assert_eq!(glows, [2]);
+    }
 
     #[test]
     fn bundled_plates_validate_and_poses_clamp() {

@@ -54,13 +54,17 @@ fn subcell_modes_and_quality_presets_render_distinct_valid_utf8_ansi() {
 
     for (quality, subcell) in [
         (QualityPreset::Low, SubcellMode::Auto),
-        (QualityPreset::High, SubcellMode::Quadrant),
-        (QualityPreset::High, SubcellMode::Braille),
+        (QualityPreset::High, SubcellMode::HalfBlock),
+        (QualityPreset::High, SubcellMode::Auto),
+        (QualityPreset::Low, SubcellMode::Quadrant),
+        (QualityPreset::Low, SubcellMode::Braille),
     ] {
-        forest.set_post_process_config(quality.post_process_config());
+        let config = quality.terminal_post_process(subcell);
+        forest.set_post_process_config(config);
         fb.clear(Color::BLACK);
         ui.clear();
         forest.render(&mut fb, &mut ui, &bank);
+        assert_eq!(fb.detail().is_some(), config.use_quadrants);
 
         let mut backend = HeadlessBackend::new(vp, quality).unwrap();
         backend.set_renderer_options(RendererOptions {
@@ -68,7 +72,8 @@ fn subcell_modes_and_quality_presets_render_distinct_valid_utf8_ansi() {
             sync_output: true,
             color_step: 1,
         });
-        let frame = RenderFrame::from_dual_layer(vp, quality, &fb, &ui);
+        let mut frame = RenderFrame::from_dual_layer(vp, quality, &fb, &ui);
+        frame.post_process = config;
         let stats = backend.render(&frame).unwrap();
         assert!(stats.bytes_encoded > 0);
         let ansi = std::str::from_utf8(backend.last_encoded_ansi()).unwrap();

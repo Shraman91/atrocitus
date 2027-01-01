@@ -121,10 +121,13 @@ Open **Settings** from the title or pause menu. Use **Tab** to move between Audi
 - Cargo
 - On Linux, ALSA development headers and `pkg-config` for the audio backend
 
-### Run in Release Mode (Recommended for smooth 60 FPS performance)
+### Run in Release Mode
 ```bash
 # Terminal-only backend (default, zero GPU deps)
 cargo run --release -- --renderer terminal
+
+# Terminal performance preset
+cargo run --release -- --renderer terminal --quality low --subcell half
 
 # Optional GPU window with the legacy renderer (wgpu + winit)
 cargo run --release --features gpu -- --renderer gpu
@@ -143,7 +146,7 @@ cargo run --release -- --mods-dir ./my_mods
 - `--renderer <terminal|gpu|auto>` — select backend (`auto` falls back cleanly to terminal if GPU fails)
 - `--gpu-pipeline <legacy|native>` selects GPU world rendering. `legacy` is the default. `native` renders the Desecrated Chapel and Dread Keep with GPU geometry and instanced sprites, using legacy GPU presentation in other areas and stacked overlays. F10 shows the active pipeline. [Ascension visual QA](docs/VISUAL_QA_REPORT.md)
 - `--quality <low|medium|high|ultra>` — presentation quality tier (never changes combat/hitboxes)
-- `--subcell <auto|half|quadrant|braille>` — terminal glyph resolution mode
+- `--subcell <auto|half|quadrant|braille>` — terminal glyph mode. Half-block uses logical world resolution. Quadrant and Braille use the detailed software buffer. Auto considers the quality preset and terminal capability hints.
 - `--color-step <1|2|4|8>` — quantize ANSI RGB channels to lower PTY bandwidth
 - `--no-sync` — disable DEC synchronized output (`?2026h`/`?2026l`)
 - `--fullscreen`, `--no-vsync`, `--integer-scale`, `--crt` — GPU window options (`--features gpu`)

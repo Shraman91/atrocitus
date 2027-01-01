@@ -57,3 +57,9 @@ World passes keep their rendering resolution. The UI maps the logical scene layo
 Emissions come from the existing swing, hit, deflection, guard, spell, and boss cue paths. The fixed-timestep particle state owns positions and lifetimes. Weapon arcs and shockwaves share shape parameters across renderers. The terminal draws small projected strokes. The GPU submits soft motes and thin depth-tested sectors using the native transparent instance batch. Quality culls decorative motes outside the rendering budget and preserves warning geometry.
 
 Greatwood’s original part grids carry a second skin with engraved bark and brighter roots and growths. Both presentations use the same part frames, pivots, wound anchors, and defeat progress. The native shader erodes the rig from the crown using the software dissolve threshold. The shared boss presentation cue tracks entrance, heart exposure and defeat. Camera staging remains in the existing encounter rig. [Combat effects](../src/game/particles/combat.rs) · [Boss presentation cues](../src/game/boss/presentation.rs)
+
+## Phase 9 terminal parity
+
+Half-block mode lights the logical framebuffer. Quadrant and Braille modes construct the 2× world detail buffer using edge-directed scaling in exploration and direct rasterization in the Keep. The arena crossfade works at both sample densities. Picking and orbit use the shared logical viewport at either setting. High and Ultra retain the software shadow and bloom budgets. Gloomwood uses the cached fog pass in the detailed modes, with a stationary pattern when reduced motion is enabled.
+
+Braille uses one foreground and one background per cell. The encoder can split near-equal luminance samples on a color boundary and keeps the Unicode Braille dot mapping. Quadrants continue to use the existing two-color partition. Lighting runs at the selected software density. The encoder still uses dirty row spans, color quantization and synchronized output where selected.

@@ -8,7 +8,8 @@ use atrocitus::engine::framebuffer::Framebuffer;
 use atrocitus::engine::input::InputState;
 use atrocitus::engine::lighting::{LightingEngine, LightingScratch, PointLight, ShadowCaster};
 use atrocitus::engine::postprocess::{PostProcessScratch, PostProcessor};
-use atrocitus::engine::renderer::DiffRenderer;
+use atrocitus::engine::render_backend::QualityPreset;
+use atrocitus::engine::renderer::{DiffRenderer, RendererOptions, SubcellMode};
 use atrocitus::game::classes::ClassKind;
 use atrocitus::game::world::{ForestPartId, World};
 use atrocitus::scenes::Scene;
@@ -35,17 +36,25 @@ fn summarize(label: &str, samples_ms: &mut [f64]) {
     let p95 = percentile(samples_ms, 0.95);
     let p99 = percentile(samples_ms, 0.99);
     let mean = samples_ms.iter().sum::<f64>() / samples_ms.len().max(1) as f64;
-    println!(
-        "  {label:<18} mean={mean:6.3}ms  p50={p50:6.3}ms  p95={p95:6.3}ms  p99={p99:6.3}ms"
-    );
+    println!("  {label:<18} mean={mean:6.3}ms  p50={p50:6.3}ms  p95={p95:6.3}ms  p99={p99:6.3}ms");
 }
 
 fn bench_scene(name: &str, scene: &mut dyn Scene, bank: &SpriteBank, cols: usize, rows: usize) {
+    let low = std::env::var("ATROCITUS_BENCH_QUALITY").as_deref() == Ok("low");
+    if low {
+        scene.set_post_process_config(QualityPreset::Low.post_process_config());
+    }
     let h = rows * 2;
     scene.on_resize(cols, h);
     let mut fb = Framebuffer::new(cols, h);
     let mut ui = UiCanvas::new(cols, rows);
     let mut renderer = DiffRenderer::new(cols, rows);
+    if low {
+        renderer.set_options(RendererOptions {
+            subcell_mode: SubcellMode::HalfBlock,
+            ..RendererOptions::default()
+        });
+    }
     let mut out = Vec::with_capacity(256 * 1024);
     let input = InputState::new();
 
@@ -106,11 +115,11 @@ fn bench_scene(name: &str, scene: &mut dyn Scene, bank: &SpriteBank, cols: usize
     };
 
     println!(
-        "\n[{name} @ {cols}x{rows}]  fb={}x{}  detail={}x{}  ceiling={max_fps:.1} FPS",
-        cols,
-        h,
-        cols * 2,
-        h * 2
+        "\n[{name} @ {cols}x{rows}]  fb={cols}x{h}  detail={}  ceiling={max_fps:.1} FPS",
+        fb.detail().map_or_else(
+            || "off".to_owned(),
+            |detail| format!("{}x{}", detail.width, detail.height)
+        )
     );
     summarize("update", &mut update_ms);
     summarize("render", &mut render_ms);
@@ -127,7 +136,11 @@ fn bench_isolated_passes(cols: usize, rows: usize) {
     let mut fb = Framebuffer::new(dw, dh);
     fb.clear(Color::rgb(64, 58, 72));
     for i in 0..48 {
-        fb.set_pixel((i * 11) % dw as i32, (i * 7) % dh as i32, Color::rgb(255, 195, 92));
+        fb.set_pixel(
+            (i * 11) % dw as i32,
+            (i * 7) % dh as i32,
+            Color::rgb(255, 195, 92),
+        );
     }
     let lights: Vec<PointLight> = (0..10)
         .map(|i| PointLight {
@@ -170,7 +183,11 @@ fn bench_isolated_passes(cols: usize, rows: usize) {
         let t = i as f32 * (1.0 / 60.0);
         fb.clear(Color::rgb(64, 58, 72));
         for k in 0..48 {
-            fb.set_pixel((k * 11) % dw as i32, (k * 7) % dh as i32, Color::rgb(255, 195, 92));
+            fb.set_pixel(
+                (k * 11) % dw as i32,
+                (k * 7) % dh as i32,
+                Color::rgb(255, 195, 92),
+            );
         }
 
         let t0 = Instant::now();
@@ -195,14 +212,19 @@ fn bench_isolated_passes(cols: usize, rows: usize) {
         vignette_ms.push((t6 - t5).as_secs_f64() * 1000.0);
     }
 
-    println!("\n[Isolated 2x detail passes (cached) @ {cols}x{rows} ({dw}x{dh} px, 10 lights, 24 casters)]");
+    println!(
+        "\n[Isolated 2x detail passes (cached) @ {cols}x{rows} ({dw}x{dh} px, 10 lights, 24 casters)]"
+    );
     summarize("shadows", &mut shadow_ms);
     summarize("apply_lighting", &mut light_ms);
     summarize("emissive_bloom", &mut bloom_ms);
     summarize("drifting_fog", &mut fog_ms);
     summarize("bayer_dither", &mut dither_ms);
     summarize("vignette", &mut vignette_ms);
-    println!("  bloom_reused_buf   {}B (0B/frame steady-state alloc)", post_scratch.bloom_buffer_bytes());
+    println!(
+        "  bloom_reused_buf   {}B (0B/frame steady-state alloc)",
+        post_scratch.bloom_buffer_bytes()
+    );
 }
 
 #[test]

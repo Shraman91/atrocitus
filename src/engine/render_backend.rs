@@ -64,6 +64,17 @@ pub enum QualityPreset {
 }
 
 impl QualityPreset {
+    /// Select the software sampling grid for the terminal mode actually in use.
+    pub const fn terminal_post_process(self, mode: SubcellMode) -> PostProcessConfig {
+        let mut config = self.post_process_config();
+        config.use_quadrants = match mode {
+            SubcellMode::Auto => config.use_quadrants,
+            SubcellMode::HalfBlock => false,
+            SubcellMode::Quadrant | SubcellMode::Braille => true,
+        };
+        config
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Low => "low",

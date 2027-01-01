@@ -98,14 +98,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // 2. Verify TrueColor terminal support when activating the terminal backend.
+    let mut post_process = launch_cfg.quality.post_process_config();
     if backend.capabilities().backend_name == "terminal" {
         if let Err(err_msg) = verify_truecolor_support() {
             eprintln!("{}", err_msg);
             std::process::exit(1);
         }
         let term_caps = TerminalCapabilities::detect();
+        let subcell_mode = term_caps.preferred_subcell(launch_cfg.subcell);
+        post_process = launch_cfg.quality.terminal_post_process(subcell_mode);
         backend.set_renderer_options(RendererOptions {
-            subcell_mode: launch_cfg.subcell,
+            subcell_mode,
             sync_output: launch_cfg.sync_output && term_caps.sync_output,
             color_step: launch_cfg.color_step,
         });
@@ -130,7 +133,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut scene_mgr = SceneManager::with_settings(
         Box::new(TitleScene::new()), atrocitus::game::settings::UserSettings::load(),
     );
-    scene_mgr.set_post_process_config(launch_cfg.quality.post_process_config());
+    scene_mgr.set_post_process_config(post_process);
     scene_mgr.on_resize(framebuffer.width, framebuffer.height);
     let mut input = InputState::new();
     input.set_bindings(&scene_mgr.user_settings().bindings);
