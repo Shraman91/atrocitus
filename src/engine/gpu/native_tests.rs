@@ -423,6 +423,13 @@ fn every_existing_region_submits_native_scenery_and_renders_in_terminal() {
 
     let mut lobby = LobbyScene::new(World::build(280, 190));
     lobby.player.set_class(Some(ClassKind::Knight));
+    lobby.on_resize(160, 100);
+    let mut lobby_input = InputState::new();
+    lobby_input.inject_mouse_move(149.0, 89.0);
+    for _ in 0..24 {
+        lobby.update(crate::engine::timing::FIXED_DT_SECS, &lobby_input, &bank);
+    }
+    lobby.frame_scenery_fixture();
     let mut fixtures: Vec<(&str, Atmosphere, Box<dyn Scene>)> =
         vec![("ashen-colosseum", Atmosphere::Colosseum, Box::new(lobby))];
     for (name, part, atm, focus) in [
@@ -456,14 +463,22 @@ fn every_existing_region_submits_native_scenery_and_renders_in_terminal() {
         scene.frame_scenery_fixture(focus[0], focus[1]);
         fixtures.push((name, atm, Box::new(scene)));
     }
+    if capture_dir.is_some() {
+        let mut scene = ForestScene::new(Some(ClassKind::Knight), ForestPartId::Chapel, 0);
+        scene.on_resize(160, 100);
+        scene.frame_scenery_fixture(368.0, 110.0);
+        fixtures.push(("chapel-ossuary", Atmosphere::Chapel, Box::new(scene)));
+    }
     for (name, profile, fixture) in fixtures {
         let mut scene = SceneManager::new(fixture);
         scene.on_resize(160, 100);
         let mut ui = UiCanvas::new(160, 50);
         let mut input = InputState::new();
-        input.inject_mouse_move(93.0, 51.0);
-        for _ in 0..24 {
-            scene.update(crate::engine::timing::FIXED_DT_SECS, &input, &bank);
+        if name != "ashen-colosseum" {
+            input.inject_mouse_move(93.0, 51.0);
+            for _ in 0..24 {
+                scene.update(crate::engine::timing::FIXED_DT_SECS, &input, &bank);
+            }
         }
         for frame in 0..2 {
             ui.clear();

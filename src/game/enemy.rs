@@ -105,6 +105,11 @@ pub fn world_line_of_sight(world: &World, from: (f32, f32), to: (f32, f32)) -> b
     true
 }
 
+// The ranged release pose occupies the opening portion of the existing recovery.
+const SLUDGE_RECOVERY_SECS: f32 = 0.4;
+const ARCHER_RECOVERY_SECS: f32 = 0.35;
+const RELEASE_POSE_SECS: f32 = 0.12;
+
 enum EnemySprite<'a> {
     Raster(&'a crate::assets::sprites::Sprite, i32, i32, u8),
     Grid(&'static enemy_sprites::CharSprite, usize),
@@ -436,7 +441,13 @@ impl Enemy {
         let dx = player_pos.0 - self.x;
         let dy = player_pos.1 - self.y;
         let dist = (dx * dx + dy * dy).sqrt().max(0.1);
-        self.flip_x = dx < 0.0;
+        match self.state {
+            EnemyState::AttackWindup { .. } => {
+                self.flip_x = self.aim_lock.map_or(dx, |(locked_dx, _)| locked_dx) < 0.0;
+            }
+            EnemyState::Attacking { .. } | EnemyState::Recovery { .. } => {}
+            _ => self.flip_x = dx < 0.0,
+        }
 
         match self.state {
             EnemyState::Flinch { mut timer } => {
@@ -630,6 +641,7 @@ impl Enemy {
                 }
                 if timer <= 0.0 {
                     let (locked_dx, locked_dy) = self.aim_lock.take().unwrap_or((dx / dist, dy / dist));
+                    self.flip_x = locked_dx < 0.0;
                     // Execute attack
                     match self.kind {
                         EnemyKind::Sludge => {
@@ -658,7 +670,9 @@ impl Enemy {
                             // Drop acid puddle at current position
                             puddles.push(HazardPuddle::new(self.x + dir_x * 12.0, self.y + dir_y * 12.0, 18.0, 2.0, 3.5, true));
                             self.attack_cooldown = combat_data.enemies.sludge.vomit_cooldown;
-                            self.state = EnemyState::Recovery { timer: 0.4 };
+                            self.state = EnemyState::Recovery {
+                                timer: SLUDGE_RECOVERY_SECS,
+                            };
                         }
                         EnemyKind::Skeleton => {
                             // Shoot poison arrow along telegraphed aim vector
@@ -683,7 +697,9 @@ impl Enemy {
                                 target_pos: (0.0, 0.0),
                             });
                             self.attack_cooldown = combat_data.enemies.skeleton.attack_cooldown;
-                            self.state = EnemyState::Recovery { timer: 0.35 };
+                            self.state = EnemyState::Recovery {
+                                timer: ARCHER_RECOVERY_SECS,
+                            };
                         }
                         EnemyKind::Fly => {
                             // Dive-bite: lower height to Mid band and dash towards telegraphed point
@@ -779,8 +795,9 @@ impl Enemy {
             }
         }
         if let Some(fill) = self.health_bar_fill() {
-            fb.draw_rect(sx - 8, spr_sy - 23, 16, 4, Color::rgb(20, 20, 25), true);
-            fb.draw_rect(sx - 7, spr_sy - 22, fill, 2, Color::rgb(220, 50, 50), true);
+            let bar_y = self.health_bar_y(spr_sy);
+            fb.draw_rect(sx - 8, bar_y, 16, 4, Color::rgb(20, 20, 25), true);
+            fb.draw_rect(sx - 7, bar_y + 1, fill, 2, Color::rgb(220, 50, 50), true);
         }
     }
 
@@ -791,6 +808,15 @@ impl Enemy {
             EnemyKind::Skeleton => (8, 3, Color::rgba(8, 10, 16, 130)),
             EnemyKind::Worm => (6, 2, Color::rgba(12, 10, 14, 120)),
         }
+    }
+
+    fn health_bar_y(&self, feet_y: i32) -> i32 {
+        feet_y
+            - if self.kind == EnemyKind::Skeleton {
+                29
+            } else {
+                23
+            }
     }
 
     fn health_bar_fill(&self) -> Option<i32> {
@@ -805,10 +831,10 @@ impl Enemy {
         use EnemySprite::{Grid, Raster};
         if self.state == EnemyState::Dead {
             return Some(match self.kind {
-                EnemyKind::Sludge => Raster(&bank.sludge_death[2], -13, -12, 180),
-                EnemyKind::Skeleton => Raster(&bank.skeleton_death, -8, -16, 180),
-                EnemyKind::Fly => Raster(&bank.fly_death, -6, -8, 160),
-                EnemyKind::Worm => Raster(&bank.worm_death, -6, -7, 160),
+                EnemyKind::Sludge => Raster(&bank.sludge_death[2], -13, -18, 180),
+                EnemyKind::Skeleton => Raster(&bank.skeleton_death, -8, -25, 180),
+                EnemyKind::Fly => Raster(&bank.fly_death, -6, -9, 160),
+                EnemyKind::Worm => Raster(&bank.worm_death, -6, -8, 160),
             });
         }
         if matches!(self.state, EnemyState::Flinch { .. })
@@ -820,7 +846,11 @@ impl Enemy {
             EnemyKind::Sludge => {
                 let frame = match self.state {
                     EnemyState::AttackWindup { .. } => &bank.sludge_vomit_windup,
-                    EnemyState::Attacking { .. } => &bank.sludge_vomit_spit,
+                    EnemyState::Recovery { timer }
+                        if timer > SLUDGE_RECOVERY_SECS - RELEASE_POSE_SECS =>
+                    {
+                        &bank.sludge_vomit_spit
+                    }
                     EnemyState::Flinch { .. } => &bank.sludge_hit,
                     EnemyState::Chase => &bank.sludge_walk[(self.anim_timer as usize) % 4],
                     _ => &bank.sludge_idle[(self.anim_timer as usize) % 4],
@@ -830,17 +860,30 @@ impl Enemy {
             EnemyKind::Skeleton => Grid(
                 &enemy_sprites::SKELETON,
                 match self.state {
-                    EnemyState::AttackWindup { .. } => 2,
-                    EnemyState::Flinch { .. } => 1,
+                    EnemyState::AttackWindup { .. } => enemy_sprites::ARCHER_DRAW,
+                    EnemyState::Recovery { timer }
+                        if timer > ARCHER_RECOVERY_SECS - RELEASE_POSE_SECS =>
+                    {
+                        enemy_sprites::ARCHER_RELEASE
+                    }
+                    EnemyState::Flinch { .. } => enemy_sprites::ARCHER_HIT,
                     EnemyState::Chase => (self.anim_timer as usize) % 2,
                     _ => 0,
                 },
             ),
-            EnemyKind::Fly => Grid(&enemy_sprites::FLY, (self.anim_timer * 12.0) as usize % 2),
+            EnemyKind::Fly => Grid(
+                &enemy_sprites::FLY,
+                match self.state {
+                    EnemyState::AttackWindup { .. } => enemy_sprites::FLY_WINDUP,
+                    EnemyState::Attacking { .. } => enemy_sprites::FLY_DIVE,
+                    _ => (self.anim_timer * 12.0) as usize % 2,
+                },
+            ),
             EnemyKind::Worm => Grid(
                 &enemy_sprites::WORM,
                 match self.state {
-                    EnemyState::AttackWindup { .. } | EnemyState::Attacking { .. } => 2,
+                    EnemyState::AttackWindup { .. } => enemy_sprites::WORM_WINDUP,
+                    EnemyState::Attacking { .. } => enemy_sprites::WORM_LUNGE,
                     _ => (self.anim_timer * 7.0) as usize % 3,
                 },
             ),
@@ -895,8 +938,9 @@ impl Enemy {
             EnemySprite::Grid(sprite, frame) => draws.grid(sprite, frame, (x, py), self.flip_x),
         }
         if let Some(fill) = self.health_bar_fill() {
-            draws.solid([x - 8, py - 23, 16, 4], Color::rgb(20, 20, 25));
-            draws.solid([x - 7, py - 22, fill, 2], Color::rgb(220, 50, 50));
+            let bar_y = self.health_bar_y(py);
+            draws.solid([x - 8, bar_y, 16, 4], Color::rgb(20, 20, 25));
+            draws.solid([x - 7, bar_y + 1, fill, 2], Color::rgb(220, 50, 50));
         }
     }
 
@@ -925,6 +969,69 @@ mod tests {
     use crate::game::world::Collider;
 
     #[test]
+    fn mob_art_follows_telegraph_release_and_recovery() {
+        let bank = SpriteBank::build();
+        let data = CombatData::default();
+        let windup = EnemyState::AttackWindup {
+            timer: 0.1,
+            max_timer: 0.3,
+        };
+        let active = EnemyState::Attacking { timer: 0.2 };
+
+        let mut sludge = Enemy::new(0, EnemyKind::Sludge, 0.0, 0.0, &data);
+        sludge.state = windup;
+        assert!(
+            matches!(sludge.sprite(&bank), Some(EnemySprite::Raster(sprite, -13, -16, 255))
+            if std::ptr::eq(sprite, &bank.sludge_vomit_windup))
+        );
+        sludge.state = EnemyState::Recovery {
+            timer: SLUDGE_RECOVERY_SECS,
+        };
+        assert!(
+            matches!(sludge.sprite(&bank), Some(EnemySprite::Raster(sprite, -13, -16, 255))
+            if std::ptr::eq(sprite, &bank.sludge_vomit_spit))
+        );
+        sludge.state = EnemyState::Recovery { timer: 0.1 };
+        assert!(
+            matches!(sludge.sprite(&bank), Some(EnemySprite::Raster(sprite, -13, -16, 255))
+            if std::ptr::eq(sprite, &bank.sludge_idle[0]))
+        );
+
+        for (kind, strike, draw, release) in [
+            (
+                EnemyKind::Skeleton,
+                EnemyState::Recovery {
+                    timer: ARCHER_RECOVERY_SECS,
+                },
+                enemy_sprites::ARCHER_DRAW,
+                enemy_sprites::ARCHER_RELEASE,
+            ),
+            (
+                EnemyKind::Fly,
+                active,
+                enemy_sprites::FLY_WINDUP,
+                enemy_sprites::FLY_DIVE,
+            ),
+            (
+                EnemyKind::Worm,
+                active,
+                enemy_sprites::WORM_WINDUP,
+                enemy_sprites::WORM_LUNGE,
+            ),
+        ] {
+            let mut enemy = Enemy::new(0, kind, 0.0, 0.0, &data);
+            enemy.state = windup;
+            assert!(
+                matches!(enemy.sprite(&bank), Some(EnemySprite::Grid(_, frame)) if frame == draw)
+            );
+            enemy.state = strike;
+            assert!(
+                matches!(enemy.sprite(&bank), Some(EnemySprite::Grid(_, frame)) if frame == release)
+            );
+        }
+    }
+
+    #[test]
     fn enemy_los_wall_slide_and_aim_lock_behave_fairly() {
         let data = CombatData::default();
         let mut world = World::build(240, 160);
@@ -948,14 +1055,15 @@ mod tests {
         let mut particles = ParticleSystem::new(8);
         // Halfway through windup: player is straight East.
         skel.update(0.05, (160.0, 80.0), &clear_world, &mut shots, &mut puddles, &mut texts, &mut particles, &data);
-        // Player dodges far North before release!
+        // Player dodges across the archer before release.
         for _ in 0..20 {
-            skel.update(0.02, (80.0, 10.0), &clear_world, &mut shots, &mut puddles, &mut texts, &mut particles, &data);
+            skel.update(0.02, (40.0, 10.0), &clear_world, &mut shots, &mut puddles, &mut texts, &mut particles, &data);
             if !shots.is_empty() {
                 break;
             }
         }
         assert_eq!(shots.len(), 1);
+        assert!(!skel.flip_x, "the bow should face the locked release direction");
         assert!(shots[0].vx > 80.0 && shots[0].vy.abs() < 5.0, "shot must honor locked telegraph direction, got ({}, {})", shots[0].vx, shots[0].vy);
     }
 }

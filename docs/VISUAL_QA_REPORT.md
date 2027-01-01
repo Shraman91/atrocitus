@@ -209,3 +209,23 @@ cargo test -p atrocitus-editor --features gui editor_viewport_edits_and_gallery_
 The optimized editor window passed real mouse input on Windows. The probe painted a terrain stroke, undid and redid it, switched projection and diagnostics, exported a new area, and browsed the asset tab after resizing from 1320×900 to 1033×702. The exported RON retained the painted tiles and passed the independent CLI validator. The fixture's runtime save was unchanged.
 
 The optimized GPU game opened Dread Keep through the Continue button and returned from the map to the native world after resize, minimize and restore, fullscreen, and return to windowed mode.
+
+## Colosseum cast and mob sprite redesign
+
+The [sprite proof](sprite-redesign/sprite-poses.png) shows source pixels at integer zoom. The gameplay captures exercise the normal world rendering paths. Native images use 1280?800 GPU readback on Intel Iris Xe with Vulkan. Terminal images replay 160?50 ANSI frames produced by the software renderer.
+
+| Scene | Captures | Review |
+|---|---|---|
+| Ashen Colosseum | [Native GPU](sprite-redesign/ashen-colosseum-native.png), [terminal](sprite-redesign/ashen-colosseum-terminal.png) | Lantern, hammer and anvil, scarf, and violet cowl distinguish all four NPCs. |
+| Desecrated Chapel | [Native GPU](sprite-redesign/desecrated-chapel-native.png) | Red eye pinpoints and cool wing tips separate Carrion Flies from the flagstones. |
+| Autumnal Woods | [Native GPU](sprite-redesign/autumnal-woods-native.png) | The archer's standing profile and the sludge's low, cracked vessel read at different heights along the caravan route. |
+| Chapel ossuary | [Native GPU](sprite-redesign/chapel-ossuary-native.png), [terminal](sprite-redesign/chapel-ossuary-terminal.png) | Pale rib segments pick out the Corpse Worms on the stone floor. |
+
+The first gameplay captures exposed weak wing and cowl contrast in shadow. The revised sprites concentrate brighter clusters along the wing tips and cowl seams. The archer's health meter now clears its helmet and bow. Automated checks exercise the new pose selection, locked attack facing, NPC foot anchors, and supported terminal Gallery sizes.
+
+To reproduce the native readbacks and ANSI frames, run this from the repository root in PowerShell.
+
+```powershell
+$env:ATROCITUS_ASCENSION_REGION_CAPTURE_DIR = Join-Path (Get-Location) 'target/sprite-review'
+cargo test -p atrocitus --features gpu every_existing_region_submits_native_scenery_and_renders_in_terminal -- --nocapture
+```

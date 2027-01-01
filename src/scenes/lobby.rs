@@ -106,6 +106,14 @@ pub struct LobbyScene {
 }
 
 impl LobbyScene {
+    #[cfg(all(test, feature = "gpu"))]
+    pub(crate) fn frame_scenery_fixture(&mut self) {
+        let x = self.world.width as f32 * 0.5;
+        let y = self.world.height as f32 * 0.5 - 9.0;
+        self.camera.follow(x, y);
+        self.camera.update(2.0);
+    }
+
     fn save_hub(&mut self) -> bool {
         let mut save = SaveData::load();
         save.souls = Some(self.player.souls);

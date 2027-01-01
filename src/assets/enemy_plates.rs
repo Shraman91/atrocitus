@@ -1,0 +1,552 @@
+//! Original forest mob pixel plates. Each mob keeps its logical canvas in every pose.
+
+// Resting vessel.
+pub(super) const SLUDGE_0: &[&str] = &[
+    "..........................",
+    "..........................",
+    "...........KKKKK..........",
+    "...........GUUUGK.........",
+    "..........KGWWWUUGK.......",
+    "..........GWUUTUXGKK......",
+    ".........KKXUTUUUGGK......",
+    "........KLLLGUTGGGGLK.....",
+    ".......KLHHHH11GPKKKLK....",
+    ".......K111P1H1P1QQQKK....",
+    "......KK11PS11P1KKSSQK....",
+    "....KKK11P1S11P11KKKKK....",
+    "...KKLL11S1S11P11LLLLKKKK.",
+    "..KKLPPPP1S11RRRRRLLLLLLK.",
+    ".KLPPQ11QQS1R111LLRRLQSRLK",
+    ".KKLQQQQ111Q111LQSLLRRLLK.",
+    ".KKKKKLLLLLLKKKKKLLLLLLKK.",
+    ".....KKKKKK........K......",
+    "..........................",
+    "..........................",
+];
+
+// Breathing down.
+pub(super) const SLUDGE_1: &[&str] = &[
+    "..........................",
+    "..........................",
+    "..........................",
+    "...........KKKKK..........",
+    "...........GUUUGK.........",
+    "..........KGWWWUUGK.......",
+    "..........GWUUTUXGKK......",
+    ".........KKXUTUUUGGK......",
+    "........KLLLGUTGGGGLK.....",
+    ".......KLHHHH11GPKKKLK....",
+    ".......K11PP1H1P1QQQKK....",
+    "....KKKK1P1S11P1KKSSQK....",
+    "...KKLL11S1S11P11KKKKKKKK.",
+    "..KKLPPPP1S11RRRRRLLLLLLK.",
+    ".KLPPLQ1QQS1R111LLRRLQSRLK",
+    ".KKLQQQQ111Q111LQSLLRRLLK.",
+    ".KKKKKLLLLLLKKKKKLLLLLLKK.",
+    ".....KKKKKK........K......",
+    "..........................",
+    "..........................",
+];
+
+// Creep forward.
+pub(super) const SLUDGE_2: &[&str] = &[
+    "..........................",
+    "..........................",
+    "............KKKKK.........",
+    "............GUUUGK........",
+    "...........KGWWWUUGK......",
+    "...........GWUUTUXGK......",
+    "..........KKXUTUUUGGK.....",
+    ".........KLLLGUTGGGGK.....",
+    "........KLHHHH11GKKKLK....",
+    ".......KK111P1HPPQQQKK....",
+    ".......K11PPS1P1KKSSQK....",
+    "....KKKK1P11S1P11KKKKK....",
+    "...KKLL11PS1S1P11LLLLKKKK.",
+    "..KKLPPPP11S1RRRRRLLLLLLK.",
+    ".KLPPQ11QQS1R111LLRRLQSRLK",
+    ".KKLQQQQ111Q111LQSLLRRLLK.",
+    ".KKKKKLLLLLLKKKKKLLLLLLKK.",
+    ".....KKKKKK........K......",
+    "..........................",
+    "..........................",
+];
+
+// Settling.
+pub(super) const SLUDGE_3: &[&str] = &[
+    "..........................",
+    "..........................",
+    "..........................",
+    "............KKKKK.........",
+    "............GUUUGK........",
+    "...........KGWWWUUGK......",
+    "...........GWUUTUXGK......",
+    "..........KKXUTUUUGGK.....",
+    ".........KLLLGUTGGGGK.....",
+    "........KLHHHH11GKKKLK....",
+    ".......KK11PP1HPPQQQKK....",
+    "....KKKK1PP1S1P1KKSSQK....",
+    "...KKLLL1PS1S1P11KKKKKKKK.",
+    "..KKLPPPP11S1RRRRRLLLLLLK.",
+    ".KLPPLQ1QQS1R111LLRRLQSRLK",
+    ".KKLQQQQ111Q111LQSLLRRLLK.",
+    ".KKKKKLLLLLLKKKKKLLLLLLKK.",
+    ".....KKKKKK........K......",
+    "..........................",
+    "..........................",
+];
+
+// Acid gathered in the open throat.
+pub(super) const SLUDGE_4: &[&str] = &[
+    "...........KKKKK..........",
+    "...........GUUUGK.........",
+    "..........KGWWWUUGK.......",
+    "..........GWUUTUXGKK......",
+    ".........KKXUTUUUGGK......",
+    "........KLLLGUTGGGGKK.....",
+    ".......KLHHHH11GPLKQQK....",
+    ".......K111P1H1PKQQKKQK...",
+    ".......K111S11P1QKSSSSQK..",
+    "......K111PS11P1KSKvvSKK..",
+    "......K111PS11P1KSSKSKK...",
+    "....KKK11P1S11P11LKSKKK...",
+    "...KKLL11S1S11P11LLKLKKKK.",
+    "..KKLPPPP1S11RRRRRLLLLLLK.",
+    ".KLPPQ11QQS1R111LLRRLQSRLK",
+    ".KKLQQQQ111Q111LQSLLRRLLK.",
+    ".KKKKKLLLLLLKKKKKLLLLLLKK.",
+    ".....KKKKKK........K......",
+    "..........................",
+    "..........................",
+];
+
+// Expel acid.
+pub(super) const SLUDGE_5: &[&str] = &[
+    "..........................",
+    "..........................",
+    "...........KKKKK..........",
+    "...........GUUUGK.........",
+    "..........KGWWWUUGK.......",
+    "..........GWUUTUXGKK......",
+    ".........KKXUTUUUGGK......",
+    "........KLLLGUTGGGGKK.....",
+    ".......KLHHHH11GKKKKKK...S",
+    ".......K111P1H1PKKSSSSKvv.",
+    "......KK11PS11P1KKKKvvvKS.",
+    "....KKK11P1S11P11KKKKSK...",
+    "...KKLL11S1S11P11LKKKKKKK.",
+    "..KKLPPPP1S11RRRRRLLLLLLK.",
+    ".KLPPLQ1QQS1R111LLRRLQSRLK",
+    ".KKLQQQQ111Q111LQSLLRRLLK.",
+    ".KKKKKLLLLLLKKKKKLLLLLLKK.",
+    ".....KKKKKK........K......",
+    "..........................",
+    "..........................",
+];
+
+// Recoil.
+pub(super) const SLUDGE_6: &[&str] = &[
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........KKKKK...........",
+    "..........GUUUGK..........",
+    ".........KGWWWUUGK........",
+    ".........GWUUTUXGKK.......",
+    "........KKXUTUUUGGKK......",
+    ".......KLLLGUTGGGGLKK.....",
+    "......KLHHHH11GPLKKKLK....",
+    "......K111P1H11PLQQQKK....",
+    "....KKK11PS111P1KKXXQK....",
+    "...KKLL1SPS111P11KKKKKKKK.",
+    "..KKLPPPP1S11RRRRRLLLLLLK.",
+    ".KLPPQ11QQS1R111LLRRLQSRLK",
+    ".KKLQQQQ111Q111LQSLLRRLLK.",
+    ".KKKKKLLLLLLKKKKKLLLLLLKK.",
+    ".....KKKKKK........K......",
+    "..........................",
+    "..........................",
+];
+
+// Fresh spill.
+pub(super) const SLUDGE_7: &[&str] = &[
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "........KKKKKWGGKKK.......",
+    "......KKKLLLGLLWGLKK......",
+    "....KKLSRSSLLLSSRSSSRL....",
+    ".....KKKKLLSSSLLLLLKK.....",
+    ".............K............",
+    "..........................",
+    "..........................",
+    "..........................",
+];
+
+// Spreading spill.
+pub(super) const SLUDGE_8: &[&str] = &[
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "........KKKKKWGGKKK.......",
+    ".....KKKKLLLGLLWGLKKK.....",
+    "..KKLLRSSSSLLLSSRSSSLLRL..",
+    "...KKKKKKLLSSSLLLLLKKKK...",
+    ".............K............",
+    "..........................",
+    "..........................",
+    "..........................",
+];
+
+// Pooled remains.
+pub(super) const SLUDGE_9: &[&str] = &[
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "..........................",
+    "........KKKKKWGGKKK.......",
+    "....KKKKKLLLGLLWGLKKKK....",
+    "KKLLRLLSSSSLLLSSRSSSLLLLRL",
+    ".KKKKKKKKLLSSSLLLLLKKKKKK.",
+    ".............K............",
+    "..........................",
+    "..........................",
+    "..........................",
+];
+
+// Relaxed bow.
+pub(super) const SKELETON_0: &[&str] = &[
+    "................",
+    ".......K........",
+    "....KKCAA.......",
+    "....KCACCAK.....",
+    "....CAAXXXK.....",
+    "....AAAUKKK.....",
+    "....APUUYUK.....",
+    "....LLPUAA......",
+    "...KLPPALK..G...",
+    "..KLRRPTLLK.UG..",
+    "..KPRPPTWLKKUI..",
+    "..KRPPPTLWKKU.I.",
+    "..KPPPTLLWKU..I.",
+    "..KPPPTLLLWW..I.",
+    "..KLPPTUULKU.IG.",
+    "..KKPUUWLU.U.IG.",
+    "...KPPLLLKU..I..",
+    "...KPLLLLKU..G..",
+    "...KLLLLLKUGG...",
+    "...LLLKLLLG.....",
+    "..KLLLKLLLK.....",
+    "..KLWKKKLWK.....",
+    "..KLLK..LLLK....",
+    "..KLLK..LLLKK...",
+    "..KKKK..KKKK....",
+];
+
+// Moving stance.
+pub(super) const SKELETON_1: &[&str] = &[
+    "................",
+    "................",
+    ".......K........",
+    "....KKCAA.......",
+    "....KCACCAK.....",
+    "....CAAXXXK.....",
+    "....AAAUKKK.....",
+    "....APUUYUK.....",
+    "...KLPPUAA......",
+    "..KLRRPALLK.G...",
+    "..KPRPPTWLKKUG..",
+    "..KRPPPTLWKKUI..",
+    "..KPPPTLLWK.U.I.",
+    "..KPPPTLLLWU..I.",
+    "..KLPPTUULKW..I.",
+    "..KKPUUWLU.U.IG.",
+    "...KPPLLLK.U.IG.",
+    "...KPLLLLKU..I..",
+    "...KLLTLLKU..G..",
+    "...LTTKLLLUGG...",
+    "..KTLLKLLLG.....",
+    "..KTWKKKLWK.....",
+    "..TWLK..LLLK....",
+    "..KLLK..LLLKK...",
+    "..KKKK..KKKK....",
+];
+
+// Drawn bow and poison nock.
+pub(super) const SKELETON_2: &[&str] = &[
+    "................",
+    ".......K........",
+    "....KKCAA.......",
+    "....KCACCAK.....",
+    "....CAAXXXK.....",
+    "....AAAUKKKG....",
+    "....APUUYUKUIG..",
+    "....LLPUAAU..IG.",
+    "...KLPPALU....I.",
+    "..KLRWHTULK...IG",
+    "..KPRPWJJJJJJJJv",
+    "..KRPPPTUHHK..IG",
+    "..KPPPTLULK...I.",
+    "..KPPPTLLUK...I.",
+    "..KLPPTUULU..IG.",
+    "..KKPUUWLUU..I..",
+    "...KPPLLLK.UG...",
+    "...KPLLLLK.G....",
+    "...KLLLLLK......",
+    "...LLLKLLLK.....",
+    "..KLLLKLLLK.....",
+    "..KLWKKKLWK.....",
+    "..KLLK..LLLK....",
+    "..KLLK..LLLKK...",
+    "..KKKK..KKKK....",
+];
+
+// Bow release.
+pub(super) const SKELETON_3: &[&str] = &[
+    "................",
+    ".......K........",
+    "....KKCAA.......",
+    "....KCACCAK.....",
+    "....CAAXXXK.G...",
+    "....AAAUKKK.UI..",
+    "....APUUYUK.U.I.",
+    "....LLPUAA..U.I.",
+    "...KLPPALK..U.IG",
+    "..KLRRPTLLKQU.IG",
+    "..KPRPPQQQWWU.IG",
+    "..KRPPPTLLKKU.I.",
+    "..KPPPTLLLK.U.I.",
+    "..KPPPTLLLK.UIG.",
+    "..KLPPTUULK.UI..",
+    "..KKPUUWLU..UG..",
+    "...KPPLLLK..G...",
+    "...KPLLLLK......",
+    "...KLLLLLK......",
+    "...LLLKLLLK.....",
+    "..KLLLKLLLK.....",
+    "..KLWKKKLWK.....",
+    "..KLLK..LLLK....",
+    "..KLLK..LLLKK...",
+    "..KKKK..KKKK....",
+];
+
+// Recoil.
+pub(super) const SKELETON_4: &[&str] = &[
+    "................",
+    "................",
+    ".......K........",
+    "....KKCAA.......",
+    "....KCACCAK.....",
+    "....CAAXXXK.....",
+    "....AAAUKKK.....",
+    "....APUUYUK.....",
+    "...KLPPUAA......",
+    "..KLRRPALLK.....",
+    "..KPRPPTLLKK....",
+    "..KRPPPTLLKG....",
+    "..KPPPTLWLKUI...",
+    "..KPPPTLLWKU.I..",
+    "..KLPPTUULWW.I..",
+    "..KKPUUWLU.U.I..",
+    "...KPPLLLK.UIG..",
+    "...KPLLLLK.UI...",
+    "...KLLLLLK.UG...",
+    "...LLLKLLLKG....",
+    "..KLLLKLLLK.....",
+    "..KLWKKKLWK.....",
+    "..KLLK..LLLK....",
+    "..KLLK..LLLKK...",
+    "..KKKK..KKKK....",
+];
+
+// Collapsed armor and bow.
+pub(super) const SKELETON_5: &[&str] = &[
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "...K............",
+    "..KKKKKK....K...",
+    "..KKWWPKKKKKKK..",
+    ".KKPLKWLKKKLLLK.",
+    ".KLKKKKKLLGGGGG.",
+    ".KKKK...GG.KKKKK",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
+// Raised wings.
+pub(super) const FLY_0: &[&str] = &[
+    "...K.....KK1",
+    "KEE3K...K13K",
+    "K2223K..131K",
+    "K11123KK31K.",
+    "..K11ccb11K.",
+    "...bcbbceb..",
+    "....bbbbKY..",
+    ".....Kbb.K..",
+    "....K.......",
+];
+
+// Lowered wings.
+pub(super) const FLY_1: &[&str] = &[
+    "............",
+    "............",
+    "..K.........",
+    "KKK1.....KKK",
+    "K1D31ccbKK22",
+    ".K1bcbbcebKK",
+    ".K33bbbbKYKK",
+    ".DKKKKbbKK..",
+    "KKK.K.......",
+];
+
+// Folded wings before the dive.
+pub(super) const FLY_2: &[&str] = &[
+    "............",
+    "............",
+    "KKKKK.......",
+    ".3333KKK....",
+    ".KK11ccbKK..",
+    "..KbcbbcebKK",
+    "..KKbbbbKYKK",
+    "....KKbb2KKK",
+    "....K...K...",
+];
+
+// Dive with mandibles exposed.
+pub(super) const FLY_3: &[&str] = &[
+    "............",
+    "............",
+    "KKKKK.......",
+    ".3333KKK....",
+    ".KK113ddbb..",
+    "..K2bdbbddeK",
+    "..KKbbbbbKKX",
+    "....KKbbbbXK",
+    "........K...",
+];
+
+// Collapsed wings.
+pub(super) const FLY_4: &[&str] = &[
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "...K...K....",
+    "K11KKccK1111",
+    ".KK1c11cgKKK",
+    "...KKKKKK...",
+];
+
+// Stretched crawl.
+pub(super) const WORM_0: &[&str] = &[
+    "............",
+    "............",
+    "............",
+    "....K...KKK.",
+    "..KXYKKKXYXK",
+    ".KXVVXXXVVYK",
+    "KXKKfVVfKKfK",
+    "..KfKffKff..",
+];
+
+// Compressed crawl.
+pub(super) const WORM_1: &[&str] = &[
+    "............",
+    "............",
+    "............",
+    ".....K..KKK.",
+    "...KXYKKXYXK",
+    "..KXVVXXVVYK",
+    ".KXKKfVfKKfK",
+    "..KKfKfKff..",
+];
+
+// Raised front segment.
+pub(super) const WORM_2: &[&str] = &[
+    "............",
+    "............",
+    "............",
+    "....K...KKK.",
+    "..KXYKKKXYXK",
+    ".KXVVXXXVVYK",
+    "KXKKfVVfKKfK",
+    "..KfKffKff..",
+];
+
+// Rearing before the lunge.
+pub(super) const WORM_3: &[&str] = &[
+    ".........K..",
+    "......KKYYK.",
+    "......KYKKYK",
+    ".....KYVKggK",
+    "...KKYVKKKY.",
+    "..KVYKKKKfK.",
+    "KKVKfffffK..",
+    "..KfKKKKKK..",
+];
+
+// Lunge with open jaws.
+pub(super) const WORM_4: &[&str] = &[
+    "............",
+    "..........K.",
+    ".......KKXXY",
+    "......KXXYK.",
+    ".....KXKhhKK",
+    "...XXXKhKfYY",
+    "KKXKKffffKKK",
+    "..KKfKKKKK..",
+];
+
+// Deflated remains.
+pub(super) const WORM_5: &[&str] = &[
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "..KKK....K..",
+    "KKVVXKKKXVKK",
+    "..KKKVVVKKK.",
+];

@@ -43,7 +43,22 @@ In the Keep, use violet haze behind the arena and warm embers around the encount
 | Dread Keep | Violet stone, layered battlements, slit reliefs and crimson oath banners around the existing dais. | Keep the circular combat floor open and the weak points and warnings brighter than the background. |
 ## Interface art
 
-The title combines a bronze Cinzel wordmark, a dying rose window, two layers of ruined cloisters and drifting ash. Interface panels use charcoal surfaces and a single bronze rule. Reserve crimson for danger, pale gold for focused actions and region accents for characters and resources. The four NPC portraits emphasize the Firekeeper’s veil and filigree, the Adventurer’s scarf, Valen’s forge goggles, and Morgana’s violet brim. [UI design system](UI_DESIGN_SYSTEM.md)
+The title combines a bronze Cinzel wordmark, a dying rose window, two layers of ruined cloisters and drifting ash. Interface panels use charcoal surfaces and a single bronze rule. Reserve crimson for danger, pale gold for focused actions and region accents for characters and resources. Dialogue portraits echo the Firekeeper's brass reliquary mask, the Adventurer's russet scarf, Valen's forge visor, and Morgana's swept violet hood. [UI design system](UI_DESIGN_SYSTEM.md)
+## Colosseum cast and forest mobs
+
+| Character | Silhouette and movement |
+|---|---|
+| Firekeeper | Liturgical slate robes, a hammered-brass mask, and a small reliquary lantern that sways on its chain. |
+| Valen | A forge visor and leather apron over a broad stance. The hammer rises and strikes above a low anvil. |
+| Adventurer | A steel hood and travel case frame a russet scarf that moves at the shoulder. |
+| Morgana | A swept violet cowl and a glass vial at the top of a crooked staff. |
+| Acid Sludge | A broken funerary vessel floats on blue-green rot. Exposed acid traces mark the windup and spit. |
+| Bogged Archer | A weathered half-mask and moss mantle frame an amber bow. A bright poison nock marks the draw. |
+| Carrion Fly | Moon-pale wing tips separate the chitin body from dark floors. Tucked wings and exposed mandibles distinguish the dive. |
+| Corpse Worm | Pale, ribbed segments curl upward before the head extends and the mouth opens. |
+
+Keep bright clusters at silhouette breaks and attack cues. Preserve the feet and body anchors when changing individual poses so both renderers keep the same placement in the world. Review the sprites against the actual region lighting and in the F4 Gallery. [Sprite proof](sprite-redesign/sprite-poses.png)
+
 ## Combat and Greatwood
 
 Steel trails use thin pale amber strokes. Perfect deflection uses a mint arc, guard breaks use warm fracture sparks, and spell impacts use violet or moss green. Keep the lit area small so enemy silhouettes and danger boundaries stay visible. Greatwood uses cool bark rims, warm engraved grain and luminous mint growths. The falling canopy dissolves into grey-violet ash.

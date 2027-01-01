@@ -1,5 +1,5 @@
-use super::enemy_sprites;
 use super::palette::Palette;
+use super::{enemy_sprites, npc_sprites};
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
 use crate::game::classes::ClassKind;
@@ -750,31 +750,11 @@ impl SpriteBank {
                 generate_bonfire_frame(2),
                 generate_bonfire_frame(3),
             ],
-            firekeeper_anim: [
-                generate_firekeeper_frame(0),
-                generate_firekeeper_frame(1),
-                generate_firekeeper_frame(2),
-                generate_firekeeper_frame(3),
-            ],
-            firekeeper_portrait: generate_firekeeper_portrait(),
-            blacksmith_anim: [
-                generate_blacksmith_frame(0),
-                generate_blacksmith_frame(1),
-                generate_blacksmith_frame(2),
-                generate_blacksmith_frame(3),
-            ],
-            adventurer_anim: [
-                generate_adventurer_npc_frame(0),
-                generate_adventurer_npc_frame(1),
-                generate_adventurer_npc_frame(2),
-                generate_adventurer_npc_frame(3),
-            ],
-            witch_anim: [
-                generate_witch_frame(0),
-                generate_witch_frame(1),
-                generate_witch_frame(2),
-                generate_witch_frame(3),
-            ],
+            firekeeper_anim: npc_sprites::firekeeper(),
+            firekeeper_portrait: firekeeper_sprite_portrait(),
+            blacksmith_anim: npc_sprites::blacksmith(),
+            adventurer_anim: npc_sprites::adventurer(),
+            witch_anim: npc_sprites::witch(),
 
             colosseum_arch: super::environment::weathered(generate_colosseum_arch(), false),
             broken_column: super::environment::weathered(generate_broken_column(), false),
@@ -819,47 +799,47 @@ impl SpriteBank {
             }),
             fog_wall_gate: generate_fog_wall_gate(),
 
-            sludge_idle: [
-                generate_sludge_idle(0),
-                generate_sludge_idle(1),
-                generate_sludge_idle(2),
-                generate_sludge_idle(3),
-            ],
-            sludge_walk: [
-                generate_sludge_walk(0),
-                generate_sludge_walk(1),
-                generate_sludge_walk(2),
-                generate_sludge_walk(3),
-            ],
-            sludge_vomit_windup: generate_sludge_windup(),
-            sludge_vomit_spit: generate_sludge_spit(),
-            sludge_hit: generate_sludge_hit(),
-            sludge_death: [
-                generate_sludge_death(0),
-                generate_sludge_death(1),
-                generate_sludge_death(2),
-            ],
+            sludge_idle: core::array::from_fn(|frame| enemy_sprites::SLUDGE.to_sprite(frame)),
+            sludge_walk: core::array::from_fn(|frame| {
+                enemy_sprites::SLUDGE.to_sprite((frame + 1) % 4)
+            }),
+            sludge_vomit_windup: enemy_sprites::SLUDGE.to_sprite(enemy_sprites::SLUDGE_WINDUP),
+            sludge_vomit_spit: enemy_sprites::SLUDGE.to_sprite(enemy_sprites::SLUDGE_SPIT),
+            sludge_hit: enemy_sprites::SLUDGE.to_sprite(enemy_sprites::SLUDGE_HIT),
+            sludge_death: core::array::from_fn(|frame| {
+                enemy_sprites::SLUDGE.to_sprite(enemy_sprites::SLUDGE_SPILL_START + frame)
+            }),
 
-            skeleton_idle: core::array::from_fn(|_| [
-                enemy_sprites::SKELETON.to_sprite(0),
-                enemy_sprites::SKELETON.to_sprite(0),
-                enemy_sprites::SKELETON.to_sprite(0),
-                enemy_sprites::SKELETON.to_sprite(0),
-            ]),
-            skeleton_walk: core::array::from_fn(|_| [
-                enemy_sprites::SKELETON.to_sprite(0),
-                enemy_sprites::SKELETON.to_sprite(1),
-                enemy_sprites::SKELETON.to_sprite(0),
-                enemy_sprites::SKELETON.to_sprite(1),
-            ]),
-            skeleton_draw: core::array::from_fn(|_| [
-                enemy_sprites::SKELETON.to_sprite(0),
-                enemy_sprites::SKELETON.to_sprite(1),
-                enemy_sprites::SKELETON.to_sprite(2),
-            ]),
-            skeleton_release: core::array::from_fn(|_| enemy_sprites::SKELETON.to_sprite(2)),
-            skeleton_hit: core::array::from_fn(|_| enemy_sprites::SKELETON.to_sprite(1)),
-            skeleton_death: generate_skeleton_death(),
+            skeleton_idle: core::array::from_fn(|_| {
+                [
+                    enemy_sprites::SKELETON.to_sprite(0),
+                    enemy_sprites::SKELETON.to_sprite(0),
+                    enemy_sprites::SKELETON.to_sprite(0),
+                    enemy_sprites::SKELETON.to_sprite(0),
+                ]
+            }),
+            skeleton_walk: core::array::from_fn(|_| {
+                [
+                    enemy_sprites::SKELETON.to_sprite(0),
+                    enemy_sprites::SKELETON.to_sprite(1),
+                    enemy_sprites::SKELETON.to_sprite(0),
+                    enemy_sprites::SKELETON.to_sprite(1),
+                ]
+            }),
+            skeleton_draw: core::array::from_fn(|_| {
+                [
+                    enemy_sprites::SKELETON.to_sprite(0),
+                    enemy_sprites::SKELETON.to_sprite(1),
+                    enemy_sprites::SKELETON.to_sprite(enemy_sprites::ARCHER_DRAW),
+                ]
+            }),
+            skeleton_release: core::array::from_fn(|_| {
+                enemy_sprites::SKELETON.to_sprite(enemy_sprites::ARCHER_RELEASE)
+            }),
+            skeleton_hit: core::array::from_fn(|_| {
+                enemy_sprites::SKELETON.to_sprite(enemy_sprites::ARCHER_HIT)
+            }),
+            skeleton_death: enemy_sprites::SKELETON.to_sprite(enemy_sprites::ARCHER_FALLEN),
 
             fly_anim: [
                 enemy_sprites::FLY.to_sprite(0),
@@ -867,11 +847,11 @@ impl SpriteBank {
             ],
             fly_shadow: generate_fly_shadow(),
             fly_attack: [
-                enemy_sprites::FLY.to_sprite(0),
-                enemy_sprites::FLY.to_sprite(1),
+                enemy_sprites::FLY.to_sprite(enemy_sprites::FLY_WINDUP),
+                enemy_sprites::FLY.to_sprite(enemy_sprites::FLY_DIVE),
             ],
             fly_hit: enemy_sprites::FLY.to_sprite(1),
-            fly_death: enemy_sprites::FLY.to_sprite(0),
+            fly_death: enemy_sprites::FLY.to_sprite(enemy_sprites::FLY_FALLEN),
 
             worm_anim: [
                 enemy_sprites::WORM.to_sprite(0),
@@ -880,11 +860,11 @@ impl SpriteBank {
                 enemy_sprites::WORM.to_sprite(1),
             ],
             worm_lunge: [
-                enemy_sprites::WORM.to_sprite(1),
-                enemy_sprites::WORM.to_sprite(2),
+                enemy_sprites::WORM.to_sprite(enemy_sprites::WORM_WINDUP),
+                enemy_sprites::WORM.to_sprite(enemy_sprites::WORM_LUNGE),
             ],
             worm_hit: enemy_sprites::WORM.to_sprite(1),
-            worm_death: enemy_sprites::WORM.to_sprite(2),
+            worm_death: enemy_sprites::WORM.to_sprite(enemy_sprites::WORM_FALLEN),
         }
     }
 
@@ -3137,62 +3117,15 @@ fn generate_fog_wall_gate() -> Sprite {
     sp
 }
 
-fn generate_firekeeper_portrait() -> Sprite {
-    let w = 32;
-    let h = 32;
-    let mut sp = Sprite::new(w, h);
-    let skin = Palette::ASH_WHITE;
-    let hair = Palette::MOON_PALE;
-    let crown = Color::rgb(215, 220, 235);
-    let blindfold = Palette::CAVEA_STONE_DARK;
-    let robe = Color::rgb(20, 18, 28);
-    let gold = Palette::GOLD_TRIM;
-    let lantern_glow = Palette::BONFIRE_YELLOW;
-
-    // Robe collar & shoulders
-    for y in 20..32 {
-        for x in 4..28 {
-            sp.pixels[y * w + x] = if x == 15 || x == 16 { gold } else { robe };
+fn firekeeper_sprite_portrait() -> Sprite {
+    let portrait = super::portraits::Portrait::Firekeeper.sprite();
+    let mut sprite = Sprite::new(32, 32);
+    for y in 0..portrait.height {
+        for x in 0..portrait.width {
+            sprite.set_pixel(x + 1, y, portrait.get_pixel(x, y));
         }
     }
-
-    // Pale flowing hair
-    for y in 6..24 {
-        for x in 7..25 {
-            sp.pixels[y * w + x] = hair;
-        }
-    }
-
-    // Face
-    for y in 10..20 {
-        for x in 11..21 {
-            sp.pixels[y * w + x] = skin;
-        }
-    }
-
-    // Veiled Blindfold & Filigree Crown
-    for y in 11..15 {
-        for x in 10..22 {
-            sp.pixels[y * w + x] = blindfold;
-        }
-    }
-    for x in 9..23 {
-        sp.pixels[10 * w + x] = crown;
-        sp.pixels[12 * w + x] = crown;
-    }
-
-    // Lantern light in lower corner
-    for dy in -3..=3 {
-        for dx in -3..=3 {
-            let lx = 6 + dx;
-            let ly = 24 + dy;
-            if (0..32).contains(&lx) && (0..32).contains(&ly) && (dx * dx + dy * dy) <= 8 {
-                sp.pixels[ly as usize * w + lx as usize] = lantern_glow;
-            }
-        }
-    }
-
-    sp
+    sprite
 }
 
 fn generate_bonfire_frame(frame: usize) -> Sprite {
@@ -3256,612 +3189,12 @@ fn generate_bonfire_frame(frame: usize) -> Sprite {
 
 
 
-// -------------------------------------------------------------
-// NPC Generators (4-Frame Idle Cycles)
-// -------------------------------------------------------------
-
-// -------------------------------------------------------------
-// NPC Generators (4-Frame Idle Cycles)
-// -------------------------------------------------------------
-fn generate_firekeeper_frame(frame: usize) -> Sprite {
-    let mut sp = Sprite::new(18, 30);
-    let veil = Palette::ASH_WHITE;
-    let hair = Color::rgb(198, 212, 232);
-    let robe_dark = Color::rgb(36, 40, 58);
-    let robe_mid = Color::rgb(62, 68, 92);
-    let gold = Palette::GOLD_TRIM;
-    let lantern_core = Palette::BONFIRE_CORE;
-    let lantern_glow = Palette::BONFIRE_YELLOW;
-
-    let breathe = if frame == 1 || frame == 2 { 1 } else { 0 };
-
-    // Head, Luminous Veil & Silver Hair
-    sp.fill_rect(7, 3 + breathe, 4, 5, hair);
-    sp.fill_rect(6, 5 + breathe, 6, 2, veil);
-    sp.set_pixel(7, 6 + breathe, Palette::MOON_PALE);
-    sp.set_pixel(10, 6 + breathe, Palette::MOON_PALE);
-    sp.fill_rect(6, 2 + breathe, 6, 1, gold);
-    sp.set_pixel(8, 2 + breathe, Palette::BONFIRE_CORE);
-
-    // Flowing Indigo-Slate Robes with Gold Hem
-    for y in (8 + breathe)..27 {
-        let expand = (y - (8 + breathe)) / 5;
-        let x0 = (6 - expand).max(2);
-        let x1 = (11 + expand).min(15);
-        for x in x0..=x1 {
-            let col = if x == x0 || x == x1 || y == 26 {
-                gold
-            } else if (8..=9).contains(&x) && y < 22 {
-                Color::rgb(82, 88, 118)
-            } else if (x + y) % 2 == 0 {
-                robe_dark
-            } else {
-                robe_mid
-            };
-            sp.set_pixel(x, y, col);
-        }
-    }
-
-    // Swaying Iron Lantern with warm halo core
-    let lx = match frame % 4 {
-        1 => 13,
-        3 => 15,
-        _ => 14,
-    };
-    let ly = 16 + breathe;
-    sp.fill_rect(lx, ly - 1, 1, 2, Palette::IRON_LIGHT);
-    sp.fill_rect(lx, ly, 3, 4, Palette::IRON_DARK);
-    sp.fill_rect(lx + 1, ly + 1, 1, 2, lantern_glow);
-    if frame == 2 || frame == 0 {
-        sp.set_pixel(lx + 1, ly + 1, lantern_core);
-    }
-
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp.add_cool_rim(Palette::RIM_LIGHT_COOL);
-    sp
-}
-
-fn generate_blacksmith_frame(frame: usize) -> Sprite {
-    let mut sp = Sprite::new(22, 34);
-    let skin = Palette::SKIN_MID;
-    let skin_hi = Palette::SKIN_WARM_HIGHLIGHT;
-    let apron = Palette::LEATHER_MID;
-    let apron_hi = Palette::LEATHER_LIGHT;
-    let iron_dark = Palette::IRON_DARK;
-    let iron_mid = Palette::IRON_MID;
-    let iron_bright = Palette::STEEL_GLINT;
-    let spark = Palette::BONFIRE_YELLOW;
-
-    // Muscular Head, Readable Eyes & Grizzled Beard
-    sp.fill_rect(7, 4, 6, 6, skin);
-    sp.fill_rect(7, 4, 6, 1, skin_hi);
-    sp.set_pixel(8, 6, Palette::OUTLINE_DARK);
-    sp.set_pixel(11, 6, Palette::OUTLINE_DARK);
-    sp.fill_rect(7, 7, 6, 4, Color::rgb(82, 74, 68));
-    sp.fill_rect(8, 8, 4, 2, Color::rgb(112, 102, 92));
-
-    // Torso & Forge-Lit Heavy Apron
-    sp.fill_rect(5, 10, 10, 14, apron);
-    sp.fill_rect(7, 11, 6, 10, apron_hi);
-    sp.fill_rect(5, 16, 10, 1, Palette::GOLD_TRIM);
-    sp.fill_rect(4, 10, 2, 7, skin);
-    sp.fill_rect(14, 10, 2, 7, skin);
-
-    // Sturdy Legs & Boots
-    sp.fill_rect(5, 24, 4, 8, iron_dark);
-    sp.fill_rect(11, 24, 4, 8, iron_dark);
-    sp.fill_rect(6, 24, 2, 3, iron_mid);
-    sp.fill_rect(12, 24, 2, 3, iron_mid);
-
-    // Anvil in front with glowing hot billet
-    sp.fill_rect(13, 22, 8, 8, iron_mid);
-    sp.fill_rect(13, 22, 8, 1, iron_bright);
-    sp.fill_rect(14, 21, 5, 1, Palette::BONFIRE_ORANGE);
-    sp.set_pixel(16, 21, Palette::BONFIRE_CORE);
-
-    // Hammer Animation:
-    match frame % 4 {
-        0 => {
-            sp.fill_rect(16, 17, 2, 5, Color::rgb(118, 82, 46));
-            sp.fill_rect(15, 20, 4, 2, iron_bright);
-        }
-        1 => {
-            sp.fill_rect(17, 5, 2, 7, Color::rgb(118, 82, 46));
-            sp.fill_rect(16, 4, 4, 3, iron_bright);
-        }
-        2 => {
-            sp.fill_rect(15, 17, 2, 5, Color::rgb(118, 82, 46));
-            sp.fill_rect(14, 20, 5, 2, iron_bright);
-            // Sparks flying
-            sp.set_pixel(13, 19, spark);
-            sp.set_pixel(15, 17, Palette::BONFIRE_CORE);
-            sp.set_pixel(18, 18, spark);
-            sp.set_pixel(19, 16, Palette::BONFIRE_ORANGE);
-            sp.set_pixel(16, 15, spark);
-            sp.set_pixel(14, 14, Palette::BONFIRE_CORE);
-            sp.set_pixel(17, 13, Palette::BONFIRE_ORANGE);
-        }
-        _ => {
-            sp.fill_rect(16, 14, 2, 6, Color::rgb(118, 82, 46));
-            sp.fill_rect(15, 13, 4, 2, iron_bright);
-            sp.set_pixel(16, 19, Palette::ASH_WHITE);
-            sp.set_pixel(17, 18, Palette::ASH_WHITE);
-        }
-    }
-
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp.add_cool_rim(Palette::RIM_LIGHT_COOL);
-    sp
-}
-
-fn generate_adventurer_npc_frame(frame: usize) -> Sprite {
-    let mut sp = Sprite::new(18, 30);
-    let cowl = Color::rgb(64, 78, 98);
-    let cowl_hi = Color::rgb(104, 124, 152);
-    let tunic = Color::rgb(82, 98, 120);
-    let teal = Palette::MAGE_CYAN;
-    let steel = Palette::STEEL_GLINT;
-
-    // Hooded Cowl with bright shadowed eyes
-    sp.fill_rect(5, 3, 8, 7, cowl);
-    sp.fill_rect(6, 3, 6, 2, cowl_hi);
-    sp.fill_rect(6, 5, 6, 3, Palette::OUTLINE_DARK);
-    sp.set_pixel(7, 6, teal);
-    sp.set_pixel(10, 6, teal);
-
-    // Travel Tunic with teal trim & clasp
-    sp.fill_rect(4, 10, 10, 10, tunic);
-    sp.fill_rect(8, 10, 1, 10, teal);
-    sp.fill_rect(4, 16, 10, 1, Palette::LEATHER_LIGHT);
-    sp.set_pixel(8, 16, Palette::GOLD_TRIM);
-
-    // Legs & Boots
-    sp.fill_rect(5, 20, 3, 8, Palette::IRON_MID);
-    sp.fill_rect(10, 20, 3, 8, Palette::IRON_MID);
-    sp.fill_rect(5, 26, 3, 2, Palette::IRON_DARK);
-    sp.fill_rect(10, 26, 3, 2, Palette::IRON_DARK);
-
-    // Gladius Blade
-    sp.fill_rect(13, 11, 2, 11, steel);
-    sp.fill_rect(12, 13, 4, 1, Palette::GOLD_TRIM);
-
-    // Whetstone & Blade Glint
-    let wy = match frame % 4 {
-        0 => 14,
-        1 => 18,
-        _ => 21,
-    };
-    sp.fill_rect(15, wy, 2, 2, Color::rgb(175, 182, 198));
-
-    if frame == 2 {
-        let gx = 13;
-        let gy = 22;
-        sp.set_pixel(gx, gy, Color::WHITE);
-        sp.set_pixel(gx - 1, gy, steel);
-        sp.set_pixel(gx + 1, gy, steel);
-        sp.set_pixel(gx, gy - 1, steel);
-        sp.set_pixel(gx, gy + 1, steel);
-    }
-
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp.add_cool_rim(Palette::RIM_LIGHT_COOL);
-    sp
-}
-
-fn generate_witch_frame(frame: usize) -> Sprite {
-    let mut sp = Sprite::new(18, 30);
-    let hat = Color::rgb(68, 38, 102);
-    let hat_hi = Color::rgb(108, 66, 152);
-    let robe_dark = Color::rgb(78, 32, 110);
-    let robe_mid = Color::rgb(112, 48, 156);
-    let violet = Color::rgb(228, 108, 255);
-    let candle_flame = Palette::BONFIRE_YELLOW;
-
-    // Crooked Hat with Candle & Buckled Band
-    sp.fill_rect(3, 8, 12, 2, hat_hi);
-    sp.fill_rect(5, 5, 7, 3, hat);
-    sp.fill_rect(7, 2, 4, 3, hat);
-    sp.set_pixel(9, 1, hat_hi);
-    sp.fill_rect(5, 7, 7, 1, violet);
-
-    // Pale face peeking beneath brim
-    sp.fill_rect(7, 10, 4, 2, Palette::SKIN_LIGHT);
-    sp.set_pixel(7, 10, Palette::OUTLINE_DARK);
-    sp.set_pixel(10, 10, violet);
-
-    // Candle perched on hat
-    sp.fill_rect(4, 5, 1, 3, Palette::ASH_WHITE);
-    sp.set_pixel(4, 4, candle_flame);
-    if frame == 3 {
-        sp.set_pixel(4, 3, Palette::BONFIRE_CORE);
-    }
-
-    // Flowing Violet Robes with bright trim
-    for y in 12..27 {
-        let expand = (y - 10) / 4;
-        let x0 = (5 - expand).max(2);
-        let x1 = (11 + expand).min(15);
-        for x in x0..=x1 {
-            let col = if x == x0 || x == x1 || y == 26 {
-                violet
-            } else if (x + y) % 2 == 0 {
-                robe_dark
-            } else {
-                robe_mid
-            };
-            sp.set_pixel(x, y, col);
-        }
-    }
-
-    // Boiling Flask
-    sp.fill_rect(13, 16, 3, 4, Color::rgb(205, 218, 240));
-    sp.fill_rect(13, 17, 3, 3, violet);
-    sp.set_pixel(14, 18, Color::WHITE);
-
-    match frame % 4 {
-        1 => {
-            sp.set_pixel(14, 15, violet);
-        }
-        2 => {
-            sp.set_pixel(14, 13, Color::rgb(255, 210, 255));
-            sp.set_pixel(13, 12, violet);
-            sp.set_pixel(16, 14, violet);
-        }
-        _ => {}
-    }
-
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp.add_cool_rim(Palette::RIM_LIGHT_COOL);
-    sp
-}
-
-// -------------------------------------------------------------
-// Enemy 1: ACID SLUDGE (26x20)
-// -------------------------------------------------------------
-fn generate_sludge_idle(frame: usize) -> Sprite {
-    let mut sp = Sprite::new(26, 20);
-    let moss = Palette::SLUDGE_MOSS_DARK;
-    let mid = Palette::SLUDGE_ACID_MID;
-    let yellow = Palette::SLUDGE_ACID_YELLOW;
-    let core = Palette::SLUDGE_CORE;
-
-    let (dy, dh, dw) = match frame % 4 {
-        1 => (-2, 2, -2),
-        2 => (2, -2, 2),
-        _ => (0, 0, 0),
-    };
-
-    let y_start = (6 + dy).max(2) as usize;
-    let y_end = (18 + dh).min(19) as usize;
-    let x_pad = (3 - dw).max(1) as usize;
-
-    for y in y_start..=y_end {
-        let ny = (y - y_start) as f32 / (y_end - y_start).max(1) as f32;
-        let span = (ny * std::f32::consts::PI).sin().max(0.25);
-        let half_w = (span * (10.5 + dw as f32)).round() as usize;
-        let x0 = 13_usize.saturating_sub(half_w).max(x_pad);
-        let x1 = (13 + half_w).min(25 - x_pad);
-
-        for x in x0..=x1 {
-            let col = if y == y_start || ((x == x0 || x == x1) && ny < 0.65) {
-                yellow
-            } else if ny > 0.78 {
-                moss
-            } else if ny < 0.35 {
-                mid.lerp(yellow, 0.45)
-            } else {
-                mid
-            };
-            sp.set_pixel(x, y, col);
-        }
-    }
-
-    let cy = (11 + dy).clamp(4, 16) as usize;
-    sp.fill_rect(11, cy, 4, 3, core);
-    sp.fill_rect(12, cy - 1, 2, 5, core);
-    // Crisp dark acidic eyes & specular sheen for clear silhouette expression
-    sp.set_pixel(9, cy, Palette::OUTLINE_DARK);
-    sp.set_pixel(16, cy, Palette::OUTLINE_DARK);
-    sp.set_pixel(10, cy - 1, Palette::SLUDGE_CORE);
-    sp.set_pixel(15, cy - 1, Palette::SLUDGE_CORE);
-    sp.set_pixel(8, y_start + 1, Color::WHITE);
-
-    if frame == 2 {
-        sp.fill_rect(10, 14, 6, 2, Palette::VOID_BLACK);
-        sp.set_pixel(11, 16, yellow);
-    }
-
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp.add_cool_rim(Palette::SLUDGE_CORE);
-    sp
-}
-
-fn generate_sludge_walk(frame: usize) -> Sprite {
-    generate_sludge_idle((frame + 1) % 4)
-}
-
-fn generate_sludge_windup() -> Sprite {
-    let mut sp = Sprite::new(26, 20);
-    sp.fill_rect(4, 4, 18, 14, Palette::SLUDGE_ACID_MID);
-    sp.fill_rect(7, 6, 12, 10, Palette::SLUDGE_ACID_YELLOW);
-    sp.fill_rect(9, 8, 8, 6, Palette::SLUDGE_CORE);
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-fn generate_sludge_spit() -> Sprite {
-    let mut sp = Sprite::new(26, 20);
-    sp.fill_rect(2, 8, 16, 10, Palette::SLUDGE_ACID_MID);
-    sp.fill_rect(14, 10, 4, 4, Palette::VOID_BLACK);
-    sp.fill_rect(20, 11, 4, 3, Palette::SLUDGE_ACID_YELLOW);
-    sp.set_pixel(21, 12, Palette::SLUDGE_CORE);
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-fn generate_sludge_hit() -> Sprite {
-    let mut sp = Sprite::new(26, 20);
-    sp.fill_rect(2, 10, 20, 8, Palette::SLUDGE_MOSS_DARK);
-    sp.fill_rect(4, 12, 16, 5, Palette::SLUDGE_ACID_MID);
-    sp.set_pixel(12, 13, Color::rgb(255, 80, 80));
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-fn generate_sludge_death(frame: usize) -> Sprite {
-    let mut sp = Sprite::new(26, 20);
-    let yellow = Palette::SLUDGE_ACID_YELLOW;
-    let moss = Palette::SLUDGE_MOSS_DARK;
-    match frame % 3 {
-        0 => {
-            sp.fill_rect(4, 12, 18, 6, moss);
-            sp.fill_rect(8, 10, 10, 4, Palette::SLUDGE_CORE);
-        }
-        1 => {
-            sp.fill_rect(3, 16, 20, 3, yellow);
-            sp.fill_rect(6, 17, 14, 2, moss);
-        }
-        _ => {
-            sp.fill_rect(2, 18, 22, 1, moss);
-            sp.set_pixel(7, 18, yellow);
-            sp.set_pixel(14, 18, yellow);
-            sp.set_pixel(19, 18, yellow);
-        }
-    }
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-// -------------------------------------------------------------
-// Enemy 2: BOGGED SKELETON ARCHER (18x30)
-// -------------------------------------------------------------
-fn paint_skeleton_base(sp: &mut Sprite, dir: Direction4, frame: usize) {
-    let bone = Palette::BONE_WHITE;
-    let bone_dark = Palette::BOG_BONE_MOSS;
-    let mush_red = Palette::MUSHROOM_RED;
-    let mush_pale = Palette::MUSHROOM_PALE;
-    let eye_poison = Palette::POISON_ARROW_GREEN;
-
-    let bob = if frame % 2 == 1 { 1 } else { 0 };
-
-    sp.fill_rect(7, 4 + bob, 4, 4, bone);
-    sp.fill_rect(8, 8 + bob, 2, 1, bone);
-    if dir != Direction4::North {
-        sp.set_pixel(7, 5 + bob, eye_poison);
-        sp.set_pixel(10, 5 + bob, eye_poison);
-    }
-    sp.set_pixel(6, 3 + bob, mush_red);
-    sp.set_pixel(7, 3 + bob, mush_red);
-    sp.set_pixel(7, 2 + bob, mush_pale);
-
-    sp.fill_rect(8, 9 + bob, 2, 7, bone);
-    sp.fill_rect(6, 10 + bob, 6, 1, bone_dark);
-    sp.fill_rect(6, 12 + bob, 6, 1, bone);
-    sp.fill_rect(7, 14 + bob, 4, 1, bone_dark);
-    sp.set_pixel(5, 9 + bob, mush_red);
-
-    sp.fill_rect(5, 10 + bob, 1, 6, bone);
-    sp.fill_rect(12, 10 + bob, 1, 6, bone);
-    sp.fill_rect(7, 17 + bob, 1, 8, bone);
-    sp.fill_rect(10, 17 + bob, 1, 8, bone);
-}
-
-fn generate_skeleton_idle(dir: Direction4, frame: usize) -> Sprite {
-    let mut sp = Sprite::new(18, 30);
-    paint_skeleton_base(&mut sp, dir, frame);
-    let bx = match dir {
-        Direction4::East => 12,
-        _ => 4,
-    };
-    sp.fill_rect(bx, 8, 1, 14, Palette::LEATHER_MID);
-    sp.set_pixel(bx + 1, 7, Palette::BONE_WHITE);
-    sp.set_pixel(bx + 1, 22, Palette::BONE_WHITE);
-
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp.add_cool_rim(Palette::RIM_LIGHT_COOL);
-    sp
-}
-
-fn generate_skeleton_walk(dir: Direction4, frame: usize) -> Sprite {
-    generate_skeleton_idle(dir, frame)
-}
-
-fn generate_skeleton_draw(dir: Direction4, frame: usize) -> Sprite {
-    let mut sp = Sprite::new(18, 30);
-    paint_skeleton_base(&mut sp, dir, 0);
-
-    sp.fill_rect(13, 7, 1, 15, Palette::LEATHER_MID);
-    sp.set_pixel(14, 6, Palette::BONE_WHITE);
-    sp.set_pixel(14, 22, Palette::BONE_WHITE);
-
-    let arrow_x = match frame % 3 {
-        0 => 12,
-        1 => 10,
-        _ => 8,
-    };
-    sp.fill_rect(arrow_x, 14, 6, 1, Palette::IRON_LIGHT);
-    sp.set_pixel(14, 14, Palette::POISON_ARROW_GREEN);
-    if frame == 2 {
-        sp.set_pixel(14, 15, Palette::POISON_ARROW_GREEN);
-    }
-
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp.add_cool_rim(Palette::RIM_LIGHT_COOL);
-    sp
-}
-
-fn generate_skeleton_release(dir: Direction4) -> Sprite {
-    let mut sp = Sprite::new(18, 30);
-    paint_skeleton_base(&mut sp, dir, 0);
-    sp.fill_rect(13, 7, 1, 15, Palette::LEATHER_MID);
-    sp.fill_rect(14, 14, 4, 1, Palette::POISON_ARROW_GREEN);
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-fn generate_skeleton_hit(dir: Direction4) -> Sprite {
-    let mut sp = Sprite::new(18, 30);
-    paint_skeleton_base(&mut sp, dir, 1);
-    sp.set_pixel(9, 11, Color::rgb(255, 60, 60));
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-fn generate_skeleton_death() -> Sprite {
-    let mut sp = Sprite::new(16, 25);
-    let bone = Palette::BONE_WHITE;
-    sp.fill_rect(3, 20, 10, 3, bone);
-    sp.fill_rect(5, 18, 5, 3, bone);
-    sp.set_pixel(4, 17, Palette::MUSHROOM_RED);
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-// -------------------------------------------------------------
-// Enemy 3: CARRION FLY (12x12 with Ground Shadow)
-// -------------------------------------------------------------
-fn generate_fly_frame(frame: usize) -> Sprite {
-    let mut sp = Sprite::new(12, 12);
-    let chitin = Palette::FLY_CHITIN_DARK;
-    let eye = Palette::FLY_EYE_TOXIC;
-    let wing = Palette::FLY_WING_TRANSLUCENT;
-
-    let y_off = if frame == 0 { 0 } else { 1 };
-
-    sp.fill_rect(5, 5 + y_off, 3, 4, chitin);
-    sp.set_pixel(7, 5 + y_off, eye);
-    sp.set_pixel(7, 6 + y_off, eye);
-
-    if frame == 0 {
-        sp.fill_rect(2, 2, 3, 4, wing);
-        sp.fill_rect(6, 2, 3, 4, wing);
-    } else {
-        sp.fill_rect(1, 6, 4, 2, wing);
-        sp.fill_rect(7, 6, 4, 2, wing);
-    }
-
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
 fn generate_fly_shadow() -> Sprite {
     let mut sp = Sprite::new(12, 4);
     for x in 3..9 {
         sp.set_pixel(x, 1, Color::rgba(4, 5, 8, 120));
         sp.set_pixel(x, 2, Color::rgba(4, 5, 8, 120));
     }
-    sp
-}
-
-fn generate_fly_attack(frame: usize) -> Sprite {
-    let mut sp = generate_fly_frame(frame);
-    sp.fill_rect(8, 6, 2, 2, Palette::FLY_EYE_TOXIC);
-    sp
-}
-
-fn generate_fly_hit() -> Sprite {
-    let mut sp = Sprite::new(12, 12);
-    sp.fill_rect(4, 6, 4, 4, Palette::FLY_CHITIN_DARK);
-    sp.set_pixel(6, 7, Color::rgb(255, 60, 60));
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-fn generate_fly_death() -> Sprite {
-    let mut sp = Sprite::new(12, 12);
-    sp.fill_rect(4, 8, 4, 3, Palette::FLY_CHITIN_DARK);
-    sp.set_pixel(5, 7, Palette::FLY_CHITIN_MID);
-    sp.set_pixel(7, 7, Palette::FLY_CHITIN_MID);
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-// -------------------------------------------------------------
-// Enemy 4: CORPSE WORM (14x10)
-// -------------------------------------------------------------
-fn generate_worm_frame(frame: usize) -> Sprite {
-    let mut sp = Sprite::new(14, 10);
-    let flesh = Palette::WORM_PALE_FLESH;
-    let shadow = Palette::WORM_FLESH_SHADOW;
-    let teeth = Palette::WORM_RING_TEETH;
-
-    match frame % 4 {
-        0 => {
-            sp.fill_rect(2, 4, 8, 3, flesh);
-            sp.fill_rect(8, 3, 4, 4, shadow);
-            sp.set_pixel(11, 4, teeth);
-        }
-        1 => {
-            sp.fill_rect(1, 4, 10, 3, flesh);
-            sp.fill_rect(9, 3, 4, 4, shadow);
-            sp.set_pixel(12, 4, teeth);
-        }
-        2 => {
-            sp.fill_rect(2, 4, 7, 3, flesh);
-            sp.fill_rect(8, 2, 5, 6, shadow);
-            sp.fill_rect(10, 3, 3, 4, teeth);
-            sp.set_pixel(11, 4, Palette::VOID_BLACK);
-            sp.set_pixel(11, 5, Palette::VOID_BLACK);
-        }
-        _ => {
-            sp.fill_rect(3, 4, 7, 3, flesh);
-            sp.fill_rect(8, 3, 4, 4, shadow);
-            sp.set_pixel(11, 4, teeth);
-        }
-    }
-
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-fn generate_worm_lunge(frame: usize) -> Sprite {
-    let mut sp = Sprite::new(14, 10);
-    if frame == 0 {
-        sp.fill_rect(1, 3, 6, 5, Palette::WORM_FLESH_SHADOW);
-        sp.set_pixel(6, 4, Palette::WORM_RING_TEETH);
-    } else {
-        sp.fill_rect(1, 4, 6, 3, Palette::WORM_PALE_FLESH);
-        sp.fill_rect(7, 2, 6, 6, Palette::WORM_FLESH_SHADOW);
-        sp.fill_rect(10, 3, 4, 4, Palette::WORM_RING_TEETH);
-        sp.set_pixel(11, 4, Palette::VOID_BLACK);
-    }
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-fn generate_worm_hit() -> Sprite {
-    let mut sp = Sprite::new(14, 10);
-    sp.fill_rect(3, 4, 8, 4, Palette::WORM_FLESH_SHADOW);
-    sp.set_pixel(7, 5, Color::rgb(255, 60, 60));
-    sp.add_outline(Palette::OUTLINE_DARK);
-    sp
-}
-
-fn generate_worm_death() -> Sprite {
-    let mut sp = Sprite::new(14, 10);
-    sp.fill_rect(2, 6, 10, 2, Palette::WORM_FLESH_SHADOW);
-    sp.set_pixel(11, 6, Palette::WORM_RING_TEETH);
-    sp.add_outline(Palette::OUTLINE_DARK);
     sp
 }
 

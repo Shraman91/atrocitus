@@ -1,20 +1,10 @@
-//! src/assets/enemy_sprites.rs
+//! Forest enemy plates shared by the software renderer and native GPU atlas.
 //!
-//! Forest enemy sprites for Atrocitus (skeleton, fly, worm), with animation frames.
-//!
-//! Each sprite is a grid of characters: `.` is transparent, anything else is a palette colour.
-//! All frames of one sprite have the same size and are bottom-anchored (feet on the last row).
-//!
-//!   skeleton     3 frames  0 = idle, 1 = walk, 2 = bow drawn with a poisoned arrow (attack telegraph)
-//!   fly          2 frames  wings up / down (play fast)
-//!   worm         3 frames  wiggle cycle (spawn several, offset each one's start time)
-//!
-//! Usage:
-//!   let spr = &enemy_sprites::SKELETON;
-//!   spr.draw(time, feet_x, feet_y, flip, |x, y, rgb, emissive| fb.set_pixel(x, y, rgb, emissive));
-//!
-//! `emissive` pixels (eyes, flames, poison) should skip your lighting pass so they glow in the dark.
+//! Each frame keeps the same logical size and bottom-center anchor. A dot is
+//! transparent, and embers and poison highlights carry an emissive mask.
 
+use super::character_ink::ink;
+use super::enemy_plates::*;
 use crate::assets::sprites::Sprite;
 use crate::engine::color::Color;
 use crate::engine::framebuffer::Framebuffer;
@@ -22,25 +12,7 @@ use crate::engine::framebuffer::Framebuffer;
 pub type Rgb = [u8; 3];
 
 pub fn palette(ch: char) -> Option<Rgb> {
-    match ch {
-        'K' => Some([0x09, 0x07, 0x0d]),
-        'M' => Some([0x51, 0x7c, 0x36]),
-        'N' => Some([0xb8, 0xb2, 0x98]),
-        'Q' => Some([0xc9, 0xa0, 0x8e]),
-        'X' => Some([0xa8, 0xcc, 0xe6]),
-        'Z' => Some([0x8a, 0x34, 0x4a]),
-        'e' => Some([0xff, 0x5a, 0x4a]),
-        'j' => Some([0x8c, 0x78, 0x4a]),
-        'k' => Some([0x5c, 0x50, 0x3e]),
-        'm' => Some([0x80, 0xbc, 0x4a]),
-        'n' => Some([0xf2, 0xec, 0xd8]),
-        'q' => Some([0xf7, 0xdf, 0xcc]),
-        'r' => Some([0xdc, 0x4e, 0x46]),
-        'v' => Some([0x8d, 0xff, 0x66]),
-        'w' => Some([0xab, 0x76, 0x44]),
-        'x' => Some([0xd8, 0xec, 0xfc]),
-        _ => None,
-    }
+    ink(ch)
 }
 
 /// Characters that glow by themselves.
@@ -52,6 +24,8 @@ pub fn is_emissive(ch: char) -> bool {
 pub struct CharSprite {
     pub name: &'static str,
     pub frames: &'static [&'static [&'static str]],
+    /// Number of leading frames that form the ambient animation.
+    ambient_frames: usize,
     /// Seconds each frame is shown when looping.
     pub frame_secs: f32,
 }
@@ -65,7 +39,7 @@ impl CharSprite {
 
     /// Frame to show at time `t` (seconds), looping.
     pub fn frame_at(&self, t: f32) -> &'static [&'static str] {
-        let i = ((t / self.frame_secs).max(0.0) as usize) % self.frames.len();
+        let i = ((t / self.frame_secs).max(0.0) as usize) % self.ambient_frames;
         self.frames[i]
     }
 
@@ -110,7 +84,7 @@ impl CharSprite {
 
     /// Draw the looping animation at time `t`.
     pub fn draw<F: FnMut(i32, i32, Rgb, bool)>(&self, t: f32, feet_x: i32, feet_y: i32, flip_x: bool, put: F) {
-        let i = ((t / self.frame_secs).max(0.0) as usize) % self.frames.len();
+        let i = ((t / self.frame_secs).max(0.0) as usize) % self.ambient_frames;
         self.draw_frame(i, feet_x, feet_y, flip_x, put);
     }
 
@@ -122,168 +96,55 @@ impl CharSprite {
     }
 }
 
-// ------------------------------------------------------------------ FRAME DATA
-pub const SKELETON_0: &[&str] = &[
-    "....KKK.........",
-    "...KrnrK........",
-    "....KwKKKKK.....",
-    "...KmMnnnnMmK...",
-    "...KnnnnnnnnK...",
-    "...KnKKnnKKnK...",
-    "...KneKnnKenK...",
-    "...KnnnKKnnnK...",
-    "...KnNmNnNnNK...",
-    "...KKKNNNNKKK...",
-    "......KnnK....ww",
-    "...KNNnnnnNNKw.n",
-    "..KmMKNNNNKnNw.n",
-    "..KnNKKNNKKNnw.n",
-    "..KNnKNNNNKnNw.n",
-    "..KnNKKNNKKNnw.n",
-    "..KnnKNNNNKMnw.n",
-    "..KKKKNNNNKKKKww",
-    "..KnnKKNNKKnnK..",
-    "...KnK....KnK...",
-    "...KmK....KnK...",
-    "...KnK....KnK...",
-    "...KnK....KnK...",
-    "...KnnK..KnnK...",
-    "...KKKK..KKKK...",
-];
+pub(super) const SLUDGE_WINDUP: usize = 4;
+pub(super) const SLUDGE_SPIT: usize = 5;
+pub(super) const SLUDGE_HIT: usize = 6;
+pub(super) const SLUDGE_SPILL_START: usize = 7;
+pub(crate) const ARCHER_DRAW: usize = 2;
+pub(crate) const ARCHER_RELEASE: usize = 3;
+pub(crate) const ARCHER_HIT: usize = 4;
+pub(super) const ARCHER_FALLEN: usize = 5;
+pub(crate) const FLY_WINDUP: usize = 2;
+pub(crate) const FLY_DIVE: usize = 3;
+pub(super) const FLY_FALLEN: usize = 4;
+pub(crate) const WORM_WINDUP: usize = 3;
+pub(crate) const WORM_LUNGE: usize = 4;
+pub(super) const WORM_FALLEN: usize = 5;
 
-pub const SKELETON_1: &[&str] = &[
-    "....KKK.........",
-    "...KrnrK........",
-    "....KwKKKKK.....",
-    "...KmMnnnnMmK...",
-    "...KnnnnnnnnK...",
-    "...KnKKnnKKnK...",
-    "...KneKnnKenK...",
-    "...KnnnKKnnnK...",
-    "...KnNmNnNnNK...",
-    "...KKKNNNNKKK...",
-    "......KnnK....ww",
-    "...KNNnnnnNNKw.n",
-    "..KmMKNNNNKnNw.n",
-    "..KnNKKNNKKNnw.n",
-    "..KNnKNNNNKnNw.n",
-    "..KnNKKNNKKNnw.n",
-    "..KnnKNNNNKMnw.n",
-    "..KKKKNNNNKKKKww",
-    "..KnnKKNNKKnnK..",
-    "....KnK..KnK....",
-    "....KnK..KnK....",
-    "....KnK..KnK....",
-    "....KnK..KnK....",
-    "....KnnKKnnK....",
-    "....KKKKKKKK....",
-];
+pub const SLUDGE: CharSprite = CharSprite {
+    name: "acid sludge",
+    frames: &[
+        SLUDGE_0, SLUDGE_1, SLUDGE_2, SLUDGE_3, SLUDGE_4, SLUDGE_5, SLUDGE_6, SLUDGE_7, SLUDGE_8,
+        SLUDGE_9,
+    ],
+    ambient_frames: 4,
+    frame_secs: 0.18,
+};
 
-pub const SKELETON_2: &[&str] = &[
-    "....KKK.........",
-    "...KrnrK........",
-    "....KwKKKKK.....",
-    "...KmMnnnnMmK...",
-    "...KnnnnnnnnK...",
-    "...KnKKnnKKnK...",
-    "..vKneKnnKenKv..",
-    "...KnnnKKnnnK...",
-    "...KnNmNnNnNK...",
-    "...KKKNNNNKKK...",
-    "......KnnK......",
-    "...KNNnnnnNNK.ww",
-    "..KmMKNNNNKnNw.n",
-    "..KnNKKNNKKNnwn.",
-    "..KNnKNNNNKnNwvv",
-    "..KnNKKNNKKNnwn.",
-    "..KnnKNNNNKMnw.n",
-    "..KKKKNNNNKKKKww",
-    "..KnnKKNNKKnnK..",
-    "...KnK....KnK...",
-    "...KmK....KnK...",
-    "...KnK....KnK...",
-    "...KnK....KnK...",
-    "...KnnK..KnnK...",
-    "...KKKK..KKKK...",
-];
-
-pub const FLY_0: &[&str] = &[
-    "xxx......xxx",
-    "xxxxKKKKxxxx",
-    "XxxKeKKeKxxX",
-    ".xxKkkkkKxx.",
-    "..XKkjjkKX..",
-    "...KkkkkK...",
-    "....KkkK....",
-    "....KvvK....",
-    ".....KK.....",
-];
-
-pub const FLY_1: &[&str] = &[
-    "............",
-    "....KKKK....",
-    "...KeKKeK...",
-    "...KkkkkK...",
-    ".xxKkjjkKxx.",
-    "xxxKkkkkKxxx",
-    "XxxxKkkKxxxX",
-    ".XXxKvvKxXX.",
-    ".....KK.....",
-];
-
-pub const WORM_0: &[&str] = &[
-    ".....KKK....",
-    "....KQqqKK..",
-    "...KqQqqQq..",
-    "..KqqQqqQZqK",
-    ".KqqqQqqQZZK",
-    ".KqqqKKKQqZK",
-    "..KqK...KKqK",
-    "...K........",
-];
-
-pub const WORM_1: &[&str] = &[
-    "...KK.......",
-    "...qqKK....K",
-    "..KqqQqKKKqK",
-    ".KqqqQqqQqZK",
-    ".KqqqQqqQZZK",
-    "..KKKQqqQZq.",
-    ".....KKqQq..",
-    ".......KKK..",
-];
-
-pub const WORM_2: &[&str] = &[
-    "........KK..",
-    "..KK...KQqq.",
-    ".KqqKKKqQZZK",
-    ".KqqqQqqQZZK",
-    "..KqqQqqQqqK",
-    "...qqQqqKK.K",
-    "...KqQqK....",
-    "....KKK.....",
-];
-
-// ---------------------------------------------------------------- SPRITE TABLE
 pub const SKELETON: CharSprite = CharSprite {
-    name: "skeleton",
-    frames: &[SKELETON_0, SKELETON_1, SKELETON_2],
-    frame_secs: 0.3,
+    name: "bogged archer",
+    frames: &[
+        SKELETON_0, SKELETON_1, SKELETON_2, SKELETON_3, SKELETON_4, SKELETON_5,
+    ],
+    ambient_frames: 2,
+    frame_secs: 0.22,
 };
 
 pub const FLY: CharSprite = CharSprite {
-    name: "fly",
-    frames: &[FLY_0, FLY_1],
-    frame_secs: 0.06,
+    name: "carrion fly",
+    frames: &[FLY_0, FLY_1, FLY_2, FLY_3, FLY_4],
+    ambient_frames: 2,
+    frame_secs: 1.0 / 12.0,
 };
 
 pub const WORM: CharSprite = CharSprite {
-    name: "worm",
-    frames: &[WORM_0, WORM_1, WORM_2],
-    frame_secs: 0.12,
+    name: "corpse worm",
+    frames: &[WORM_0, WORM_1, WORM_2, WORM_3, WORM_4, WORM_5],
+    ambient_frames: 3,
+    frame_secs: 1.0 / 7.0,
 };
 
-pub const ALL: &[&CharSprite] = &[&SKELETON, &FLY, &WORM];
+pub const ALL: &[&CharSprite] = &[&SLUDGE, &SKELETON, &FLY, &WORM];
 
 #[cfg(test)]
 mod tests {

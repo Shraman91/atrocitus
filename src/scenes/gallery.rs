@@ -774,8 +774,8 @@ impl Scene for GalleryScene {
                         0 => &bank.skeleton_idle[self.dir_idx][frame_idx % 4],
                         1 | 2 => &bank.skeleton_walk[self.dir_idx][frame_idx % 4],
                         3 => &bank.skeleton_walk[self.dir_idx][1],
-                        4 => &bank.skeleton_draw[self.dir_idx][2],
-                        5 => &bank.skeleton_release[self.dir_idx],
+                        4 => &bank.skeleton_release[self.dir_idx],
+                        5 => &bank.skeleton_draw[self.dir_idx][2],
                         6 => &bank.skeleton_hit[self.dir_idx],
                         _ => &bank.skeleton_death,
                     };
@@ -783,11 +783,12 @@ impl Scene for GalleryScene {
                 }
                 12 => {
                     box_x = center_x - 6;
-                    box_y = pedestal_pixel_y - 18;
+                    box_y = pedestal_pixel_y - if self.state_idx == 7 { 9 } else { 18 };
                     box_w = 12;
                     box_h = 9;
                     let sp = match self.state_idx {
-                        4..=5 => &bank.fly_attack[frame_idx % 2],
+                        4 => &bank.fly_attack[1],
+                        5 => &bank.fly_attack[0],
                         6 => &bank.fly_hit,
                         7 => &bank.fly_death,
                         _ => &bank.fly_anim[frame_idx % 2],
@@ -801,7 +802,8 @@ impl Scene for GalleryScene {
                     box_w = 12;
                     box_h = 8;
                     let sp = match self.state_idx {
-                        3..=5 => &bank.worm_lunge[frame_idx % 2],
+                        3 | 4 => &bank.worm_lunge[1],
+                        5 => &bank.worm_lunge[0],
                         6 => &bank.worm_hit,
                         7 => &bank.worm_death,
                         _ => &bank.worm_anim[frame_idx % 4],
