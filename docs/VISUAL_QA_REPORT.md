@@ -184,3 +184,28 @@ Automated input checks exercised key release and held-key clearing on focus loss
 The asset validator accepted 860 mantle frames and 240 directional clips across the five classes.
 
 The independently built GPU release opened Dread Keep from the title with mouse input. The map overlay and native Keep frame presented after window resizing, minimize and restore, fullscreen, and return to windowed mode. The client area measured 1280×800 initially, 1009×682 after resize, and 1536×864 in fullscreen.
+
+## Phase 10 visual world editor
+
+These 1280×928 GPU readbacks use the same interface and native world passes as the editor window. The fixture paints a bronze tile stroke, undoes and redoes it, then adds a material prism. Both projections show the same draft with collision and light guides. The inspector shows the Knight's east strike on frame two, with the starting-kit normal plate, source pivot and runtime combat bounds.
+
+| Capture | Review |
+|---|---|
+| [Orthographic Chapel](ascension-phase-10/chapel-orthographic.png) | Painted tile boundaries, geometry, collision footprints and light influence |
+| [Perspective Chapel](ascension-phase-10/chapel-perspective.png) | Raised mesh depth, grounded sprites, guide placement and camera picking |
+| [Mantle inspector](ascension-phase-10/mantle-inspector.png) | Direction, clip timeline, equipment layer, normal channel and the full strike contour |
+
+The initial review caught clipped status labels and an attack guide clipped at the viewport edge. The final interface wraps the adapter and fits the asset and attack contour together.
+
+The terminal release passed Windows ConPTY checks at 120×40, 160×50, and 200×60. These runs opened Settings, resumed Dread Keep, opened the pack and map, and restored the terminal on exit. The 160×50 run also crossed the minimum-size resize barrier.
+
+To regenerate the three editor captures in PowerShell, run from the repository root.
+
+```powershell
+$env:ATROCITUS_ASCENSION_EDITOR_CAPTURE_DIR = Join-Path (Get-Location) 'target/ascension-editor-captures'
+cargo test -p atrocitus-editor --features gui editor_viewport_edits_and_gallery_capture_use_the_live_layout -- --nocapture
+```
+
+The optimized editor window passed real mouse input on Windows. The probe painted a terrain stroke, undid and redid it, switched projection and diagnostics, exported a new area, and browsed the asset tab after resizing from 1320×900 to 1033×702. The exported RON retained the painted tiles and passed the independent CLI validator. The fixture's runtime save was unchanged.
+
+The optimized GPU game opened Dread Keep through the Continue button and returned from the map to the native world after resize, minimize and restore, fullscreen, and return to windowed mode.

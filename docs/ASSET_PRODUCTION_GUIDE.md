@@ -44,3 +44,7 @@ The canonical Greatwood grids and rig pivots also feed the terminal gallery and 
 The loader caches a 24×32 world sprite and an 18×24 menu preview from each composited 48×64 mantle frame. The palette average uses covered texels. A small emission accent can take priority over nearby dark pixels, and the normal plate provides a subtle fixed-direction shading cue before scene lighting. Keep the emissive and normal plates aligned with the albedo and equipment layers. Verify the weakest lit accent and narrowest silhouette at both terminal sizes, including the flipped, offscreen-clipped and perspective poses.
 
 In exploration and in the projected Keep, opaque actors contribute only their visible emissive pixels to software lighting. Large bloom remains controlled by the graphics preset. Both software footprints use the same authored clip timing as the native sprites.
+
+## World editor asset inspection
+
+Use the [editor Asset tab](WORLD_EDITOR.md#asset-inspection) to review the five validated class mantles. Step through the selected directional clip and inspect pivots, texture channels, and equipment plates independently. Verify authored hit and hurt bounds against the source frame and inspect frame events on the timeline. The viewer can display a shared runtime shape sample on clips where the manifest leaves a box unset.

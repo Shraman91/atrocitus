@@ -108,3 +108,13 @@ The five class mantles use cached software samples with directional relief and p
 - [Terminal measurements](PERFORMANCE_REPORT.md#phase-9-terminal-parity)
 
 Windows workspace checks, strict Clippy, and independent optimized game builds passed in both feature configurations. The terminal suite passed 130 tests and the GPU suite passed 142, with one benchmark ignored in each. The workspace formatter reports 57 paths with pre-existing drift, down from 59 in Phase 8.
+
+Phases 8 and 9 are on `origin/main` at `c95c070`.
+
+## Phase 10 — Visual world editor
+
+The optional `atrocitus-world-editor` opens the forest RON schema with a native GPU viewport. It reuses the CLI session and validators for placement, undo and redo, and protected separate-destination export. The editor includes orthographic and perspective previews, visibility guides, asset inspection and render diagnostics. [World editor guide](WORLD_EDITOR.md)
+
+The terminal workspace passed 132 tests and the GPU workspace passed 144, with one benchmark ignored in each. Five tests passed in the opt-in editor configuration. Dependency checks kept windowing crates out of the default game and CLI editor. The workspace formatter reports 56 paths with pre-existing differences, one fewer than Phase 9. [Editor verification and captures](VISUAL_QA_REPORT.md#phase-10-visual-world-editor)
+
+Independent optimized terminal, GPU, and editor builds passed. Strict Clippy passed in all three configurations. The live graphical editor exported a draft that passed the CLI validator while preserving its runtime save fixture.

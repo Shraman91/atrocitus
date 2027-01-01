@@ -265,6 +265,28 @@ impl NativeGpu {
         input: &InputState,
         time: f32,
     ) -> Result<Option<WorldView<'a>>, &'static str> {
+        self.extract_with(queue, |list| {
+            let world = manager.world_view(bank, ui, list)?;
+            let [x, y, w, h] = world.camera.map(|v| v as i32);
+            list.overlay(0.02);
+            CursorRenderer::draw_world(
+                list,
+                (w, h),
+                (x, y),
+                input.mouse_pos,
+                CursorStyle::Default,
+                time,
+                input.mouse_ever_detected,
+            );
+            Some(world)
+        })
+    }
+
+    pub(super) fn extract_with<'a>(
+        &mut self,
+        queue: &wgpu::Queue,
+        build: impl FnOnce(&mut WorldList<'_>) -> Option<WorldView<'a>>,
+    ) -> Result<Option<WorldView<'a>>, &'static str> {
         self.stats = NativeStats::default();
         let mut images = AtlasWriter {
             atlas: &mut self.atlas,
@@ -273,25 +295,21 @@ impl NativeGpu {
             overflow: false,
         };
         let mut list = WorldList::new(&mut self.draws, &mut images);
-        let Some(world) = manager.world_view(bank, ui, &mut list) else {
+        let Some(world) = build(&mut list) else {
             return Ok(None);
         };
-        let [x, y, w, h] = world.camera.map(|v| v as i32);
-        list.overlay(0.02);
-        CursorRenderer::draw_world(
-            &mut list,
-            (w, h),
-            (x, y),
-            input.mouse_pos,
-            CursorStyle::Default,
-            time,
-            input.mouse_ever_detected,
-        );
         if images.overflow {
             return Err("sprite atlas capacity exceeded");
         }
         self.stats.atlas_bytes = images.bytes;
         Ok(Some(world))
+    }
+
+    #[cfg(feature = "editor-preview")]
+    pub(super) fn editor_residency(&self) -> (usize, usize, usize) {
+        let size = self.atlas.color.size();
+        let bytes = size.width as usize * size.height as usize * 9;
+        (self.atlas.entries.len(), bytes, self.instances.len())
     }
 
     pub fn prepare(

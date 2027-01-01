@@ -2,8 +2,20 @@
 name = "atrocitus-editor"
 version = "0.1.0"
 edition = "2024"
+default-run = "atrocitus-editor"
+
+[features]
+default = []
+gui = ["atrocitus/editor-preview", "dep:winit", "dep:unicode-width"]
+
+[[bin]]
+name = "atrocitus-world-editor"
+path = "src/bin/world-editor.rs"
+required-features = ["gui"]
 
 [dependencies]
 atrocitus = { path = "../.." }
 ron = "0.8"
 serde = { version = "1.0.229", features = ["derive"] }
+winit = { version = "0.30.13", optional = true }
+unicode-width = { version = "0.2", optional = true }

@@ -137,6 +137,12 @@ Build on the Phase 4 mantle plates, Phase 6 environment art, Phase 7 menus and P
 
 Check color separation in Braille, visible emissive details after lighting, the Greatwood transition and HUD across modes, and live resize and restoration at the five requested grids. Compare the same CPU rendering and ANSI workloads with the Phase 8 baseline. Verify independent terminal and GPU builds. [Terminal rendering pipeline](HD2D_RENDER_PIPELINE.md#phase-9-terminal-parity)
 
+## Phase 10 world editor gates
+
+Use the existing RON workspace crate, history and validation, and place the graphical executable behind an opt-in feature. Use the established Winit windowing and native GPU compositor for the viewport and interface. Build the preview from the draft as a save-free world. Keep visual meshes and collision authoring explicit in optional fields with legacy defaults. The GUI creates new validated documents at an explicit destination.
+
+Test placement, invalid edit rollback, asset timeline and layer previews, projection picking, undo and redo, RON round trips, and runtime save protection. Verify the GUI feature independently from the default game and check the live editor's resize and export path. [World editor guide](WORLD_EDITOR.md)
+
 ## Later dependencies and gates
 
 | Phase | Depends on | Gate |

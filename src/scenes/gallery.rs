@@ -813,7 +813,23 @@ impl Scene for GalleryScene {
 
         // Optional hitbox/hurtbox inspection overlay (H)
         if self.show_boxes {
-            let (hurt, hit, from_meta) = self.clip_boxes(self.character_idx, box_w as f32, box_h as f32);
+            let (mut hurt, mut hit, mut from_meta) =
+                self.clip_boxes(self.character_idx, box_w as f32, box_h as f32);
+            if drew_mantle && let Some(mantle) = self.mantle(bank) {
+                let clip = mantle.clip(dir, MANTLE_POSES[self.state_idx]);
+                let scaled = |bounds: &BoxMeta| BoxMeta {
+                    x: bounds.x * 0.5,
+                    y: bounds.y * 0.5,
+                    w: bounds.w * 0.5,
+                    h: bounds.h * 0.5,
+                };
+                let marked_hurtbox = clip.hurtbox.as_ref().map(scaled);
+                hit = clip.hitbox.as_ref().map(scaled);
+                from_meta = marked_hurtbox.is_some() || hit.is_some();
+                if let Some(bounds) = marked_hurtbox {
+                    hurt = bounds;
+                }
+            }
             fb.draw_rect(
                 box_x + hurt.x.round() as i32,
                 box_y + hurt.y.round() as i32,

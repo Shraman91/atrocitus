@@ -131,6 +131,7 @@ impl LobbyScene {
             arena: None,
             ambient: self.lighting.ambient,
             atmosphere: Atmosphere::Colosseum,
+            fog: None,
             time: self.time,
             fade: 0.0,
             corruption: player.corruption().shader_intensity(),

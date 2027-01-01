@@ -131,3 +131,14 @@ cargo test --release --bin atrocitus baseline_bench -- --ignored --nocapture
 $env:ATROCITUS_BENCH_QUALITY = 'low'
 cargo test --release --bin atrocitus baseline_bench -- --ignored --nocapture
 ```
+
+## Phase 10 editor diagnostics
+
+The Chapel editor fixture used Intel Iris Xe with Vulkan. The scene rendered at 396×288 into a 1280×928 output. These counters describe the initial submission for each captured view.
+
+| View | World draws | Shadow draws | Instances | Resident mesh vertices | Submitted mesh indices |
+|---|---:|---:|---:|---:|---:|
+| Orthographic | 33 | 7 | 106 | 10,720 | 5,442 |
+| Perspective | 40 | 7 | 178 | 10,720 | 9,018 |
+
+The texture estimate was 39.0 MiB in each capture, including 36.0 MiB for the three shared atlas plates. The initial draft uploaded 1,165,800 bytes of ground and 793,280 bytes of mesh data. Offscreen captures recorded submission counts. The live diagnostic pane samples pass timings when its adapter provides timestamp queries.

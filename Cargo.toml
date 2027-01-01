@@ -9,6 +9,7 @@ edition = "2024"
 
 [features]
 default = []
+editor-preview = ["gpu"]
 gpu = ["dep:wgpu", "dep:winit", "dep:pollster", "dep:bytemuck", "dep:ab_glyph"]
 
 [dependencies]

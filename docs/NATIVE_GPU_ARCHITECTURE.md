@@ -49,3 +49,9 @@ Each room caches its mesh and uses a unique ground generation for terrain and li
 ## Output-resolution interface
 
 The final pass blends interface instances after world lighting, grading, fog, and post-processing. A single GPU atlas holds outline coverage for the two embedded faces and original status symbols. Panel rules and resource meters use analytic coverage in the same instance batch. Surface-format conversion keeps palette colors stable on linear and sRGB swapchains. The scene viewport maps window clicks to the shared logical menu bounds. [UI design system](UI_DESIGN_SYSTEM.md)
+
+## Phase 10 editor viewport
+
+The standalone graphical editor enables the engine's `editor-preview` feature through its own `gui` feature. Its read-only preview builds shared terrain, navigation and meshes from the draft. It uses the same world draw list, sprite atlas, camera projection and GPU passes as the game. The editor uses the existing native compositor and glyph coverage for its independent controls. A world rebuild publishes a new ground generation. Camera movement and asset inspection reuse existing resources.
+
+The diagnostic pane reads native pass timestamps, draw counters, instance and mesh counts, and upload bytes. The texture estimate covers world atlas plates, terrain, current color and depth targets, and the directional shadow map.

@@ -8,7 +8,11 @@ use atrocitus::game::world::{
     ForestPartId, PropConfig,
 };
 use std::fs;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+
+#[cfg(any(test, feature = "gui"))]
+pub mod authoring;
 
 const MAX_UNDO_DEPTH: usize = 64;
 
@@ -62,6 +66,29 @@ impl EditorSession {
             .ok_or_else(|| format!("part {id:?} not found"))
     }
 
+    pub fn edit_part<T>(
+        &mut self,
+        id: ForestPartId,
+        edit: impl FnOnce(&mut ForestPartConfig) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut draft = self
+            .area
+            .get_part(id)
+            .ok_or_else(|| format!("part {id:?} not found"))?
+            .clone();
+        let result = edit(&mut draft)?;
+        let mut candidate = self.area.clone();
+        *candidate
+            .parts
+            .iter_mut()
+            .find(|part| part.id == id)
+            .expect("draft room exists") = draft;
+        Self::validate_area(&candidate).map_err(|errors| errors.join("; "))?;
+        self.checkpoint();
+        self.area = candidate;
+        Ok(result)
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(prev) = self.undo_stack.pop() else {
             return false;
@@ -101,7 +128,10 @@ impl EditorSession {
             .get_part(part_id)
             .ok_or_else(|| format!("part {part_id:?} not found"))?;
         if index >= part.props.len() {
-            return Err(format!("prop index {index} out of bounds ({})", part.props.len()));
+            return Err(format!(
+                "prop index {index} out of bounds ({})",
+                part.props.len()
+            ));
         }
         self.checkpoint();
         let p = &mut self.part_mut(part_id)?.props[index];
@@ -110,13 +140,20 @@ impl EditorSession {
         Ok(())
     }
 
-    pub fn remove_prop(&mut self, part_id: ForestPartId, index: usize) -> Result<PropConfig, String> {
+    pub fn remove_prop(
+        &mut self,
+        part_id: ForestPartId,
+        index: usize,
+    ) -> Result<PropConfig, String> {
         let part = self
             .area
             .get_part(part_id)
             .ok_or_else(|| format!("part {part_id:?} not found"))?;
         if index >= part.props.len() {
-            return Err(format!("prop index {index} out of bounds ({})", part.props.len()));
+            return Err(format!(
+                "prop index {index} out of bounds ({})",
+                part.props.len()
+            ));
         }
         self.checkpoint();
         Ok(self.part_mut(part_id)?.props.remove(index))
@@ -244,15 +281,27 @@ impl EditorSession {
 
     /// Validates area structure, bounds, loot counts, spawns, bonfires, and gateway links.
     pub fn validate(&self) -> Result<(), Vec<String>> {
-        let mut errors = match self.area.validate() {
+        Self::validate_area(&self.area)
+    }
+
+    fn validate_area(area: &ForestAreaConfig) -> Result<(), Vec<String>> {
+        let mut errors = match area.validate() {
             Ok(()) => Vec::new(),
             Err(errs) => errs,
         };
-        for part in &self.area.parts {
-            let max_x = part.width as i32 + 32;
-            let max_y = part.height as i32 + 32;
+        for part in &area.parts {
+            let max_x = i64::try_from(part.width)
+                .unwrap_or(i64::MAX)
+                .saturating_add(32);
+            let max_y = i64::try_from(part.height)
+                .unwrap_or(i64::MAX)
+                .saturating_add(32);
             for (i, prop) in part.props.iter().enumerate() {
-                if prop.x < -32 || prop.x > max_x || prop.y < -32 || prop.y > max_y {
+                if prop.x < -32
+                    || i64::from(prop.x) > max_x
+                    || prop.y < -32
+                    || i64::from(prop.y) > max_y
+                {
                     errors.push(format!(
                         "part {:?} prop[{i}] {:?} at ({}, {}) far outside bounds {}x{}",
                         part.id, prop.prop_type, prop.x, prop.y, part.width, part.height
@@ -270,6 +319,12 @@ impl EditorSession {
     /// Exports validated RON strictly to `dest`, refusing to overwrite bundled `data/` templates
     /// unless `allow_overwrite_template` is explicitly true.
     pub fn export_to(&self, dest: &Path, allow_overwrite_template: bool) -> Result<(), String> {
+        if is_runtime_path(dest) {
+            return Err(format!(
+                "refusing to write to a runtime save or settings path '{}'",
+                dest.display()
+            ));
+        }
         if !allow_overwrite_template && is_protected_template_path(dest) {
             return Err(format!(
                 "refusing to overwrite bundled template path '{}'; pass --allow-overwrite-template or export to a separate destination",
@@ -287,9 +342,89 @@ impl EditorSession {
         }
         let ron_text = ron::ser::to_string_pretty(&self.area, ron::ser::PrettyConfig::default())
             .map_err(|e| format!("failed to serialize area RON: {e}"))?;
-        fs::write(dest, ron_text)
-            .map_err(|e| format!("failed to write '{}': {e}", dest.display()))
+        fs::write(dest, ron_text).map_err(|e| format!("failed to write '{}': {e}", dest.display()))
     }
+
+    /// The graphical editor only creates a new document at an explicit destination.
+    pub fn export_new(&self, dest: &Path) -> Result<(), String> {
+        if dest
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("ron"))
+        {
+            return Err("Choose a new .ron file".into());
+        }
+        if is_runtime_path(dest) || is_protected_template_path(dest) {
+            return Err(
+                "Choose a destination outside game data templates and runtime saves".into(),
+            );
+        }
+        self.validate().map_err(|errors| errors.join("; "))?;
+        let text = ron::ser::to_string_pretty(&self.area, ron::ser::PrettyConfig::default())
+            .map_err(|e| e.to_string())?;
+        // The parent must already exist so a failed export leaves no new directories.
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dest)
+            .map_err(|e| format!("Could not create '{}': {e}", dest.display()))?;
+        if let Err(err) = file
+            .write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+        {
+            drop(file);
+            let _ = fs::remove_file(dest);
+            return Err(format!("Could not write '{}': {err}", dest.display()));
+        }
+        Ok(())
+    }
+}
+
+fn resolved_target(path: &Path) -> Option<PathBuf> {
+    let absolute = std::path::absolute(path).ok()?;
+    let (prefix, root) = absolute
+        .ancestors()
+        .find_map(|prefix| fs::canonicalize(prefix).ok().map(|root| (prefix, root)))?;
+    let mut resolved = root;
+    for component in absolute.strip_prefix(prefix).ok()?.components() {
+        match component {
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            Component::Normal(name) => resolved.push(name),
+            _ => {}
+        }
+    }
+    Some(resolved)
+}
+
+fn is_runtime_path(path: &Path) -> bool {
+    let reserved = |path: &Path| {
+        path.file_name().is_some_and(|name| {
+            let name = name.to_string_lossy().to_ascii_lowercase();
+            let name = name
+                .split(':')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches([' ', '.']);
+            name == "save"
+                || name.starts_with("save.")
+                || name.starts_with("forest-checkpoint")
+                || name == "settings"
+                || name.starts_with("settings.")
+        })
+    };
+    if reserved(path) {
+        return true;
+    }
+    let Some(target) = resolved_target(path) else {
+        return false;
+    };
+    if reserved(&target) {
+        return true;
+    }
+    let root = atrocitus::game::save::default_save_dir();
+    root != Path::new(".") && resolved_target(&root).is_some_and(|root| target.starts_with(root))
 }
 
 /// Returns true when `path` targets the bundled repository `data/` directory templates.
@@ -320,7 +455,7 @@ pub fn is_protected_template_path(path: &Path) -> bool {
 
     let bundled_data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
     if let Ok(canon_data) = fs::canonicalize(&bundled_data)
-        && let Ok(canon_dest) = fs::canonicalize(path)
+        && let Some(canon_dest) = resolved_target(path)
         && canon_dest.starts_with(&canon_data)
     {
         return true;
@@ -379,7 +514,12 @@ mod tests {
         let mut session = EditorSession::open(&bundled).unwrap();
         assert!(session.validate().is_ok());
 
-        let orig_props = session.area.get_part(ForestPartId::Chapel).unwrap().props.len();
+        let orig_props = session
+            .area
+            .get_part(ForestPartId::Chapel)
+            .unwrap()
+            .props
+            .len();
         let orig_spawns = session
             .area
             .get_part(ForestPartId::Chapel)
@@ -462,7 +602,11 @@ mod tests {
 
         // Template write protection must reject overwriting bundled data/ files.
         assert!(session.export_to(&bundled, false).is_err());
-        assert!(session.export_to(Path::new("data/areas/forest.ron"), false).is_err());
+        assert!(
+            session
+                .export_to(Path::new("data/areas/forest.ron"), false)
+                .is_err()
+        );
 
         // Export to explicit temp path and verify lossless round-trip reload.
         let out_path = std::env::temp_dir().join(format!(
@@ -476,9 +620,17 @@ mod tests {
         assert!(reloaded.validate().is_ok());
         let chapel = reloaded.area.get_part(ForestPartId::Chapel).unwrap();
         assert_eq!(chapel.props.len(), orig_props + 1);
-        assert_eq!((chapel.props[orig_props].x, chapel.props[orig_props].y), (48, 50));
+        assert_eq!(
+            (chapel.props[orig_props].x, chapel.props[orig_props].y),
+            (48, 50)
+        );
         assert_eq!(chapel.enemy_spawns.len(), orig_spawns + 1);
-        assert!(chapel.ground_items.iter().any(|g| g.name == "Editor Test Shard"));
+        assert!(
+            chapel
+                .ground_items
+                .iter()
+                .any(|g| g.name == "Editor Test Shard")
+        );
         let _ = fs::remove_file(&out_path);
     }
 

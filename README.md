@@ -138,9 +138,14 @@ cargo run --release --features gpu -- --renderer gpu --gpu-pipeline native
 # Standalone RON level editor / validator
 cargo run --release -p atrocitus-editor -- validate data/areas/forest.ron
 
+# Optional graphical world editor
+cargo run --release -p atrocitus-editor --features gui --bin atrocitus-world-editor -- data/areas/forest.ron
+
 # Load validated data-only mods from a directory
 cargo run --release -- --mods-dir ./my_mods
 ```
+
+[World editor controls and export guide](docs/WORLD_EDITOR.md)
 
 ### Notable CLI Flags
 - `--renderer <terminal|gpu|auto>` — select backend (`auto` falls back cleanly to terminal if GPU fails)

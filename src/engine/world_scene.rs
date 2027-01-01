@@ -26,6 +26,7 @@ pub struct WorldView<'a> {
     pub arena: Option<View>,
     pub ambient: Color,
     pub atmosphere: Atmosphere,
+    pub fog: Option<crate::game::world::authoring::RoomFog>,
     pub time: f32,
     pub fade: f32,
     pub corruption: f32,

@@ -1,3 +1,4 @@
+pub mod authoring;
 pub(crate) mod scenery;
 pub(crate) mod terrain;
 
@@ -209,6 +210,8 @@ pub struct ForestPartConfig {
     pub trails: Vec<Vec<(f32, f32)>>,
     #[serde(default)]
     pub landmarks: Vec<ForestLandmark>,
+    #[serde(default, skip_serializing_if = "authoring::RoomDetails::is_empty")]
+    pub details: authoring::RoomDetails,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -269,6 +272,7 @@ impl ForestAreaConfig {
                 errors.push(format!("part {key} must have positive width and height"));
                 continue;
             }
+            authoring::RoomDetails::validate(part, &mut errors);
             let w = part.width as f32;
             let h = part.height as f32;
             let in_bounds = |x: f32, y: f32| x >= 0.0 && x <= w && y >= 0.0 && y <= h;
@@ -313,7 +317,7 @@ impl ForestAreaConfig {
                 ("return_fog_wall", part.return_fog_wall.as_ref()),
             ] {
                 if let Some(gw) = gate {
-                    if gw.width <= 0.0 {
+                    if !gw.width.is_finite() || gw.width <= 0.0 {
                         errors.push(format!("part {key} {label} width must be > 0"));
                     }
                     if !in_bounds(gw.x, gw.y) {
@@ -325,7 +329,7 @@ impl ForestAreaConfig {
                     if let Some(target) = self.get_part(gw.target_part) {
                         let tw = target.width as f32;
                         let th = target.height as f32;
-                        if gw.target_spawn.0 < 0.0
+                        if !gw.target_spawn.0.is_finite() || !gw.target_spawn.1.is_finite() || gw.target_spawn.0 < 0.0
                             || gw.target_spawn.0 > tw
                             || gw.target_spawn.1 < 0.0
                             || gw.target_spawn.1 > th
@@ -902,6 +906,9 @@ impl World {
                 colliders.push(Collider::new(cx_box, cy_box, col_w, col_h));
             }
         }
+
+        colliders.extend(part_cfg.details.collision.iter().copied().map(authoring::AreaRect::collider));
+        part_cfg.details.paint(eff_w, eff_h, &mut ground_pixels);
 
         // Build NavGrid from colliders
         for c in &colliders {

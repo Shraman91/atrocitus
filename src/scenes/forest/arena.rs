@@ -11,7 +11,7 @@ use std::f32::consts::FRAC_PI_2;
 
 #[cfg(feature = "gpu")]
 #[path = "arena_native.rs"]
-mod native;
+pub(super) mod native;
 
 const TREE_SCALE: f32 = 0.74;
 const SAC_FOOTPRINTS: [(f32, f32); 3] = [(-12., 2.), (12., 2.), (0., -9.)];

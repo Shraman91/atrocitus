@@ -1,7 +1,25 @@
 mod arena;
 mod arena_view;
 #[cfg(feature = "gpu")]
+pub(crate) fn build_native_mesh(part: &ForestPartConfig, world: &World) -> crate::engine::world_mesh::WorldMesh {
+    let mut mesh = match part.id {
+        ForestPartId::Chapel => chapel_mesh::build(world),
+        ForestPartId::CastleKeep => arena::native::keep_mesh(world),
+        id => super::environment_mesh::forest_mesh(id, world),
+    };
+    part.details.append_geometry(&mut mesh);
+    mesh
+}
+#[cfg(feature = "gpu")]
 mod chapel_mesh;
+#[cfg(feature = "gpu")]
+pub(crate) fn prop_has_native_mesh(part: ForestPartId, kind: PropType) -> bool {
+    match part {
+        ForestPartId::Chapel => chapel_mesh::has_mesh(kind),
+        ForestPartId::CastleKeep => false,
+        _ => super::environment_mesh::forest_prop_is_mesh(kind),
+    }
+}
 mod checkpoint;
 #[cfg(feature = "gpu")]
 mod native;

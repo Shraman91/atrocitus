@@ -88,6 +88,11 @@ impl FrameLighting {
                 Color::rgba(119, 210, 186, 89),
             ),
         };
+        let fog = view.fog.map_or(fog, |region_fog| {
+            let (r, g, b) = region_fog.color;
+            let [r, g, b, _] = super::native::linear(Color::rgb(r, g, b));
+            [r, g, b, region_fog.density]
+        });
         let shadow_radius = (w.max(h) * 0.86 + 56.0).max(170.0);
         let shadow_rows = if shadow_size > 0 {
             shadow_projection(center, shadow_radius, shadow_size, [sun[0], sun[1], sun[2]])

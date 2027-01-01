@@ -86,13 +86,9 @@ impl ForestScene {
             }
         }
 
-        for prop in self
-            .world
-            .props
-            .iter()
-            .filter(|prop| !match self.current_part_id {
-                ForestPartId::Chapel => super::chapel_mesh::has_mesh(prop.sprite_index),
-                _ => crate::scenes::environment_mesh::forest_prop_is_mesh(prop.sprite_index),
+        for prop in
+            self.world.props.iter().filter(|prop| {
+                !super::prop_has_native_mesh(self.current_part_id, prop.sprite_index)
             })
         {
             let sprite = self
@@ -209,10 +205,9 @@ impl ForestScene {
                 size: [self.world.width as u32, self.world.height as u32],
                 pixels: &self.world.ground_pixels,
             },
-            mesh: self.native_mesh.get_or_init(|| match self.current_part_id {
-                ForestPartId::Chapel => super::chapel_mesh::build(&self.world),
-                id => crate::scenes::environment_mesh::forest_mesh(id, &self.world),
-            }),
+            mesh: self
+                .native_mesh
+                .get_or_init(|| super::build_native_mesh(part, &self.world)),
             player_anchor: [self.player.x, self.player.y],
             camera,
             arena: None,
@@ -223,6 +218,7 @@ impl ForestScene {
                 ForestPartId::DeepForest => Atmosphere::Gloomwood,
                 ForestPartId::CastleKeep => Atmosphere::Keep,
             },
+            fog: part.details.fog,
             time: self.time,
             fade: 0.0,
             corruption: self.player.corruption().shader_intensity(),

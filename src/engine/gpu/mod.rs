@@ -2,6 +2,8 @@
 //! Enabled strictly behind `--features gpu` so terminal builds remain GPU-free.
 
 mod device;
+#[cfg(feature = "editor-preview")]
+pub mod editor;
 pub mod glyph_atlas;
 mod input_winit;
 mod native;
@@ -12,6 +14,8 @@ mod native_shadow;
 #[cfg(test)]
 mod native_tests;
 mod pipeline;
+#[cfg(any(test, feature = "editor-preview"))]
+mod readback;
 mod timestamps;
 pub mod viewport;
 mod window;

@@ -131,12 +131,15 @@ impl ForestScene {
                 size: [self.world.width as u32, self.world.height as u32],
                 pixels: &self.world.ground_pixels,
             },
-            mesh: self.native_mesh.get_or_init(|| keep_mesh(&self.world)),
+            mesh: self
+                .native_mesh
+                .get_or_init(|| super::build_native_mesh(part, &self.world)),
             camera,
             arena: Some(view),
             player_anchor: [self.player.x, self.player.y],
             ambient: Color::rgb(121, 133, 157),
             atmosphere: Atmosphere::Keep,
+            fog: part.details.fog,
             time: self.time,
             fade: 0.0,
             corruption: self.player.corruption().shader_intensity(),
@@ -309,7 +312,7 @@ impl ForestScene {
     }
 }
 
-fn keep_mesh(world: &World) -> WorldMesh {
+pub(in crate::scenes::forest) fn keep_mesh(world: &World) -> WorldMesh {
     let mut mesh = WorldMesh::chunked_floor(world.width, world.height);
     let (x0, x1) = (14.0, world.width as f32 - 14.0);
     let (z0, z1) = (17.0, world.height as f32 - 17.0);
